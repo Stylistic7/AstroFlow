@@ -89,14 +89,18 @@ LABELS = {
     "time_lapse_video": "Rendering the time-lapse",
     "hubble_frame": "Rendering time-lapse frames",
     "sho_composite": "Rendering time-lapse frames",
+    # planning: the graph builders and tracers, minutes on a large library
+    "build_main_processing_graph": "Planning the work",
+    "build_preview_graph": "Planning previews",
+    "build_regroup_graph": "Regrouping",
+    "trace_pipeline": "Planning a pipeline",
+    "trace_cart_item": "Planning a pipeline",
     # housekeeping
     "sweep_orphans": "Cleaning up unused files",
 }
 
 _HIDDEN = frozenset({
-    "inherit_plate_solution", "combine_dicts", "combine_stacks", "trace_pipeline", "trace_cart_item",
-    "run_pipeline", "build_main_processing_graph", "build_preview_graph", "build_regroup_graph",
-    "build_library_dicts", "build_shared_dicts", "publish_library_refs", "load_library_now", "update_state",
+    "inherit_plate_solution", "combine_dicts", "combine_stacks", "run_pipeline", "build_library_dicts", "build_shared_dicts", "publish_library_refs", "load_library_now", "update_state",
     "validate_stacks", "validate_targets", "validate_mosaics", "prepare_stack_for_ui", "get_stack_subframe_image",
     "get_available_resources", "mint_star_flats", "merge_star_flats", "identify_star_flats", "merge_sky_flats",
     "identify_sky_flats", "merge_dust_epochs", "merge_site_models", "keep_frame", "keep_layers", "hubble_values",

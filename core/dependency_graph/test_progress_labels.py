@@ -9,16 +9,17 @@ from dependency_graph.progress import LABELS, graph_status_to_progress, hidden, 
 def test_a_named_task_type_gets_its_words_and_an_unnamed_one_its_name_in_words():
     assert label_for("integrate_with_siril") == "Stacking with Siril"
     assert label_for("some_new_op") == "Some new op"
+    assert label_for("build_main_processing_graph") == "Planning the work"
     assert all(v[0].isupper() for v in LABELS.values())
 
 
 def test_plumbing_is_hidden_and_work_is_not():
     for name in ("run_pipeline_done", "main_processing_graph_done", "scatter_customize_targets", "gather_objects",
                  "merge_scope", "store_ui_stacks", "process_stacks_for_ui", "inherit_plate_solution", "_mark_done",
-                 "combine_dicts", "trace_pipeline", "merge_dust_epochs"):
+                 "combine_dicts", "run_pipeline", "merge_dust_epochs"):
         assert hidden(name), name
     for name in ("integrate_with_siril", "compute_image_metadata", "place_image", "store_mosaic_color_channel_subframe",
-                 "sweep_orphans", "measure_dust_run", "gather", "process"):
+                 "sweep_orphans", "measure_dust_run", "build_main_processing_graph", "trace_pipeline", "gather", "process"):
         assert not hidden(name), name
 
 
