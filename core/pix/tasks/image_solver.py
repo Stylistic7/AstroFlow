@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 from pix.image import Image
+from pix.tasks.process import on_master
 from pix.recipe import Step
 from third_party_tools import pixinsight
 
@@ -73,6 +74,7 @@ window.bringToFront();
 """
 
 
+@on_master
 def ImageSolver(image: Image, **kwargs: Any) -> Image:
     parameters = _DEFAULT_PARAMETERS | {k: str(v) for k, v in kwargs.items()}
 

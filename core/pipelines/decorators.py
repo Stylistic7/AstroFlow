@@ -82,12 +82,22 @@ def pipeline(display_name: str, processes: type,
             entity = args[0] if args else None
             entity_id = getattr(entity, "stable_hash", None)
 
+            from decisions.settings import ProcessingConfig
+            from dependency_graph.deferred import current_config, resolve
+
             def keyed_fn(*a, **kw):
                 if type_tag and entity_id:
                     set_workflow_key(type_tag, entity_id, display_name)
-                return fn(*a, **kw)
+                # A recipe may return a deferred image (PixInsight or Siril
+                # steps on a master); it is built like any other result.
+                return resolve(fn(*a, **kw))
 
-            return trace(keyed_fn, *args, **kwargs)
+            config = next((a for a in args if isinstance(a, ProcessingConfig)), None)
+            token = current_config.set(config)
+            try:
+                return trace(keyed_fn, *args, **kwargs)
+            finally:
+                current_config.reset(token)
 
         runner._function = fn
         runner._is_pipeline = True

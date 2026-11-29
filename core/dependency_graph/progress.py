@@ -95,6 +95,9 @@ LABELS = {
     "build_regroup_graph": "Regrouping",
     "trace_pipeline": "Planning a pipeline",
     "trace_cart_item": "Planning a pipeline",
+    # a pipeline's own PixInsight and Siril steps
+    "pixinsight_session": "Running PixInsight steps",
+    "siril_session": "Running Siril steps",
     # housekeeping
     "sweep_orphans": "Cleaning up unused files",
 }

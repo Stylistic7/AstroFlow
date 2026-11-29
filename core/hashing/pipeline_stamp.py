@@ -65,7 +65,8 @@ SCIENCE_PACKAGES = (
     "pix",
     "plate_solving.py",
     "quarantining",
-    "siril_steps.py",
+    "siril.py",
+    "siril_session.py",
     "stacks",
 )
 

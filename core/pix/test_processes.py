@@ -60,3 +60,16 @@ def test_the_curated_tasks_are_not_replaced():
     # PixInsight's own default beside AstroFlow's tuned one
     assert processes.BlurXTerminator.defaults["sharpen_stars"] == 0.5
     assert blurxterminator._DEFAULT_PARAMETERS["sharpen_stars"] == 0.25
+
+
+def test_on_a_master_a_process_defers_with_only_the_changed_parameters():
+    from dependency_graph.deferred import Deferred
+    from testing.shared_masters import solved_master_metadata
+    master = solved_master_metadata(__import__("pathlib").Path("/tmp/m.fits"))
+    d = processes.SCNR(master, amount=0.8, preserveLightness=True)      # the second is the default
+    assert isinstance(d, Deferred) and d.engine == "pixinsight"
+    assert d.steps == (("pix.processes", "SCNR", (("amount", 0.8),), "on"),)
+    d2 = processes.ImageIntegration.globally(d, images=[[True, "/a.xisf", "", ""]])
+    assert d2.steps[-1][3] == "global" and d2.steps[-1][2] == (("images", [[True, "/a.xisf", "", ""]]),)
+    with pytest.raises(TypeError, match="no parameter 'amout'"):
+        processes.SCNR(master, amout=0.5)

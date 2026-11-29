@@ -447,6 +447,12 @@ def make_cached_decorator(
                         f"trace ({sorted(kwargs)}); only positional args "
                         "are supported in trace context."
                     )
+                # A deferred image (PixInsight or Siril steps on a master,
+                # `dependency_graph.deferred`) becomes its session node here,
+                # where something needs its result.
+                from dependency_graph.deferred import Deferred
+                args = tuple(a.node() if isinstance(a, Deferred) else a for a in args)
+                _after = tuple(a.node() if isinstance(a, Deferred) else a for a in _after)
                 handle = record(wrapper, *args, _after=_after)
                 # Stamp the handle with its call hash — the pure-Merkle
                 # content_hash its runtime result will carry (the CONTHASH

@@ -58,41 +58,46 @@ recipes you give it.
 
 ## Calling PixInsight and Siril
 
-Two nodes run a list of steps on a master in one session and return the
-result, so a pipeline can use any PixInsight process or any Siril command
-without a wrapper of its own:
+Any PixInsight process and any Siril command is a function you call on the
+master, one after another; the framework runs each run of calls in one
+session of the program when the result is needed:
 
 ```python
-from pix.steps import pixinsight_steps
-from siril_steps import siril_steps
+import siril
+from pix.processes import CurvesTransformation, SCNR
+from pix.tasks.blurxterminator import BlurXTerminator
 
 
 def post_processed_master(stack, config):
     master = raw_master(stack, config)
-    master = siril_steps(stack, config, master, ("subsky -rbf", "rmgreen"))
-    return pixinsight_steps(stack, config, master, (
-        ("SCNR", {"amount": 0.8}),
-        ("CurvesTransformation", {}),
-    ))
+    master = siril.subsky(master, "-rbf")          # one Siril session...
+    master = siril.rmgreen(master)
+    master = SCNR(master, amount=0.8)               # ...then one PixInsight session
+    master = CurvesTransformation(master)
+    return BlurXTerminator(master, sharpen_stars=0.3)
 ```
 
-- **Siril steps are Siril's own command lines**, as its documentation and
-  `help` write them. The node loads the master, runs the lines in order and
-  saves the result; it refuses a step the installed Siril does not know, by
-  name, before anything runs, and a failing step comes back with Siril's
-  "Error in line N".
-- **PixInsight steps name a process and the parameters you change.** Every
-  installed process is a function in `pix/processes.py`, with PixInsight's
-  own defaults from `pix/pixinsight_processes.json`; `dir(pix.processes)`
-  lists them and `pix.processes.SCNR.parameters` the parameters of one. A
-  wrong parameter name is refused with the closest right one. Enumerated
-  values are their PixInsight names, written `"SCNR.AverageNeutral"`; table
-  parameters are lists of rows. The hand-written tasks in `pix/tasks/` keep
-  AstroFlow's tuned defaults for the processes the built-ins use.
+- **PixInsight.** Every installed process is a function in `pix/processes.py`,
+  with PixInsight's own defaults from `pix/pixinsight_processes.json`;
+  `dir(pix.processes)` lists them and `pix.processes.SCNR.parameters` the
+  parameters of one. Pass only the parameters you change; a wrong name is
+  refused with the closest right one. Enumerated values are their PixInsight
+  names, written `"SCNR.AverageNeutral"`; table parameters are lists of rows.
+  The tasks in `pix/tasks/` are the same functions with AstroFlow's tuned
+  defaults for the processes the built-ins use.
+- **Siril.** Every command the installed Siril knows is a function in
+  `siril`: positional arguments as Siril's documentation writes them,
+  keyword arguments as `-name=value` options, `True` for a bare `-name`. A
+  misspelt command is refused where you write it, with the closest real
+  ones. Loading, saving and the session's settings are the framework's.
 
-The step lists are part of the master's identity and of its pipeline stamp:
-two pipelines whose steps differ never share a master, and a group that
-agrees on a step list agrees on a stamp.
+Nothing runs where you write these lines: the master is not made yet. Each
+run of consecutive PixInsight calls, or Siril calls, becomes one node that
+opens the master, runs the steps in one session and saves the result; the
+steps are part of that product's identity and of its pipeline stamp, so two
+pipelines whose steps differ never share a master. Inside a node body the
+same PixInsight functions work on a `pix.Image` and gather into one script
+the same way.
 
 ## What the pieces are
 

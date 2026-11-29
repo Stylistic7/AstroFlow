@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from pix.image import Image
+from pix.tasks.process import on_master
 from pix.recipe import Step
 from pix.tasks.js import execute_on_views
 
@@ -54,6 +55,7 @@ def registered_mars_databases() -> list[str]:
     return found
 
 
+@on_master
 def MultiscaleGradientCorrection(image: Image, **kwargs: Any) -> Image:
     from pix.tasks.filters import normalize_filter
 

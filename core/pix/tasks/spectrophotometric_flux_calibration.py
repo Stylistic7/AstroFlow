@@ -12,7 +12,7 @@ import re
 
 from pix.image import Image
 from pix.tasks.js import Enum
-from pix.tasks.process import make_process_task
+from pix.tasks.process import make_process_task, on_master
 
 # Narrowband emission-line filters: Chroma 3 nm. FITS FILTER -> the centre of
 # the GLASS (nm), which is what the passband integral needs — not always the
@@ -170,6 +170,7 @@ def _gray_filter_overrides(filter: str | None) -> dict:
     )
 
 
+@on_master
 def SpectrophotometricFluxCalibration(image: Image, **kwargs) -> Image:
     """Spectrophotometric flux calibration with the gray filter chosen from
     ``image.filter``. Explicit ``kwargs`` still override everything.

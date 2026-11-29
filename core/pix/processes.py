@@ -7,10 +7,15 @@
 
 `pixinsight_processes.json` beside this file is what PixInsight reported for
 each of its processes (`pixinsight_dump.js`): the parameters and their
-defaults, as the JavaScript PixInsight itself writes for a process icon. A
-process here takes an `Image`, keyword arguments for the parameters it
-changes, and returns the image with that step added to its recipe; nothing
-runs until the image is saved. Enumerated values are their PixInsight
+defaults, as the JavaScript PixInsight itself writes for a process icon.
+
+A process takes an image and keyword arguments for the parameters it
+changes, and returns the image with that step added; nothing runs yet.
+Inside a node body the image is a `pix.Image` and the steps gather into
+one script, saved by `save_to`. In a pipeline file the image is the master
+a node will make, and the steps gather into one PixInsight session that
+the framework records as a node when the result is needed
+(`dependency_graph.deferred`). Enumerated values are their PixInsight
 names, `SCNR.AverageNeutral`; table parameters are lists of rows.
 
 The hand-written tasks in `pix.tasks` (BlurXTerminator, WBPP, the flux
@@ -121,15 +126,30 @@ class Process:
                 f"{u!r}" + (f" (did you mean {h[0]!r}?)" if h else "") for u, h in hints.items()))
         return {**self.defaults, **parameters}
 
-    def __call__(self, image: Image, **parameters) -> Image:
-        js = execute_on_views(self.name, self._check(parameters), [image.view_id])
+    def __call__(self, image, **parameters):
+        parameters = self._check(parameters)
+        if not isinstance(image, Image):
+            return self._defer(image, parameters, "on")
+        js = execute_on_views(self.name, parameters, [image.view_id])
         image.recipe.add_step(Step(javascript=js, name=self.name))
         return Image(view_id=image.view_id, recipe=image.recipe, filter=image.filter)
 
-    def globally(self, image: Image, **parameters) -> Image:
-        js = execute_global(self.name, self._check(parameters))
+    def globally(self, image, **parameters):
+        parameters = self._check(parameters)
+        if not isinstance(image, Image):
+            return self._defer(image, parameters, "global")
+        js = execute_global(self.name, parameters)
         image.recipe.add_step(Step(javascript=js, name=self.name))
         return image
+
+    def _defer(self, image, parameters: dict, mode: str):
+        """On a master in a pipeline file: the step waits for one session
+        (`dependency_graph.deferred`). Only the parameters the author
+        changed travel; the session applies the defaults of the PixInsight
+        it runs."""
+        from dependency_graph.deferred import defer
+        changed = tuple(sorted((k, v) for k, v in parameters.items() if v != self.defaults.get(k)))
+        return defer("pixinsight", image, ("pix.processes", self.name, changed, mode))
 
     def __repr__(self) -> str:
         return f"<PixInsight process {self.name}: {len(self.parameters)} parameters>"
