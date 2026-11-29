@@ -31,8 +31,9 @@ def main() -> None:
     parser.add_argument("--only", default=None, help="one night (YYYY-MM-DD) to re-bake, for a quick check")
     args = parser.parse_args()
 
-    from finishes.preview import _stf_values, read_pyramid_level
+    from finishes.preview import read_pyramid_level
     from finishes.registry import get_finish
+    from finishes.seeding import seed_table
     from pipelines.hybrid_siril_graxpert_oss_mosaic import PIPELINE as SIRIL_PIPELINE
     from pipelines.time_lapse import FRAMES_PER_SECOND, HOLD_LAST_SECONDS, LAYERS, render_frame
 
@@ -42,7 +43,7 @@ def main() -> None:
     read = lambda p: read_pyramid_level(p, min_px=1 << 30)
 
     final = read(nights[-1] / "sho.tiff")
-    values = {k: float(v) for k, v in _stf_values(final, ("S", "H", "O"), anchors_from=final).items()}
+    values = get_finish("Hubble").seeds(seed_table(final, anchors_from=final))
     if args.look:
         from context.cache import get_durable_cache
         saves = get_durable_cache().get(("finish_saves", "mosaic", args.mosaic_id, SIRIL_PIPELINE, "Hubble")) or []

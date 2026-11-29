@@ -44,7 +44,19 @@ def _thumbnail(object_type, object_id, pipeline, finish, params) -> "str | None"
 
 @finish_route(finish_saves_bp, "/api/finish_saves", hierarchy=_HIER, methods=["GET"])
 def list_saves(object_type, object_id, pipeline, finish):
-    return jsonify({"saves": context.get(_key(object_type, object_id, pipeline, finish)) or []})
+    """The saves whose values still name the finish's sliders; one made
+    before the finish's sliders changed means nothing now and is dropped."""
+    from finishes.registry import get_finish
+    key = _key(object_type, object_id, pipeline, finish)
+    saves = list(context.get(key) or [])
+    f = get_finish(finish)
+    if f is not None:
+        names = {p.name for p in f.params}
+        current = [s for s in saves if set(s.get("params", {})) <= names]
+        if len(current) != len(saves):
+            context.set(key, current)
+            saves = current
+    return jsonify({"saves": saves})
 
 
 @finish_route(finish_saves_bp, "/api/finish_saves", hierarchy=_HIER, methods=["POST"])

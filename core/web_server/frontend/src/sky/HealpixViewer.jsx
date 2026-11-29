@@ -14,7 +14,7 @@ import Typography from '@mui/material/Typography';
 
 import HdrControls, { useHdrCapability } from '../HdrControls.jsx';
 import FinishControls from '../tile_viewer/FinishControls.jsx';
-import { stfSeed } from '../tile_viewer/finish_seed.js';
+import { boundsOf, seedTable, seedValues } from '../tile_viewer/finish_seed.js';
 import { ATLAS_SLOTS, useSkyRenderer } from './useSkyRenderer.js';
 import { useSkyViewport } from './useSkyViewport.js';
 import { lonlatAt, skyAt } from './sky_projection.js';
@@ -116,14 +116,10 @@ export default function HealpixViewer() {
         seedKeyRef.current = seedKey;
         const init = {};
         for (const p of activeFinish.params) init[p.name] = p.default;
-        const pb = new Map(activeFinish.params.map((p) => [p.name, { lo: p.lo, hi: p.hi }]));
-        const seed = stfSeed(primary?.channelStats, primary?.bandRoles, primary?.colorspace,
-                             (n) => pb.get(n) ?? null, undefined, primary?.channelStatsStarless);
-        if (seed) {
-            for (const p of activeFinish.params) {
-                if (p.name in seed) init[p.name] = Math.min(p.hi, Math.max(p.lo, seed[p.name]));
-            }
-        }
+        const table = seedTable(primary?.channelStats, primary?.colorspace,
+                                boundsOf(activeFinish.params), undefined, primary?.channelStatsStarless);
+        const seed = table ? seedValues(activeFinish.params, table) : null;
+        if (seed) Object.assign(init, seed);
         setSeedValues(seed ? init : {});
         setValues(init);
     }, [activeFinish, primary, seedKey]);
@@ -210,7 +206,6 @@ export default function HealpixViewer() {
                             onChange={(patch) => setValues((v) => ({ ...v, ...patch }))}
                             seedValues={seedValues}
                             channelStats={primary?.channelStats}
-                            bandRoles={primary?.bandRoles}
                             folded={folded}
                             onToggleSection={(t) => setFolded((f) => (f.includes(t) ? f.filter((x) => x !== t) : [...f, t]))}
                         />

@@ -137,13 +137,13 @@ class TestMathPins:
         v = f.defaults()
         plain = f.bake([starless_src, stars], {**v, "star_s": 1.0})
         starless = f.bake([starless_src, stars], {**v, "star_s": 0.0})
-        ref = _mtf_np(np.clip(((starless_src + stars) - v["blackpoint"])
-                              / (v["whitepoint"] - v["blackpoint"]), 0, 1),
-                      v["midtones"])
+        ref = _mtf_np(np.clip(((starless_src + stars) - v["tone_black"])
+                              / (v["tone_white"] - v["tone_black"]), 0, 1),
+                      v["tone_mid"])
         assert np.abs(plain - ref).max() < 1e-6
-        ref0 = _mtf_np(np.clip((starless_src - v["blackpoint"])
-                               / (v["whitepoint"] - v["blackpoint"]), 0, 1),
-                       v["midtones"])
+        ref0 = _mtf_np(np.clip((starless_src - v["tone_black"])
+                               / (v["tone_white"] - v["tone_black"]), 0, 1),
+                       v["tone_mid"])
         assert np.abs(starless - ref0).max() < 1e-6
 
     def test_ha_continuum_clamp(self):
@@ -401,12 +401,12 @@ def test_hubble_ghs_pins_sky_and_nebula_independently():
     sky, sig, top = 0.005, 3e-5, 0.0089
     nb = (sky + rng.normal(0, sig, (16, 16, 3))).astype(np.float32)
     nb[0, 0], nb[0, 1] = top, sky
-    v = dict(f.defaults(), scnr=0.0, star_s=0.0)
-    for r in "SHO":
-        v.update({f"sky{r}": sky, f"sig{r}": sig, f"top{r}": top})
+    v = dict(f.defaults(), scnr=0.0, star_amount=0.0)
+    for r in "sho":
+        v.update({f"{r}_sky": sky, f"{r}_sigma": sig, f"{r}_top": top})
     for level, neb, strength in ((0.02, 1.0, 4.0), (0.12, 1.0, 1.0), (0.04, 0.7, 6.0)):
-        for r in "SHO":
-            v.update({f"level{r}": level, f"neb{r}": neb, f"str{r}": strength})
+        for r in "sho":
+            v.update({f"{r}_level": level, f"{r}_nebula": neb, f"{r}_strength": strength})
         out = f.bake([nb, np.zeros_like(nb)], v)
         assert np.allclose(out[0, 1], level, atol=1e-5)
         assert np.allclose(out[0, 0], neb, atol=1e-5)
@@ -416,10 +416,10 @@ def test_pinned_ghs_shows_three_controls_per_channel():
     """The anchors are measured from the image (kind="data"), so each channel
     offers only sky level, nebula level and stretch (Stylistic7, 2026-10-02)."""
     f = get_finish("Hubble")
-    for r in "SHO":
-        shown = [p.name for p in f.params if p.kind != "data" and p.name[-1] == r and not p.builtin]
-        assert sorted(shown) == sorted([f"level{r}", f"neb{r}", f"str{r}"]), shown
-        assert all(p.kind == "data" for p in f.params if p.name in (f"sky{r}", f"sig{r}", f"top{r}"))
+    for r in "sho":
+        shown = [p.name for p in f.params if p.kind != "data" and p.name.startswith(f"{r}_") and not p.builtin]
+        assert shown == [f"{r}_level", f"{r}_nebula", f"{r}_strength"], shown
+        assert all(p.kind == "data" for p in f.params if p.name in (f"{r}_sky", f"{r}_sigma", f"{r}_top"))
 
 
 def test_emission_hues_adds_each_line_in_its_own_colour():
@@ -433,11 +433,11 @@ def test_emission_hues_adds_each_line_in_its_own_colour():
     nb[0, 1] = (sky, top, sky)    # Hα only
     nb[0, 2] = (sky, sky, top)    # OIII only
     nb[0, 3] = (top, top, top)    # all three
-    v = dict(f.defaults(), star_s=0.0)
-    for r in "SHO":
-        v.update({f"sky{r}": sky, f"sig{r}": sig, f"top{r}": top, f"level{r}": 0.0, f"neb{r}": 1.0})
-    v.update(scale=1.0, colS_r=1.0, colS_g=0.0, colS_b=0.0, colH_r=1.0, colH_g=1.0, colH_b=0.0,
-             colO_r=0.5, colO_g=0.5, colO_b=1.0)
+    v = dict(f.defaults(), star_amount=0.0)
+    for r in "sho":
+        v.update({f"{r}_sky": sky, f"{r}_sigma": sig, f"{r}_top": top, f"{r}_level": 0.0, f"{r}_nebula": 1.0})
+    v.update(scale=1.0, s_colour_r=1.0, s_colour_g=0.0, s_colour_b=0.0, h_colour_r=1.0, h_colour_g=1.0,
+             h_colour_b=0.0, o_colour_r=0.5, o_colour_g=0.5, o_colour_b=1.0)
     out = f.bake([nb, np.zeros_like(nb)], v)
     assert np.allclose(out[0, 0], (1, 0, 0), atol=1e-5)
     assert np.allclose(out[0, 1], (1, 1, 0), atol=1e-5)
@@ -448,11 +448,11 @@ def test_emission_hues_adds_each_line_in_its_own_colour():
 
 def test_emission_hues_shows_stretch_controls_and_one_colour_per_line():
     f = get_finish("Emission Hues")
-    for r, group in (("S", "SII"), ("H", "Hα"), ("O", "OIII")):
+    for r, group in (("s", "SII"), ("h", "Hα"), ("o", "OIII")):
         shown = [p for p in f.params if p.kind != "data" and p.group == group]
-        assert [p.name for p in shown if p.kind == "float"] == [f"level{r}", f"neb{r}", f"str{r}"]
-        assert [p.name for p in shown if p.kind == "color"] == [f"col{r}_r", f"col{r}_g", f"col{r}_b"]
-        assert shown[0].name == f"col{r}_r", "the colour leads its section (Stylistic7, 2026-10-03)"
+        assert [p.name for p in shown if p.kind == "float"] == [f"{r}_level", f"{r}_nebula", f"{r}_strength"]
+        assert [p.name for p in shown if p.kind == "color"] == [f"{r}_colour_r", f"{r}_colour_g", f"{r}_colour_b"]
+        assert shown[0].name == f"{r}_colour_r", "the colour leads its section (2026-10-03)"
     authored = [p for p in f.params if not p.builtin and p.kind != "data"]
     assert authored[0].name == "scale" and authored[0].group == "", "overall scale sits at the top"
 
@@ -461,7 +461,7 @@ def test_emission_hues_overall_scale_is_a_linear_gain():
     f = get_finish("Emission Hues")
     rng = np.random.default_rng(2)
     nb = (0.005 + rng.random((8, 8, 3)) * 0.002).astype(np.float32)
-    v = dict(f.defaults(), star_s=0.0)
+    v = dict(f.defaults(), star_amount=0.0)
     base = f.bake([nb, np.zeros_like(nb)], dict(v, scale=1.0))
     half = f.bake([nb, np.zeros_like(nb)], dict(v, scale=0.5))
     under = base.max(axis=2) < 1.0      # untouched by the per-pixel overflow step
@@ -496,10 +496,10 @@ def test_show_clipping_paints_blown_and_crushed_pixels_only_where_there_is_data(
     nb[0, 0] = (top, sky, sky)          # SII only, full: (1, 0, 0) → blown
     nb[0, 1] = (0.0065, sky, sky)       # SII only, partial: pure red, G=B=0
     nb[0, 2] = (0.0, 0.0, 0.0)          # no data
-    v = dict(f.defaults(), star_s=0.0)
-    for r in "SHO":
-        v.update({f"sky{r}": sky, f"sig{r}": sig, f"top{r}": top, f"level{r}": 0.0, f"neb{r}": 1.0})
-    v.update(levelH=-0.1, scale=1.0)    # crush the Hα-only sky; unit gain
+    v = dict(f.defaults(), star_amount=0.0)
+    for r in "sho":
+        v.update({f"{r}_sky": sky, f"{r}_sigma": sig, f"{r}_top": top, f"{r}_level": 0.0, f"{r}_nebula": 1.0})
+    v.update(h_level=-0.1, scale=1.0)    # crush the Hα-only sky; unit gain
     plain = f.bake([nb, np.zeros_like(nb)], v)
     shown = f.bake([nb, np.zeros_like(nb)], dict(v, show_clipping=1.0))
     assert np.allclose(shown[0, 0], (1, 0, 1))
@@ -557,12 +557,11 @@ def test_channel_pinned_ghs_pins_sky_and_nebula_on_its_band():
         nb = np.full((2, 2, 3), 0.02, np.float32)          # other bands bright
         nb[..., band] = sky
         nb[0, 0, band] = top
-        v = dict(f.defaults(), **{f"sky{role}": sky, f"sig{role}": sig, f"top{role}": top,
-                                  f"level{role}": 0.07, f"neb{role}": 0.9})
+        v = dict(f.defaults(), tone_sky=sky, tone_sigma=sig, tone_top=top, tone_level=0.07, tone_nebula=0.9)
         out = f.bake([nb], v)
         assert np.allclose(out[0, 1], 0.07, atol=1e-5) and np.allclose(out[0, 0], 0.9, atol=1e-5)
         shown = [p.name for p in f.params if not p.builtin and p.kind != "data"]
-        assert shown == [f"level{role}", f"neb{role}", f"str{role}"]
+        assert shown == ["tone_level", "tone_nebula", "tone_strength"]
     prim = [f.inputs[0] for f in all_finishes() if f.name == "L"]
     assert prim[0] == "Linear L Starless" and "Post-Processed" in prim
 
@@ -576,9 +575,9 @@ def test_background_desaturation_fades_colour_below_the_level_keeping_luminance(
     nb = np.full((4, 4, 3), sky, np.float32)   # not 3 wide: a field must not look like a vec3
     nb[0, 0] = (0.0052, sky, sky)        # faint SII-only blotch: dark red
     nb[0, 1] = (top, sky, sky)           # bright SII: full red
-    v = dict(f.defaults(), star_s=0.0, scale=1.0)
-    for r in "SHO":
-        v.update({f"sky{r}": sky, f"sig{r}": sig, f"top{r}": top, f"level{r}": 0.0})
+    v = dict(f.defaults(), star_amount=0.0, scale=1.0)
+    for r in "sho":
+        v.update({f"{r}_sky": sky, f"{r}_sigma": sig, f"{r}_top": top, f"{r}_level": 0.0})
     srcs = [nb, np.zeros_like(nb)]
     plain = f.bake(srcs, v)
     assert np.array_equal(f.bake(srcs, dict(v, bg_desat=0.0)), plain)

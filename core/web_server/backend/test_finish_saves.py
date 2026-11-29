@@ -31,16 +31,27 @@ def client(monkeypatch):
 def test_save_list_and_delete(client):
     c, store = client
     assert c.get(URL).get_json() == {"saves": []}
-    r = c.post(URL, json={"params": {"strS": 6.15, "levelH": 0.04, "show_clipping": 0}})
+    r = c.post(URL, json={"params": {"s_strength": 6.15, "h_level": 0.04, "show_clipping": 0}})
     saves = r.get_json()["saves"]
-    assert len(saves) == 1 and saves[0]["params"] == {"strS": 6.15, "levelH": 0.04, "show_clipping": 0.0}
+    assert len(saves) == 1 and saves[0]["params"] == {"s_strength": 6.15, "h_level": 0.04, "show_clipping": 0.0}
     assert saves[0]["thumbnail"].startswith("data:image/jpeg")
-    c.post(URL, json={"params": {"strS": 7.0}})
+    c.post(URL, json={"params": {"s_strength": 7.0}})
     listed = c.get(URL).get_json()["saves"]
-    assert [s["params"]["strS"] for s in listed] == [6.15, 7.0]
+    assert [s["params"]["s_strength"] for s in listed] == [6.15, 7.0]
     assert ("finish_saves", "target", "abc", "Hybrid: P", "Hubble") in store
     left = c.delete(f"{URL}/{listed[0]['id']}").get_json()["saves"]
-    assert [s["params"]["strS"] for s in left] == [7.0]
+    assert [s["params"]["s_strength"] for s in left] == [7.0]
+
+
+def test_a_save_from_before_the_sliders_changed_is_dropped_on_listing(client):
+    """A save names sliders by name; one made for sliders the finish no longer
+    has means nothing and is dropped, from the listing and from the store."""
+    c, store = client
+    c.post(URL, json={"params": {"s_strength": 7.0}})
+    key = ("finish_saves", "target", "abc", "Hybrid: P", "Hubble")
+    store[key].append({"id": "old", "created": "2026-10-04T12:00:00+00:00", "params": {"strS": 6.0}, "thumbnail": None})
+    assert [s["params"] for s in c.get(URL).get_json()["saves"]] == [{"s_strength": 7.0}]
+    assert [s["id"] for s in store[key]] != ["old"] and len(store[key]) == 1
 
 
 @pytest.mark.parametrize("body", [{}, {"params": {}}, {"params": {"a": "x"}},

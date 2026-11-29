@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import inspect
 import keyword
-from dataclasses import dataclass, field, asdict, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 
 import numpy as np
 import xxhash
@@ -39,12 +39,12 @@ _RESERVED = (
 
 @dataclass(frozen=True)
 class Param:
-    """One knob: default value, [lo, hi] range, grid step (defaults to
-    (hi−lo)/15), slider label (defaults to the kwarg name), and scale
-    ('linear' | 'log' — log makes a grid step multiplicative). The kwarg
-    name becomes the WGSL uniform field and, when it matches the viewer's
-    seeding conventions (blackpoint/whitepoint/midtones or blackS/whiteS/
-    midS…), gets image-adaptive starting values for free."""
+    """One slider: default value, [lo, hi] range, grid step (defaults to
+    (hi−lo)/15), label (defaults to the argument's name), and scale
+    ('linear' | 'log' — log makes a grid step multiplicative). The argument's
+    name becomes the WGSL uniform field. `seed` names the measurement of the
+    image the slider starts at (see `finishes.seeding`); `band` which band
+    it is measured on; `help` is one sentence for its tooltip."""
     default: float
     lo: float
     hi: float
@@ -65,6 +65,15 @@ class Param:
     # Optional panel heading: the viewer groups consecutive params that share
     # a group under one heading (e.g. one panel per narrowband channel).
     group: str = ""
+    # Where the starting value comes from: "" keeps `default`; "black",
+    # "white", "mid" the stretch solved from the image; "sky", "sigma",
+    # "high" the measured sky median, sky noise and bright level;
+    # "star_white" the stars' white; "floor" the no-data coverage floor.
+    seed: str = ""
+    # The band of the primary input the seed is measured on, "r", "g" or
+    # "b"; "" pools every band (a linked stretch).
+    band: str = ""
+    help: str = ""
 
     def spec(self) -> dict:
         d = asdict(self)
@@ -88,31 +97,86 @@ class Color:
 COLOR_SUFFIXES = ("_r", "_g", "_b")
 
 
-def _expand_colors(fn):
-    """Replace each `Color` kwarg with its three scalar Params in the
-    signature, and hand the author a vec3 assembled from them."""
+def sliders(cls):
+    """Make `cls` a group of sliders, taken by a finish as ONE argument.
+
+    Give the class `Param` (or `Color`) fields with their defaults and a
+    docstring, and a `__call__` holding the group's math. The framework turns
+    each field into one slider named `<argument>_<field>`, shown under one
+    heading, and the finish's body receives an instance whose fields hold the
+    live values, so `tone(image)` is the whole stretch. Every group also takes
+    `group=` (the heading; a class may set its own default, else the argument
+    name is used) and `band=` ("r", "g" or "b": the band of the input the
+    group reads and its seeds are measured on; "" pools every band). A field
+    may be given a plain number instead of a Param to change its default
+    only: `PinnedStretch(band="r", strength=4.0)`."""
+    cls.__annotations__ = {**getattr(cls, "__annotations__", {}), "band": str, "group": str}
+    cls.band = getattr(cls, "band", "")
+    cls.group = getattr(cls, "group", "")
+    cls = dataclass(frozen=True)(cls)
+    cls.__sliders__ = True
+    return cls
+
+
+def _is_sliders(x) -> bool:
+    return getattr(type(x), "__sliders__", False)
+
+
+def _color_params(base: str, c: Color, label: str, group: str, kind) -> list:
+    """The three scalar Params a Color becomes, as signature parameters of
+    the same kind as the argument they replace (the order check in
+    `inspect.Signature` wants positional ones before keyword-only ones)."""
+    return [inspect.Parameter(base + suffix, kind, default=Param(
+        float(v), 0.0, 1.0, label=label, kind="color", group=group))
+        for suffix, v in zip(COLOR_SUFFIXES, c.default)]
+
+
+def _expand_knobs(fn):
+    """Replace each `Color` and each slider group in the signature with their
+    scalar Params, and hand the author a vec3 for the colour and an instance
+    with the live values for the group."""
     from finishes.stdlib import vec3
 
     sig = inspect.signature(fn)
-    colors = [n for n, q in sig.parameters.items() if isinstance(q.default, Color)]
-    if not colors:
+    plan, params = [], []     # plan: (argument, kind, members) to reassemble
+    for n, q in sig.parameters.items():
+        d = q.default
+        if isinstance(d, Color):
+            params += _color_params(n, d, d.label or n, d.group, q.kind)
+            plan.append((n, "color", None))
+        elif _is_sliders(d):
+            heading = d.group or n
+            members = []
+            for f in fields(d):
+                declared, value = f.default, getattr(d, f.name)
+                if isinstance(declared, Param):
+                    p = value if isinstance(value, Param) else replace(declared, default=float(value))
+                    p = replace(p, group=heading, band=p.band or d.band)
+                    params.append(inspect.Parameter(f"{n}_{f.name}", q.kind, default=p))
+                    members.append((f.name, "param", f"{n}_{f.name}"))
+                elif isinstance(declared, Color):
+                    c = value if isinstance(value, Color) else replace(declared, default=tuple(value))
+                    params += _color_params(f"{n}_{f.name}", c, c.label or f.name, heading, q.kind)
+                    members.append((f.name, "color", f"{n}_{f.name}"))
+            plan.append((n, "group", (d, members)))
+        else:
+            params.append(q)
+    if not plan:
         return fn
 
     def expanded(*srcs, **kwargs):
-        for n in colors:
-            kwargs[n] = vec3(*(kwargs.pop(n + c) for c in COLOR_SUFFIXES))
+        def colour(base):
+            return vec3(*(kwargs.pop(base + c) for c in COLOR_SUFFIXES))
+        for n, kind, spec in plan:
+            if kind == "color":
+                kwargs[n] = colour(n)
+            else:
+                inst, members = spec
+                kwargs[n] = replace(inst, **{
+                    fname: colour(base) if mkind == "color" else kwargs.pop(base)
+                    for fname, mkind, base in members})
         return fn(*srcs, **kwargs)
 
-    params = []
-    for n, q in sig.parameters.items():
-        if n not in colors:
-            params.append(q)
-            continue
-        c = q.default
-        for suffix, v in zip(COLOR_SUFFIXES, c.default):
-            params.append(q.replace(name=n + suffix, default=Param(
-                float(v), 0.0, 1.0, label=c.label or n, kind="color",
-                group=c.group)))
     expanded.__name__ = getattr(fn, "__name__", "finish")
     expanded.__doc__ = fn.__doc__
     expanded.__signature__ = sig.replace(parameters=params)
@@ -161,6 +225,26 @@ class Finish:
 
     def defaults(self) -> dict:
         return {p.name: p.default for p in self.params}
+
+    def seeds(self, table: dict) -> dict:
+        """Starting values for the sliders that declare a `seed`, read from a
+        seed table (`finishes.seeding.seed_table`) by the slider's `band`,
+        clamped to its range as the viewer clamps them. A mono image has one
+        band, which every band reads."""
+        out = {}
+        for p in self.params:
+            if not p.seed:
+                continue
+            if p.seed in table:
+                v = table[p.seed]
+            else:
+                bands = table["bands"]
+                src = bands[min("rgb".index(p.band), len(bands) - 1)] if p.band else table["pooled"]
+                if p.seed not in src:
+                    continue
+                v = src[p.seed]
+            out[p.name] = float(min(p.hi, max(p.lo, v)))
+        return out
 
     def bake(self, sources: list, values: "dict | None" = None) -> np.ndarray:
         """Server-side evaluation: run the ORIGINAL function on numpy
@@ -223,8 +307,9 @@ def _trace(fn, name: str, inputs: tuple) -> "tuple[str, list, object]":
             positional.append(p.name)
         else:
             raise FinishDefinitionError(
-                f"{name}: parameter {p.name!r} has a non-Param default — "
-                f"knobs must be `Param(...)`, sources must be positional")
+                f"{name}: parameter {p.name!r} has a default that is not a "
+                f"slider — sliders are `Param(...)`, `Color(...)` or a "
+                f"@sliders group; images are positional arguments")
     if len(positional) != len(inputs):
         raise FinishDefinitionError(
             f"{name}: {len(positional)} positional args but {len(inputs)} "
@@ -290,7 +375,7 @@ TRIM_RAGGED = Param(
 # moment a seeded black point drops below the pedestal (2026-09-03).
 TRIM_FLOOR = Param(
     0.0, 0.0, 1.0, step=0.001, label="Coverage floor",
-    name="trim_floor", builtin=True,
+    name="trim_floor", builtin=True, seed="floor",
 )
 
 # The built-in last-pass knob: paint clipped pixels so the user can see
@@ -478,7 +563,7 @@ def finish(name: str, inputs: tuple, alt_primaries: tuple = (),
             raise FinishDefinitionError(
                 f"{name}: the PRIMARY input can't be optional (it supplies the"
                 f" tile geometry)")
-        composed = _with_common_first_pass(_expand_colors(fn), tuple(inputs),
+        composed = _with_common_first_pass(_expand_knobs(fn), tuple(inputs),
                                            tuple(optional), colour=role is None)
         wgsl, params, root = _trace(composed, name, tuple(inputs))
         # Hash the AUTHOR's source (the wrapper is identical everywhere and
@@ -489,9 +574,10 @@ def finish(name: str, inputs: tuple, alt_primaries: tuple = (),
             # common4: + the show-clipping last pass and Color expansion
             # (2026-10-03). common5: + background desaturation (2026-10-04).
             # common6: + an optional input blanked where a band is missing
-            # (2026-10-19). Bumping the tag is what invalidates every served
+            # (2026-10-19). common7: slider groups, explicit seeds (2026-11-29).
+            # Bumping the tag is what invalidates every served
             # spec and cached preview exactly once when the shared pass changes.
-            + "|common6"
+            + "|common7"
         ).hexdigest()
         from extension_info import describe
         f = Finish(name=name, inputs=tuple(inputs), optional=tuple(optional),

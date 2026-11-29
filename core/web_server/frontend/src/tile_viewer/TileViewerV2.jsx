@@ -33,7 +33,7 @@ import {
     describeMove,
     buildCellFinishParams,
 } from './generic_grid.js';
-import { stfSeed } from './finish_seed.js';
+import { boundsOf, seedTable, seedValues } from './finish_seed.js';
 import PolygonOverlay from './PolygonOverlay.jsx';
 import TextOverlay from './TextOverlay.jsx';
 import FinishControls from './FinishControls.jsx';
@@ -353,18 +353,13 @@ export default function TileViewerV2({
         renderer.clearGrid();
         const init = {};
         for (const p of activeFinish.params) init[p.name] = p.default;
-        // Hand the finish's declared ranges to the seeder so it solves the
-        // midtones from values that will SURVIVE the clamp below — otherwise
-        // a param whose range excludes this gauge silently renders the
-        // background at the wrong level (see finish_seed.js channelStf).
-        const pb = new Map(activeFinish.params.map(
-            (p) => [p.name, { lo: p.lo, hi: p.hi }]));
-        const seed = stfSeed(primary?.channelStats, primary?.bandRoles, primary?.colorspace,
-                             (n) => pb.get(n) ?? null, undefined, primary?.channelStatsStarless);
+        // The seeder gets the finish's declared ranges so it solves the
+        // midtones from values that survive the clamp (finish_seed.js).
+        const table = seedTable(primary?.channelStats, primary?.colorspace,
+                                boundsOf(activeFinish.params), undefined, primary?.channelStatsStarless);
+        const seed = table ? seedValues(activeFinish.params, table) : null;
         if (seed) {
-            for (const p of activeFinish.params) {
-                if (p.name in seed) init[p.name] = Math.min(p.hi, Math.max(p.lo, seed[p.name]));
-            }
+            Object.assign(init, seed);
             setSeedReady(true);   // release the first paint (see the tile effect)
         }
         setSeedValues(seed ? init : {});
@@ -868,7 +863,6 @@ export default function TileViewerV2({
                             onChange={(patch) => setGenericValues((s) => ({ ...s, ...patch }))}
                             seedValues={seedValues}
                             channelStats={primary?.channelStats}
-                            bandRoles={primary?.bandRoles}
                             folded={folded}
                             onToggleSection={toggleSection}
                         />

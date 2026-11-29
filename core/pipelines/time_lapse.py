@@ -242,9 +242,10 @@ def hubble_values(sho: ImageMetadata, look: dict) -> dict:
     composite — the final night's, so every frame is stretched the same and
     the noise of the early ones shows for what it is — under the sliders of
     the saved `look` (`saved_look`)."""
-    from finishes.preview import _stf_values
+    from finishes.registry import get_finish
+    from finishes.seeding import seed_table
     arr = _read(sho)
-    seeded = {k: float(v) for k, v in _stf_values(arr, ("S", "H", "O"), anchors_from=arr).items()}
+    seeded = get_finish("Hubble").seeds(seed_table(arr, anchors_from=arr))
     return {**seeded, **look}
 
 

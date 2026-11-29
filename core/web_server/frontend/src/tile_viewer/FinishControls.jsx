@@ -9,8 +9,8 @@
  * `values` are the current param values by name, `onChange(patch)` merges
  * new ones; `seedValues` are what the image-adaptive seed produced (slider
  * ranges centre on these, not the live values, so the track never moves
- * under the user's finger); `channelStats` / `bandRoles` are input 0's
- * (the noise scale of the stretch sliders); `folded` names the collapsed
+ * under the user's finger); `channelStats` are input 0's (the noise scale
+ * of the stretch sliders); `folded` names the collapsed
  * sections and `onToggleSection(title)` flips one.
  */
 import Box from '@mui/material/Box';
@@ -19,13 +19,14 @@ import Collapse from '@mui/material/Collapse';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Slider from '@mui/material/Slider';
 import Switch from '@mui/material/Switch';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 
 import LineColorPicker from './LineColorPicker.jsx';
 
 
 export default function FinishControls({
-    params, values, onChange, seedValues, channelStats, bandRoles, folded, onToggleSection,
+    params, values, onChange, seedValues, channelStats, folded, onToggleSection,
 }) {
     // `kind: "data"` params are measured from the image (seeded), not controls.
     const shown = params.filter((p) => p.kind !== 'data');
@@ -66,9 +67,11 @@ export default function FinishControls({
         />
     ) : (
         <Box key={p.name}>
-            <Typography variant="caption" sx={{ display: 'block', opacity: 0.85 }}>
-                {p.label} — {fmtParam(values[p.name] ?? p.default)}
-            </Typography>
+            <Tooltip title={p.help || ''} placement="left" enterDelay={600} disableHoverListener={!p.help}>
+                <Typography variant="caption" sx={{ display: 'block', opacity: 0.85 }}>
+                    {p.label} — {fmtParam(values[p.name] ?? p.default)}
+                </Typography>
+            </Tooltip>
             {(() => {
                 // STRETCH SLIDERS ARE +/-3 SIGMA WINDOWS around the seeded
                 // point (Stylistic7, 2026-09-03). A black point lives within a
@@ -82,9 +85,9 @@ export default function FinishControls({
                 // declared range (log where they ask for it).
                 const SIGMA_SPAN = 3;
                 const st = channelStats;
-                // A per-band param is suffixed by its band's role; a linked
-                // one (no such band) pools every band's sigma.
-                const chIdx = bandRoles?.indexOf(p.name.slice(-1)) ?? -1;
+                // A slider with a band reads that band's sigma (a mono
+                // image's one band serves every band); a linked one pools.
+                const chIdx = p.band && st?.length ? Math.min('rgb'.indexOf(p.band), st.length - 1) : -1;
                 const sigmaOf = () => {
                     if (!st || !st.length) return null;
                     const c = chIdx >= 0 ? st[chIdx] : null;
@@ -100,8 +103,8 @@ export default function FinishControls({
                 // a +/-3 sigma window moves it 0.9% and does visibly
                 // nothing (Stylistic7, 2026-09-04). White therefore gets a
                 // GEOMETRIC window around its seed instead.
-                const isBlack = /^black/.test(p.name);
-                const isWhite = /^white/.test(p.name) || /white$/.test(p.name);
+                const isBlack = p.seed === 'black';
+                const isWhite = p.seed === 'white' || p.seed === 'star_white';
                 const sig = isBlack ? sigmaOf() : null;
                 if (anchor != null && isWhite) {
                     const lo = Math.max(p.lo, anchor / 4);

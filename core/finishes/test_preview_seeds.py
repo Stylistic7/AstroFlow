@@ -1,22 +1,14 @@
-"""_stf_values — the Python twin of the viewer's stfSeed (2026-09-03
-recalibration). Pins the two input shapes the canonical preview actually
-sends (a 3-band composite through BOTH the per-channel and the pooled
-LINKED path — the linked path with a 3-D array is the one the first
-deploy broke) and the recipe's three properties: sky anchoring, the
-gauge-aware white floor, and the trim_floor emission.
-"""
+"""The server's seed table (`finishes.seeding`), the twin of finish_seed.js."""
 import numpy as np
 
-from finishes.preview import _stf_values
+from finishes.seeding import seed_table
 
 PED = 0.005
 
 
-def _composite():
-    rng = np.random.default_rng(5)
-    h, w = 120, 160
-    a = np.full((h, w, 3), PED, np.float32)
-    a += rng.normal(0, 2e-5, a.shape).astype(np.float32)
+def _composite(seed=0, h=120, w=160):
+    rng = np.random.default_rng(seed)
+    a = (PED + rng.normal(0, 3e-5, (h, w, 3))).astype(np.float32)
     a[30:60, 40:90, :] += 4e-4                    # nebulosity
     for _ in range(40):                           # stars
         y, x = rng.integers(2, h - 2), rng.integers(2, w - 2)
@@ -24,86 +16,71 @@ def _composite():
     return a
 
 
-def test_linked_path_accepts_a_3band_array():
-    """The pooled (suffixes=None) path with an (H, W, 3) array — the
-    canonical preview's RGB branch and the star_mid probe both send
-    this; a 2-D sky mask must mask per-pixel, not broadcast-fail."""
-    v = _stf_values(_composite(), None)
-    assert set(v) >= {"blackpoint", "whitepoint", "midtones", "trim_floor"}
-    assert 0 < v["blackpoint"] < PED
-    assert v["whitepoint"] > v["blackpoint"]
-
-
-def test_sky_anchoring_and_bright_white():
-    a = _composite()
-    v = _stf_values(a, ("S", "H", "O"))
-    for s in "SHO":
-        bp, wp = v[f"black{s}"], v[f"white{s}"]
-        # black anchors just below the SKY level, not dragged by signal
-        assert PED - 3e-4 < bp < PED
-        # white is a BRIGHT anchor — far above sky, so the background's
-        # own noise cannot fill the display range
-        assert wp > PED * 2
-    # trim_floor lands below sky, above zero — the coverage-ramp cut
-    assert 0 < v["trim_floor"] < PED
+def test_black_sits_under_the_sky_and_white_on_a_bright_level():
+    t = seed_table(_composite())
+    assert len(t["bands"]) == 3
+    for b in t["bands"] + [t["pooled"]]:
+        assert PED - 3e-4 < b["black"] < PED          # just below the sky, not dragged by signal
+        assert b["white"] > 2 * PED                   # far above sky: the noise cannot fill the range
+        assert 0 < b["mid"] < 1
+    assert 0 < t["floor"] < PED                       # the coverage-ramp cut sits below the sky
+    assert t["star_white"] == float(np.mean([b["white"] for b in t["bands"]]))
 
 
 def test_white_does_not_collapse_on_a_sparse_field():
-    """The 2026-09-03 regression: an astro frame is ~99% background, so a
-    p99 white anchor sits a few sigma above sky, the span collapses, and
-    everything brighter blows out (1.3% of a real broadband target
-    saturated; the display 'popped' washed-out the moment the seed
-    landed). The bright anchor must stay clear of the noise even when
-    only a fraction of a percent of pixels carry signal."""
+    """An astro frame is ~99% background: a p99 white sat a few sigma above
+    the sky and everything brighter blew out (2026-09-03). The bright level
+    stays clear of the noise when a fraction of a percent of pixels carry
+    signal."""
     rng = np.random.default_rng(11)
     h, w = 200, 200
     a = np.full((h, w, 3), PED, np.float32)
     a += rng.normal(0, 2e-5, a.shape).astype(np.float32)
-    n_bright = int(0.002 * h * w)                 # 0.2% of the frame
-    ys = rng.integers(0, h, n_bright); xs = rng.integers(0, w, n_bright)
+    n_bright = int(0.002 * h * w)
+    ys, xs = rng.integers(0, h, n_bright), rng.integers(0, w, n_bright)
     a[ys, xs, :] = 0.4
-    v = _stf_values(a, None)
+    p = seed_table(a)["pooled"]
     sky_sigma = 1.4826 * float(np.median(np.abs(a - np.median(a))))
-    assert v["whitepoint"] > np.median(a) + 20 * sky_sigma, (
-        f"white {v['whitepoint']:.6f} collapsed onto the noise floor")
-    # and the stretch must not be so tight that the background saturates
-    assert v["whitepoint"] - v["blackpoint"] > 30 * sky_sigma
+    assert p["white"] > np.median(a) + 20 * sky_sigma
+    assert p["white"] - p["black"] > 30 * sky_sigma
 
 
-def test_per_band_and_linked_keys_are_both_emitted():
-    v = _stf_values(_composite(), ("S", "H", "O"))
-    assert {"blackS", "whiteH", "midO", "blackpoint", "whitepoint", "midtones",
-            "trim_floor", "star_white"} <= set(v)
+def test_a_mono_image_has_one_band_whichever_shape_it_comes_in():
     mono = _composite()[..., 1:2]
-    w = _stf_values(mono, ("H",))
-    assert "blackH" in w and "blackS" not in w
+    assert len(seed_table(mono)["bands"]) == 1
+    assert len(seed_table(mono[..., 0])["bands"]) == 1
 
 
-def test_seeds_carry_the_pinned_ghs_data_anchors():
-    """Hubble reads each channel's sky median, sky noise and bright level
-    from the seed (`sky<R>`, `sig<R>`, `top<R>`), twin of finish_seed.js."""
-    from finishes.preview import _stf_values
+def test_the_pinned_stretch_anchors_are_the_sky_its_noise_and_the_bright_level():
     rng = np.random.default_rng(2)
     arr = (0.005 + rng.normal(0, 3e-5, (200, 200, 3))).astype(np.float32)
-    arr[:20, :20] += 0.004                       # some bright nebula
-    out = _stf_values(arr, ("S", "H", "O"))
-    for r in "SHO":
-        assert abs(out[f"sky{r}"] - 0.005) < 2e-5
-        assert 1.5e-5 < out[f"sig{r}"] < 6e-5
-        assert out[f"top{r}"] > out[f"sky{r}"] + 50 * out[f"sig{r}"]
+    arr[:20, :20] += 0.004
+    for b in seed_table(arr)["bands"]:
+        assert abs(b["sky"] - 0.005) < 2e-5
+        assert 1.5e-5 < b["sigma"] < 6e-5
+        assert b["high"] > b["sky"] + 50 * b["sigma"]
 
 
-def test_pinned_ghs_anchors_ignore_the_stars():
-    """With a stars layer composited in, the black/white seeds see the stars
-    but the pinned-GHS anchors come from the starless primary alone."""
-    from finishes.preview import _stf_values
+def test_the_anchors_come_from_the_starless_primary_not_the_composite():
+    """Black and white see the stars (the stretch belongs to the picture); the
+    pinned-stretch anchors see the starless layer alone."""
     rng = np.random.default_rng(3)
-    starless = (0.005 + rng.normal(0, 3e-5, (300, 300, 3))).astype(np.float32)
-    starless[:30, :30] += 0.003                  # nebula
-    stars = np.zeros_like(starless)
-    stars[::7, ::7] = 0.4                        # a crowded star field
-    out = _stf_values(starless + stars, ("S", "H", "O"), anchors_from=starless)
-    alone = _stf_values(starless, ("S", "H", "O"))
-    for r in "SHO":
-        assert out[f"top{r}"] == alone[f"top{r}"]
-        assert out[f"white{r}"] > 10 * alone[f"top{r}"]   # the stars dominate the composite
+    starless = (0.005 + rng.normal(0, 3e-5, (200, 200, 3))).astype(np.float32)
+    composite = starless.copy()
+    composite[::7, ::7] += 0.3                        # a star field
+    with_stars = seed_table(composite, anchors_from=starless)
+    alone = seed_table(starless)
+    for a, b in zip(with_stars["bands"], alone["bands"]):
+        assert (a["sky"], a["sigma"], a["high"]) == (b["sky"], b["sigma"], b["high"])
+    assert with_stars["pooled"]["white"] > alone["pooled"]["white"]
+
+
+def test_the_stock_finishes_read_their_seeds_off_the_table():
+    from finishes.registry import get_finish
+    t = seed_table(_composite())
+    hub = get_finish("Hubble").seeds(t)
+    assert hub["s_sky"] == t["bands"][0]["sky"] and hub["o_top"] == t["bands"][2]["high"]
+    assert hub["star_white"] == t["star_white"] and hub["trim_floor"] == t["floor"]
+    assert "s_level" not in hub
+    rgb = get_finish("RGB").seeds(t)
+    assert rgb["tone_black"] == t["pooled"]["black"] and rgb["tone_white"] == min(1.0, t["pooled"]["white"])
