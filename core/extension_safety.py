@@ -25,14 +25,16 @@ from pathlib import Path
 _CORE = Path(__file__).resolve().parent
 NS = "extensions"
 
-#: AstroFlow's own packages and modules: the framework a file is expected to use.
+#: AstroFlow's own packages and modules: the framework a file is expected to
+#: use. A package here may have no __init__.py (decisions, for one).
 ASTROFLOW_MODULES = frozenset(
     {p.stem for p in _CORE.iterdir()
-     if (p.is_dir() and (p / "__init__.py").is_file()) or (p.suffix == ".py" and not p.name.startswith("test_"))})
+     if (p.is_dir() and any(p.glob("*.py"))) or (p.suffix == ".py" and not p.name.startswith("test_"))})
 
 #: Packages a pipeline or finish may compute with, and the harmless standard library.
 TRUSTED_MODULES = frozenset({
-    "numpy", "scipy", "astropy", "skimage", "cv2", "pyvips", "frozendict", "beartype", "structlog", "pandas",
+    "numpy", "scipy", "astropy", "skimage", "cv2", "pyvips", "PIL", "ray", "frozendict", "beartype", "structlog",
+    "pandas",
     "math", "cmath", "dataclasses", "typing", "functools", "itertools", "collections", "re", "json", "datetime",
     "enum", "statistics", "fractions", "decimal", "operator", "string", "textwrap", "copy", "abc", "numbers",
     "random", "time", "warnings", "contextlib", "inspect", "logging", "uuid", "hashlib", "base64", "struct",

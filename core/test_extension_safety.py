@@ -25,6 +25,9 @@ for_stack, for_target, for_mosaic = register(PIPELINE, post_processed_master)
 def test_a_file_that_keeps_to_astroflow_and_numpy_reaches_for_nothing():
     v = es.classify(STOCK_LIKE)
     assert v.keeps_to_astroflow and v.reaches == () and v.error is None and len(v.hash) == 16
+    # every AstroFlow package counts as the framework, with or without an __init__.py
+    assert {"pipelines", "finishes", "stacks", "decisions", "mosaics"} <= es.ASTROFLOW_MODULES
+    assert es.classify("import ray\nfrom decisions.settings import ProcessingConfig\n").keeps_to_astroflow
 
 
 def test_each_capability_is_named_with_what_asked_for_it():
