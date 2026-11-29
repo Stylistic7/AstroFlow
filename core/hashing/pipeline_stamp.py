@@ -24,9 +24,14 @@ every produced image's header as `PIPEHASH` (`products.registry._stamp_header`):
     NAMED parameter counts: `*cal_masters` are data (whether a user has darks
     is not a pipeline property), and raw frames carry no stamp.
 
+  * The PIPELINE'S SETTINGS enter by value: the fields of `ProcessingConfig`
+    that shape a master's pixels (`ProcessingConfig.pipeline_settings`), so
+    two pipelines with one op chain but different settings — GraXpert on or
+    off — stamp differently, and so does a user's pipeline that changes a
+    setting, wherever its file lives.
+
 Nothing user-specific enters: no paths, no data hashes, no parameters that
-differ by user (today's science parameters are code defaults; a user-editable
-one would be folded in here, by value, the day it exists).
+differ by user.
 
 Python version: the AST serialization is the same across the versions this
 code runs on (3.12 in the app bundles, 3.13 in the dev venv) for ordinary
@@ -106,12 +111,14 @@ def science_code_hash() -> str:
     return science_code_hash_of(_ROOT)
 
 
-def pipeline_stamp(op_name: str, upstream: str | None, code: str | None = None) -> str:
-    """The stamp an op writes on its output: the science code, the op, and
-    the stamp of its primary input (None for an op whose primary input is raw
-    data, or has no image input at all)."""
+def pipeline_stamp(op_name: str, upstream: str | None, code: str | None = None,
+                   settings: str | None = None) -> str:
+    """The stamp an op writes on its output: the science code, the op, the
+    stamp of its primary input (None for an op whose primary input is raw
+    data, or has no image input at all) and the pipeline's settings (None
+    for an op that takes no config)."""
     code = science_code_hash() if code is None else code
-    return xxhash.xxh64(f"{code}|{op_name}|{upstream or ''}").hexdigest()
+    return xxhash.xxh64(f"{code}|{op_name}|{upstream or ''}|{settings or ''}").hexdigest()
 
 
 def stamp_of(header: dict | None) -> str | None:

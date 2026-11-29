@@ -49,7 +49,7 @@ def pipeline(display_name: str, processes: type,
              listed: bool = True, author: "str | None" = None,
              version: "str | None" = None,
              description: "str | None" = None,
-             supersede: bool = True) -> Callable:
+             supersede: bool = True, home: "dict | None" = None) -> Callable:
     """Decorator: register the wrapped function as an entry point for
     pipeline `display_name`, handling cart entries whose object class
     is `processes`. Re-registration silently overrides (so a user
@@ -65,6 +65,10 @@ def pipeline(display_name: str, processes: type,
     versions of one product identity in a single run — the time-lapse, one
     per night — supersession would delete each earlier landing as the next
     one completes, while other nodes of the same run still read it.
+
+    `home` is the pipeline FILE when the entry point is written elsewhere
+    (`pipelines.framework.register` makes entry points for a file that only
+    calls it): `{"file", "line", "doc"}` of that file, for the listing.
 
     The runner ONLY traces — it does not snapshot the workflow graph.
     Snapshotting lives at the cart-dispatch sites (`_eager_trace_pipeline`),
@@ -99,6 +103,7 @@ def pipeline(display_name: str, processes: type,
         runner._pipeline_supersedes = supersede
         runner._pipeline_about = {"author": author, "version": version,
                                   "description": description}
+        runner._pipeline_home = home
         _REGISTRY[(display_name, processes)] = runner
         return runner
 

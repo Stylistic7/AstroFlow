@@ -73,3 +73,17 @@ the recipe, then a "Notes" section with the measurements behind the choices.
 Start with `hybrid_siril_oss_mosaic.py` (one setting), then
 `hybrid_siril_graxpert_oss_mosaic.py` (the full shape), then
 `hybrid_siril_site_model_oss_mosaic.py` (an extra input to the integration).
+
+## Sharing masters
+
+A master AstroFlow makes carries a pipeline stamp in its header, `PIPEHASH`:
+a hash of the science code, the chain of steps that made it, and the settings
+the pipeline set (background extraction on or off, the pedestal). Two
+machines running the same pipeline file on the same AstroFlow release make
+masters with the same stamp. When a shared master folder brings in someone
+else's master, AstroFlow compares its stamp with the masters the same-named
+pipeline has built here: a match merges silently; a different stamp merges
+with a concern on the stack saying whether it is another version of the same
+pipeline or a different pipeline; a master from a pipeline that has built
+nothing here yet merges without a verdict. For a group to see one identical
+mosaic, everyone runs the same pipeline file on the same release.

@@ -42,11 +42,14 @@ def first_paragraph(doc: "str | None") -> "str | None":
 
 def describe(fn, *, doc: "str | None", author: "str | None" = None,
              version: "str | None" = None,
-             description: "str | None" = None) -> dict:
+             description: "str | None" = None,
+             source: "str | Path | None" = None, line: "int | None" = None) -> dict:
     """The listing facts for the code that defines `fn`. `doc` is the
-    docstring to summarise when no `description` was declared."""
-    source = Path(inspect.getsourcefile(fn)).resolve()
-    line = inspect.getsourcelines(fn)[1]
+    docstring to summarise when no `description` was declared; `source` and
+    `line` name the defining file when it is not where `fn` was written (a
+    pipeline file registering through `pipelines.framework.register`)."""
+    source = Path(source or inspect.getsourcefile(fn)).resolve()
+    line = line or inspect.getsourcelines(fn)[1]
     builtin = source.is_relative_to(_CORE)
     return {
         "author": author or ("AstroFlow" if builtin else None),

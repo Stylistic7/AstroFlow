@@ -12,13 +12,21 @@ where they would stack and calibrate a local one.
 
 MERGING. Every foreign stack merges — "people may wish to merge masters they
 no longer have the raw subframes for". The pipeline stamp
-(`hashing.pipeline_stamp`) only LABELS: a foreign master whose stamp matches
-one of this instance's own post-processed masters merges silently; one with
-another stamp, or none (stacked outside AstroFlow), merges with a CONCERN on
-the stack naming it, which the target and mosaic pages bubble up. A master
-with no stamp is a raw integration: it goes through this instance's own
-post-stack calibration first (`foreign_post_processed_master`), so what the
-mosaic merges is on the same flux scale and background as everything else.
+(`hashing.pipeline_stamp`) only LABELS. The reference is the masters this
+instance has built, per pipeline (`local_pipeline_stamps`): a foreign master
+that names its pipeline (the publisher's `shared` sidecar section) is judged
+against that pipeline's own masters here, so a master by "Siril + GraXpert
++ OSS Mosaic" is SAME when this instance's Siril + GraXpert masters carry
+its stamp, OTHER when they carry a different one (another version of
+AstroFlow, or an edited copy of the pipeline), and UNKNOWN (no label, no
+concern) while that pipeline has built nothing here. A master naming a
+pipeline not installed here is OTHER; one naming none is judged against
+every master built here. OTHER, and no stamp at all (stacked outside
+AstroFlow), merge with a CONCERN on the stack saying which, which the
+target and mosaic pages bubble up. A master with no stamp is a raw
+integration: it goes through this instance's own post-stack calibration
+first (`foreign_post_processed_master`), so what the mosaic merges is on the
+same flux scale and background as everything else.
 
 IDENTITY. `stable_hash` is the master's `STBLHASH` — its oldest subframe,
 stamped by the AstroFlow that stacked it — so a foreign master of the very
@@ -62,11 +70,14 @@ class ForeignStack(Stack):
     master_path: str = ""
     shared_dir: str = ""          # the shared master folder it was found in
     pipeline_stamp: str = ""      # the master's PIPEHASH; "" = stacked outside AstroFlow
-    same_pipeline: bool = False   # the stamp matches a master this instance built
+    pipeline_name: str = ""       # the pipeline the publisher named; "" = not said
+    # The stamp matches a master this instance built with that pipeline (True),
+    # does not (False), or there is nothing here to compare with yet (None).
+    same_pipeline: bool | None = None
     observer: str | None = None   # OBSERVER, for credit — never for merging
 
     @classmethod
-    def from_master(cls, meta: ImageMetadata, *, same_pipeline: bool, shared_dir: str) -> "ForeignStack":
+    def from_master(cls, meta: ImageMetadata, *, same_pipeline: bool | None, shared_dir: str) -> "ForeignStack":
         from file_io.sidecar import get_section
         from hashing.pipeline_stamp import stamp_of
         h = meta.header
@@ -80,7 +91,7 @@ class ForeignStack(Stack):
         return cls(
             # The label is identity: a stamp that starts matching re-keys the
             # targets and mosaics the stack is in, so the concern is re-judged.
-            content_hash=hash_list([content_hash, "same" if same_pipeline else "other"]),
+            content_hash=hash_list([content_hash, {True: "same", False: "other", None: "unknown"}[same_pipeline]]),
             # An AstroFlow master names its oldest subframe; any other master
             # is only its pixels.
             stable_hash=str(h.get("STBLHASH") or meta.stable_hash),
@@ -101,6 +112,7 @@ class ForeignStack(Stack):
             master_path=str(meta.filename),
             shared_dir=shared_dir,
             pipeline_stamp=stamp_of(h) or "",
+            pipeline_name=str(shared.get("pipeline") or ""),
             same_pipeline=same_pipeline,
             observer=(str(shared.get("observer") or h.get("OBSERVER") or "").strip() or None),
         )
@@ -152,16 +164,39 @@ def shared_dir_of(path: str | Path, shared_dirs: tuple[str, ...]) -> str:
     return ""
 
 
-def choose_foreign_masters(masters: dict, hashes, local_stamps) -> list[tuple[ImageMetadata, bool]]:
-    """One master per stable hash among `hashes` (keys into `masters`), with
-    whether our pipeline made it: that one wins, then the smaller hash."""
+def same_pipeline_as_here(meta: ImageMetadata, local_stamps: tuple) -> bool | None:
+    """Whether a shared master's pipeline made the same masters here: True,
+    False, or None when there is nothing to compare with yet (see the module
+    docstring). `local_stamps` are `(pipeline name, stamp)` pairs of the
+    masters this instance built."""
+    from file_io.sidecar import get_section
     from hashing.pipeline_stamp import stamp_of
+    stamp = stamp_of(meta.header)
+    if not stamp:
+        return False
+    by_pipeline: dict[str, set] = {}
+    for pipeline, s in local_stamps:
+        by_pipeline.setdefault(pipeline, set()).add(s)
+    name = str((get_section(meta.filename, SHARED_SECTION) or {}).get("pipeline") or "")
+    if name in by_pipeline:
+        return stamp in by_pipeline[name]
+    if name:
+        from pipelines.registry import registered_pipeline_names
+        return None if name in registered_pipeline_names() else False
+    every = {s for stamps in by_pipeline.values() for s in stamps}
+    return (stamp in every) if every else None
+
+
+def choose_foreign_masters(masters: dict, hashes, local_stamps) -> list[tuple[ImageMetadata, bool | None]]:
+    """One master per stable hash among `hashes` (keys into `masters`), with
+    whether our pipeline made it (`same_pipeline_as_here`): that one wins,
+    then the smaller hash."""
     chosen: dict[str, tuple] = {}
     for h in hashes:
         meta = masters[h]
-        same = stamp_of(meta.header) in local_stamps
+        same = same_pipeline_as_here(meta, local_stamps)
         key = str(meta.header.get("STBLHASH") or meta.stable_hash)
-        rank = (not same, meta.content_hash)
+        rank = (same is not True, meta.content_hash)
         if key not in chosen or rank < chosen[key][0]:
             chosen[key] = (rank, meta, same)
     return [(meta, same) for _key, (_rank, meta, same) in sorted(chosen.items())]
@@ -174,7 +209,8 @@ def identify_foreign_stacks(
 ) -> StacksDict:
     """The foreign stacks for the shared masters `hashes` (keys into
     `shared_ref`), one per stable hash, labelled by whether the master's
-    pipeline stamp is one of `local_stamps`. A master of subframes this
+    pipeline made the same masters here (`local_stamps`: the `(pipeline,
+    stamp)` pairs of the masters this instance built). A master of subframes this
     library holds itself — the stable hash is one of `local`'s, the stacks
     identified for the same pointing — is skipped: it is our own published
     copy coming back, or a remote-observatory dataset two members both own,
@@ -193,7 +229,7 @@ def identify_foreign_stacks(
             log.warning("shared master not admissible as a stack",
                         file=str(meta.filename), error=str(e))
             continue
-        n_same += same
+        n_same += same is True
         # In the node body: the key hashes only this source (stable_center, 2026-10-27).
         assert stack.stable_center, "foreign stack without a stable centre"
         out[stack.stable_hash] = ContextRef.store(("stacks", stack.stable_hash), stack)
@@ -219,13 +255,31 @@ def foreign_master(stack: ForeignStack) -> ImageMetadata:
             "another program. It is calibrated here (Gaia flux scale, background, pedestal) and "
             "merged; its integration and rejection are whatever that program did.",
             observer=stack.observer)
-    elif not stack.same_pipeline:
-        concerns.warn(
-            "Made by a different pipeline",
-            f"{Path(stack.master_path).name} was post-processed by an AstroFlow pipeline that is "
-            "not one this instance runs (another stacker, or another version of the code). It is "
-            "merged as it is.",
-            observer=stack.observer, pipeline_stamp=stack.pipeline_stamp)
+    elif stack.same_pipeline is False:
+        from pipelines.registry import registered_pipeline_names
+        who = Path(stack.master_path).name + (f" ({stack.observer})" if stack.observer else "")
+        name = stack.pipeline_name
+        if name and name in registered_pipeline_names():
+            concerns.warn(
+                f"Made by another version of {name}",
+                f"{who} was made by a pipeline named {name!r}, as one here, but its stamp matches no "
+                f"master that pipeline built on this instance: another version of AstroFlow, or an "
+                f"edited copy of the pipeline. The same frames would not come out the same here. It is "
+                f"merged as it is.",
+                observer=stack.observer, pipeline_stamp=stack.pipeline_stamp, pipeline=name)
+        elif name:
+            concerns.warn(
+                f"Made by {name}",
+                f"{who} was made by the pipeline {name!r}, which is not installed on this instance. It is "
+                f"merged as it is.",
+                observer=stack.observer, pipeline_stamp=stack.pipeline_stamp, pipeline=name)
+        else:
+            concerns.warn(
+                "Made by a different pipeline",
+                f"{who} was post-processed by an AstroFlow pipeline whose stamp matches no master built "
+                f"on this instance (another pipeline, or another version of the code), and its sidecar "
+                f"does not name it. It is merged as it is.",
+                observer=stack.observer, pipeline_stamp=stack.pipeline_stamp)
     # Before compute_image_metadata: its own log capture resets structlog on
     # the way out, so a concern filed after it is logged but never stored.
     from file_io.generic import read_header
@@ -253,18 +307,18 @@ def foreign_post_processed_master(stack: ForeignStack, config, post_process):
     return inherit_plate_solution(post_process(stack, config, master), master)
 
 
-def local_pipeline_stamps() -> tuple[str, ...]:
-    """The pipeline stamps of the post-processed masters THIS instance built
-    — the reference a foreign master's stamp must match. Read from the
-    product version log (every current master, every pipeline) and the
-    masters' SIDECARS (the header there is the file's at landing, and it is
-    what a consumer reads of a published copy); head-only (the durable
-    store), like the orphan sweep."""
+def local_pipeline_stamps() -> tuple[tuple[str, str], ...]:
+    """The `(pipeline name, stamp)` pairs of the post-processed masters THIS
+    instance built — the reference a foreign master's stamp is judged
+    against. Read from the product version log (every current master, every
+    pipeline) and the masters' SIDECARS (the header there is the file's at
+    landing, and it is what a consumer reads of a published copy); head-only
+    (the durable store), like the orphan sweep."""
     from context.cache import get_durable_cache
     from hashing.pipeline_stamp import stamp_of
     from metadata.sidecar_io import read_image_metadata
     dc = get_durable_cache()
-    stamps: set[str] = set()
+    stamps: set[tuple[str, str]] = set()
     for k in list(dc):
         if not (isinstance(k, tuple) and len(k) == 6 and k[0] == "product_versions"
                 and k[1] == "Stack" and k[4] == "Post-Processed"):
@@ -279,7 +333,7 @@ def local_pipeline_stamps() -> tuple[str, ...]:
                 continue
             stamp = stamp_of(meta.header) if meta is not None else None
             if stamp:
-                stamps.add(stamp)
+                stamps.add((str(k[3]), stamp))
     return tuple(sorted(stamps))
 
 

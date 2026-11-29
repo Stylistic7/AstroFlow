@@ -389,11 +389,13 @@ def _pipeline_stamp_for(op_name: str, params: list, args: tuple, kwargs: dict) -
     ImageMetadata or image path bound to a NAMED parameter. Varargs
     (`*cal_masters`, `*masters`) are data, not pipeline: how many a user has
     must not move the stamp."""
+    from decisions.settings import ProcessingConfig
     from hashing.pipeline_stamp import pipeline_stamp, stamp_of
     from metadata.classes import ImageMetadata
     named = [a for p, a in zip(params, args)
              if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
     named += [kwargs[p.name] for p in params if p.kind is p.KEYWORD_ONLY and p.name in kwargs]
+    settings = next((a.pipeline_settings() for a in named if isinstance(a, ProcessingConfig)), None)
     upstream = None
     for value in named:
         if isinstance(value, ImageMetadata):
@@ -406,7 +408,7 @@ def _pipeline_stamp_for(op_name: str, params: list, args: tuple, kwargs: dict) -
             except (OSError, ValueError):
                 upstream = None
             break
-    return pipeline_stamp(op_name, upstream)
+    return pipeline_stamp(op_name, upstream, settings=settings)
 
 
 def _stamp_header(

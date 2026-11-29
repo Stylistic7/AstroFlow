@@ -168,7 +168,9 @@ def pipeline_listing() -> list[dict]:
     for name, entries in sorted(by_name.items()):
         entries.sort(key=lambda e: _PROCESS_ORDER.index(e[0])
                      if e[0] in _PROCESS_ORDER else len(_PROCESS_ORDER))
-        fn = entries[0][1]._function
+        runner = entries[0][1]
+        fn = runner._function
+        home = getattr(runner, "_pipeline_home", None) or {}
         declared = {k: next((r._pipeline_about[k] for _, r in entries
                              if getattr(r, "_pipeline_about", {}).get(k)), None)
                     for k in ("author", "version", "description")}
@@ -176,7 +178,8 @@ def pipeline_listing() -> list[dict]:
             "name": name,
             # The pipeline FILE's docstring describes the pipeline; each
             # entry point's own docstring describes only one level of it.
-            **describe(fn, doc=fn.__globals__.get("__doc__"), **declared),
+            **describe(fn, doc=home.get("doc") or fn.__globals__.get("__doc__"),
+                       source=home.get("file"), line=home.get("line"), **declared),
             "processes": [c for c, _ in entries],
             "listed": all(getattr(r, "_pipeline_listed", True) for _, r in entries),
         })

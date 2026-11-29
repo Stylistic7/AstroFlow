@@ -210,6 +210,12 @@ class ProcessingConfig:
     # frames' sites resolved to as arguments.
     site_models: Any = None
 
+    def pipeline_settings(self) -> str:
+        """The settings that shape a master's pixels, as one line for the
+        pipeline stamp (`hashing.pipeline_stamp`): what a pipeline sets, or a
+        user changes, that the op chain alone would not show."""
+        return f"background_extraction={self.background_extraction}|background_pedestal={self.background_pedestal!r}"
+
     def get_dust_epochs(self):
         if hasattr(self.dust_epochs, 'cache_key'):
             return self.dust_epochs.get()

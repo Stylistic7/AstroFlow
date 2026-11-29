@@ -79,3 +79,13 @@ def test_structural_text_hash_matches_a_live_function_source():
         return x + 1
 
     assert structural_source_hash(f) == structural_text_hash("def f(x):\n    return x + 1\n")
+
+
+def test_the_stamp_folds_the_pipelines_settings_by_value():
+    from hashing.pipeline_stamp import pipeline_stamp
+    on = "background_extraction=True|background_pedestal=0.005"
+    off = "background_extraction=False|background_pedestal=0.005"
+    a = pipeline_stamp("post_stack_calibrate", "feed000000000001", code="c", settings=on)
+    assert a != pipeline_stamp("post_stack_calibrate", "feed000000000001", code="c", settings=off)
+    assert a == pipeline_stamp("post_stack_calibrate", "feed000000000001", code="c", settings=on)
+    assert pipeline_stamp("x", None, code="c") == pipeline_stamp("x", None, code="c", settings=None)

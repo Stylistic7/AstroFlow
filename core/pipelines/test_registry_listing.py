@@ -73,3 +73,16 @@ def test_an_installed_pipeline_lists_what_its_author_declared(tmp_path, monkeypa
         assert row["location"].startswith(str(f.resolve()))
     finally:
         r._REGISTRY.pop(("Listing Test Pipeline", __import__("mosaics.types").types.Mosaic), None)
+
+
+def test_a_pipeline_registered_through_the_framework_is_listed_at_its_own_file():
+    """`register()` writes the entry points in framework.py; the Pipelines page
+    must point at the pipeline's file and quote its docstring."""
+    from pipelines.registry import pipeline_listing
+    rows = {r["name"]: r for r in pipeline_listing()}
+    siril = rows["Siril + GraXpert + OSS Mosaic"]
+    assert siril["location"].rsplit(":", 1)[0].endswith("pipelines/hybrid_siril_graxpert_oss_mosaic.py")
+    assert siril["description"].startswith("Siril stacks, GraXpert flattens")
+    fork = rows["Siril + OSS Mosaic (no per-panel GraXpert)"]
+    assert fork["location"].rsplit(":", 1)[0].endswith("pipelines/hybrid_siril_oss_mosaic.py")
+    assert fork["description"].startswith("The Siril pipeline with background extraction switched off")

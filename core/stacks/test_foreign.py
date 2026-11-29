@@ -35,7 +35,7 @@ def test_a_foreign_stack_carries_what_the_master_says(tmp_path):
     assert abs(s.center[0] - 84.0) < 1e-6 and abs(s.center[1] - 34.0) < 1e-6
     assert s.healpix_cells and s.footprint is not None and s.projected_footprints
     assert s.observer == "Stylistic7" and s.same_pipeline and s.master_path == str(tmp_path / "m.fits")
-    assert s.pipeline_stamp == meta.header["PIPEHASH"]
+    assert s.pipeline_stamp == meta.header["PIPEHASH"] and s.pipeline_name == "Siril + GraXpert + OSS Mosaic"
     assert not s.contents and s.state == frozendict()
 
 
@@ -48,7 +48,7 @@ def test_the_pipeline_label_is_identity(tmp_path):
 
 
 def test_one_master_per_stable_hash_ours_first(tmp_path):
-    local_stamps = ("feed000000000001",)
+    local_stamps = (("Siril + GraXpert + OSS Mosaic", "feed000000000001"),)
     stale = solved_master_metadata(tmp_path / "old.fits", call_hash="a" * 16, stable_hash="s" * 16, stamp="dead000000000000")
     fresh = solved_master_metadata(tmp_path / "new.fits", call_hash="b" * 16, stable_hash="s" * 16, stamp="feed000000000001")
     other = solved_master_metadata(tmp_path / "o.fits", call_hash="c" * 16, stable_hash="t" * 16, stamp="dead000000000000")
@@ -119,7 +119,7 @@ def test_identify_foreign_stacks_stores_one_stack_per_stable_hash(tmp_path, monk
     fresh = solved_master_metadata(tmp_path / "b.fits", call_hash="b" * 16, stable_hash="s" * 16, stamp="feed000000000001")
     masters = {m.content_hash: m for m in (stale, fresh)}
     out = foreign.identify_foreign_stacks._function(
-        _Ref(masters), tuple(sorted(masters)), ("feed000000000001",), (str(tmp_path),))
+        _Ref(masters), tuple(sorted(masters)), (("P", "feed000000000001"),), (str(tmp_path),))
     assert list(out) == ["s" * 16]
     stack = out["s" * 16].get()
     assert isinstance(stack, ForeignStack) and stack.same_pipeline and stack.master_path == str(tmp_path / "b.fits")
@@ -128,7 +128,7 @@ def test_identify_foreign_stacks_stores_one_stack_per_stable_hash(tmp_path, monk
     # a master of subframes a local stack holds is skipped, not stored twice
     stored.clear()
     out = foreign.identify_foreign_stacks._function(
-        _Ref(masters), tuple(sorted(masters)), ("feed000000000001",), (str(tmp_path),),
+        _Ref(masters), tuple(sorted(masters)), (("P", "feed000000000001"),), (str(tmp_path),),
         StacksDict({"s" * 16: _Ref("the local stack", content_hash="L")}))
     assert list(out) == [] and stored == {}
 
@@ -171,3 +171,53 @@ def test_a_survey_master_is_dated_to_its_end_and_says_what_it_lacks(tmp_path):
     missing = [line.split(":")[0] for line in missing_headers(meta.header)]
     assert missing == ["IMAGETYP", "INSTRUME"]
     assert missing_headers({**meta.header, "IMAGETYP": "Light", "INSTRUME": "FLI"}) == []
+
+
+def test_a_shared_master_is_judged_against_the_masters_its_own_pipeline_built_here(tmp_path):
+    from file_io.sidecar import set_section
+    from stacks.foreign import same_pipeline_as_here
+
+    def master(name, stamp, pipeline=None):
+        m = write_shared_master(tmp_path / f"{name}.fits", call_hash=name * 16, stable_hash=name * 16, stamp=stamp)
+        if pipeline:
+            set_section(tmp_path / f"{name}.fits", "shared", {"pipeline": pipeline})
+        return m
+
+    here = (("Siril + GraXpert + OSS Mosaic", "a" * 16), ("PixInsight Master", "b" * 16))
+    assert same_pipeline_as_here(master("1", "a" * 16, "Siril + GraXpert + OSS Mosaic"), here) is True
+    assert same_pipeline_as_here(master("2", "c" * 16, "Siril + GraXpert + OSS Mosaic"), here) is False   # another version
+    assert same_pipeline_as_here(master("3", "c" * 16, "Siril + Site Model + OSS Mosaic"), here) is None  # installed, nothing built here yet
+    assert same_pipeline_as_here(master("4", "c" * 16, "Somebody's Pipeline"), here) is False            # not installed here
+    assert same_pipeline_as_here(master("5", "b" * 16), here) is True                                    # unnamed: any master here
+    assert same_pipeline_as_here(master("6", "c" * 16), ()) is None                                      # nothing built here yet
+    assert same_pipeline_as_here(master("7", ""), ()) is False                                           # no stamp: outside AstroFlow
+    assert ForeignStack.from_master(master("8", "c" * 16), same_pipeline=None, shared_dir="").same_pipeline is None
+
+
+def test_the_concern_says_which_kind_of_mismatch_it_is(tmp_path, monkeypatch):
+    import concerns
+    import metadata.image_metadata as im
+    from file_io.sidecar import set_section
+    from stacks.foreign import foreign_master
+    from testing.shared_masters import solved_master_metadata as _meta
+    seen = []
+    monkeypatch.setattr(concerns, "warn", lambda title, detail="", **fields: seen.append(title))
+    monkeypatch.setattr(im, "compute_image_metadata", type("Stub", (), {"_function": staticmethod(_meta)}))
+
+    def stack(name, stamp, pipeline, same):
+        meta = write_shared_master(tmp_path / f"{name}.fits", call_hash=name * 16, stable_hash=name * 16,
+                                   stamp=stamp, observer="A friend")
+        if pipeline:
+            set_section(tmp_path / f"{name}.fits", "shared", {"pipeline": pipeline})
+        return ForeignStack.from_master(meta, same_pipeline=same, shared_dir=str(tmp_path))
+
+    run = foreign_master._function
+    run(stack("1", "a" * 16, "Siril + GraXpert + OSS Mosaic", False))
+    run(stack("2", "a" * 16, "Somebody's Pipeline", False))
+    run(stack("3", "a" * 16, "", False))
+    run(stack("4", "", "", False))
+    run(stack("5", "a" * 16, "Siril + GraXpert + OSS Mosaic", None))   # nothing to compare with: no concern
+    run(stack("6", "a" * 16, "Siril + GraXpert + OSS Mosaic", True))
+    assert seen == ["Made by another version of Siril + GraXpert + OSS Mosaic", "Made by Somebody's Pipeline",
+                    "Made by a different pipeline", "Stacked outside AstroFlow"]
+

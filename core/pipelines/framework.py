@@ -27,6 +27,7 @@ nodes connect (they run at trace time, in a fraction of a second), so a
 change here never invalidates a product on disk by itself.
 """
 import dataclasses
+import sys
 from pathlib import Path
 from typing import Callable, NamedTuple
 
@@ -301,6 +302,11 @@ def register(name: str, post_processed_master, channel: ChannelRecipe | None = N
     level solve made it (the PixInsight pipeline predates the polish)."""
     post_processed_master = workflow_group(post_processed_master)
     geometry = channel.geometry if channel is not None else None
+    # The pipeline is the FILE that calls register: that is where the
+    # Pipelines page points and whose docstring describes it.
+    caller = sys._getframe(1)
+    home = {"file": caller.f_globals.get("__file__"), "line": caller.f_lineno,
+            "doc": caller.f_globals.get("__doc__")}
 
     def _config(config):
         return config if panel_graxpert else dataclasses.replace(config, background_extraction=False)
@@ -313,12 +319,12 @@ def register(name: str, post_processed_master, channel: ChannelRecipe | None = N
                                  for f, stacks in t.channels(config.decisions).items()},
                                 single_panel)
 
-    @pipeline(name, processes=Stack)
+    @pipeline(name, processes=Stack, home=home)
     def for_stack(stack, config):
         """One stack's post-processed master."""
         return post_processed_master(stack, _config(config))
 
-    @pipeline(name, processes=Target)
+    @pipeline(name, processes=Target, home=home)
     def for_target(target, config):
         """Per-filter channel masters plus the full colour tail — a Target IS a
         single-panel mosaic, so it runs the same machinery `for_mosaic` does."""
@@ -342,7 +348,7 @@ def register(name: str, post_processed_master, channel: ChannelRecipe | None = N
                                    panel_sources)
         return {**starless, **{f"{f} Stars": h for f, h in stars.items()}, **color}
 
-    @pipeline(name, processes=Mosaic)
+    @pipeline(name, processes=Mosaic, home=home)
     def for_mosaic(mosaic, config):
         """Per-filter mosaic layer channels plus the colour deliverables."""
         config = _config(config)

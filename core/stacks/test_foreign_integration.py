@@ -44,7 +44,7 @@ def test_shared_masters_of_our_pointing_join_our_target_and_merge_labelled_by_th
                                **geometry, call_hash="0" * 16, stable_hash=local_id, stamp=OURS)
     context[("product_versions", "Stack", local_id, "P", "Post-Processed", "H")] = [
         {"path": str(ours.filename), "call_hash": "0" * 16, "ts": 0.0}]
-    assert local_pipeline_stamps() == (OURS,)
+    assert local_pipeline_stamps() == (("P", OURS),)
 
     # Two of theirs on our pointing: one by our pipeline, one by another.
     write_shared_master(share / ("f" * 16 + ".fits"), **geometry,

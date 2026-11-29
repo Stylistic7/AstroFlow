@@ -63,3 +63,24 @@ def test_the_primary_named_image_input_is_folded_in(tmp_path):
 
 def test_the_stamp_is_a_pure_function_of_code_op_and_upstream():
     assert pipeline_stamp("x", "u") == pipeline_stamp("x", "u", code=science_code_hash())
+
+
+def test_the_pipelines_settings_come_from_the_config_among_the_arguments(tmp_path):
+    """GraXpert on and GraXpert off share one op chain; the stamp tells them
+    apart because the config's pipeline settings are folded in by value."""
+    from decisions.settings import ProcessingConfig
+
+    def post_stack_calibrate(stack, config, master, *, out: TiffFilePath) -> Produced:
+        return _body(out)
+
+    master = solved_master_metadata(tmp_path / "m.fits", stamp="feed000000000001")
+    on, off = ProcessingConfig(), ProcessingConfig(background_extraction=False)
+    stamps = []
+    for i, config in enumerate((on, off)):
+        store = tmp_path / f"store{i}"
+        store.mkdir()
+        _producer(store, post_stack_calibrate)("stack", config, master)
+        stamps.append(read_header(store / "abc123.tiff")["PIPEHASH"])
+    assert stamps[0] == pipeline_stamp("post_stack_calibrate", "feed000000000001", settings=on.pipeline_settings())
+    assert stamps[1] == pipeline_stamp("post_stack_calibrate", "feed000000000001", settings=off.pipeline_settings())
+    assert stamps[0] != stamps[1]
