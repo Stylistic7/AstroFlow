@@ -69,8 +69,7 @@ TILE_WIDTH = 512
 MAX_SUBSAMPLE = 4          # k × k samples per cell at most (a 0.8″ master on 3.2″ cells)
 MASTER_CACHE = 6           # masters held in memory per worker
 MARGIN = 48                # cells reduced beyond the tile: the PSF kernels' reach, so no tile edge is a Fourier edge
-WHITEN_FLOOR = 1e-30       # guards the division where every P̂ has underflowed (the numerator has too)
-FWHM_TO_SIGMA = 1 / (2 * np.sqrt(2 * np.log(2)))
+from allsky.coadd import FWHM_TO_SIGMA, WHITEN_FLOOR  # noqa: E402,F401
 # Each tree's tile dtype and whether its tiles are half width (the cells of one
 # order coarser, a quarter of the bytes).
 PLANES = {"mean": (np.float32, False), "noise": (np.float32, True), "count": (np.uint16, False)}
@@ -283,46 +282,8 @@ def _load_pixels(path: Path) -> np.ndarray:
 
 # --- proper coaddition
 
-def psf_hat(sigma_cells: float, n: int) -> np.ndarray:
-    """`P̂(f)` of a unit-sum Gaussian of σ cells on an n × n grid's rfft
-    frequencies: exp(−2π²σ²|f|²)."""
-    fy = np.fft.fftfreq(n)[:, None]
-    fx = np.fft.rfftfreq(n)[None, :]
-    return np.exp(-2 * np.pi ** 2 * sigma_cells ** 2 * (fx * fx + fy * fy))
-
-
-def transfer_shape(spectra: list[tuple[float, float]], n: int) -> np.ndarray:
-    """`s(f) = Σ w_j |P̂_j(f)|² / Σ w_j` on an n × n grid's rfft frequencies;
-    s(0) = 1. The coadd's PSF is √s."""
-    total = sum(w for w, _ in spectra)
-    return sum(w * psf_hat(s, n) ** 2 for w, s in spectra) / total
-
-
-def coadd_fwhm_cells(spectra: list[tuple[float, float]]) -> float:
-    """The FWHM, in cells, of the coadd's PSF `P̂_R = √s`: a slice through
-    the centre of its 2-D profile (√s is not separable, so a 1-D transform
-    would give the PSF's projection, which is wider)."""
-    n = 512
-    profile = np.fft.irfft2(np.sqrt(transfer_shape(spectra, n)), s=(n, n))[0]
-    profile = profile / profile[0]
-    half = int(np.argmax(profile < 0.5))             # first cell below half maximum
-    x = half - 1 + (profile[half - 1] - 0.5) / (profile[half - 1] - profile[half])
-    return float(2 * x)
-
-
-def whiten(numer_hat: np.ndarray, omega: np.ndarray, spectra: list[tuple[float, float]]) -> np.ndarray:
-    """The proper coadd in flux units, `IFFT(N̂ / √s) / Ω`, from the Fourier
-    numerator `N̂ = Σ w_j P̂_j M̂_j`, the weight sum Ω and the masters' (w, σ)
-    that shaped this tile. Each master's term carries the same analytic
-    P̂_j the denominator does, so the ratio is bounded everywhere (by
-    √(Ω/w_j)), footprint edges included: no deconvolution ever happens, and
-    a single master comes back as itself."""
-    covered = omega > 0
-    if not covered.any():
-        return np.full(omega.shape, np.nan, np.float32)
-    s = transfer_shape(spectra, omega.shape[0])
-    r = np.fft.irfft2(numer_hat / np.sqrt(np.maximum(s, WHITEN_FLOOR)), s=omega.shape) / np.where(covered, omega, 1.0)
-    return np.where(covered, r, np.nan).astype(np.float32)
+# The Fourier-space combination itself is shared with the mosaic merge:
+from allsky.coadd import coadd_fwhm_cells, psf_hat, transfer_shape, whiten  # noqa: E402,F401  (re-exported)
 
 
 # --- one tile

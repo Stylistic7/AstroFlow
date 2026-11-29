@@ -16,6 +16,7 @@ from calibration import (
 )
 from previews.stack_thumbnails import scatter_stack_thumbnails
 from mosaics.identification import identify_mosaics, standalone_targets
+from mosaics.neighbours import mosaic_neighbours, store_mosaic_neighbours
 from stacks.compute_graph import (
     prepare_stack_for_ui,
     process_stacks_for_ui,
@@ -418,13 +419,19 @@ def scatter_spatial_groups(
     mosaics_task = (identify_mosaics, standalone_targets(decision_overrides))
     graph[mosaics_task] = {gather_targets_task}
     graph[store_mosaics] = {mosaics_task}
+    # The targets overlapping each mosaic from outside it, any train
+    # (mosaics/neighbours.py): what a pipeline that coadds across trains
+    # takes its extra panels from. ORDERED: (mosaics, targets, stacks).
+    neighbours_task = Node(mosaic_neighbours, name="mosaic_neighbours")
+    graph[neighbours_task] = [mosaics_task, gather_targets_task, gather_stacks_task]
+    graph[store_mosaic_neighbours] = {neighbours_task}
     graph[process_mosaics_for_ui] = {mosaics_task}
     graph[store_ui_mosaics] = {process_mosaics_for_ui}
 
     # gather_objects is the sole terminal node — its result (Objects) flows
     # to downstream graph builders via the chain.
     graph[gather_objects] = {
-        store_stacks, store_targets, store_mosaics, store_calibration_stacks,
+        store_stacks, store_targets, store_mosaics, store_mosaic_neighbours, store_calibration_stacks,
         store_ui_stacks, store_ui_targets, store_ui_mosaics, store_ui_calibration_stacks,
         store_dust_epochs, store_site_models,
     }

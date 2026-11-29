@@ -10,11 +10,13 @@ the contract at import time instead.
 
 
 def test_every_scope_builder_is_remote_decorated():
-    from mosaics.merging.oss import merge_scope
+    from mosaics.merging.coadd import coadd_polish_scope, coadd_scope, coadd_stars_scope
+    from mosaics.merging.oss import merge_scope, merge_stars_scope
     from pipelines.framework import merge_polish_scope
     from pipelines.subframe import subframe_scope
 
-    for builder in (merge_scope, merge_polish_scope, subframe_scope):
+    for builder in (merge_scope, merge_stars_scope, merge_polish_scope, subframe_scope,
+                    coadd_scope, coadd_polish_scope, coadd_stars_scope):
         assert hasattr(builder, "_function"), (
             f"{builder!r} is a bare function — Node.__hash__ will refuse it "
             f"and the pipeline's trace fails silently; decorate it "

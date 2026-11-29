@@ -55,6 +55,15 @@ recipes you give it.
   whose `combine(target, filter, stacks, config)` builds one filter's channel
   from its stacks; without one PixInsight HDR-combines the post-processed
   masters, and `oss_channel` is the open-source alternative.
+- **Proper coaddition, other telescopes' panels included.**
+  `register(..., merge=ProperCoadd(), admits_foreign=True)`, as
+  `hybrid_siril_graxpert_proper_coadd.py` does. The mosaic's panels are
+  combined in Fourier space, each weighted by its depth and matched by its
+  point-spread function, instead of feathered at their edges; and the
+  shared-folder masters that overlap the mosaic join it as extra panels,
+  whatever rig made them (a survey's panels under your own, say). The mosaic
+  itself stays your panels, so the page shows this pipeline beside the
+  feathered one.
 
 ## Calling PixInsight and Siril
 
@@ -115,7 +124,8 @@ Each built-in file opens with what the pipeline does and what it needs, then
 the recipe, then a "Notes" section with the measurements behind the choices.
 Start with `hybrid_siril_oss_mosaic.py` (one setting), then
 `hybrid_siril_graxpert_oss_mosaic.py` (the full shape), then
-`hybrid_siril_site_model_oss_mosaic.py` (an extra input to the integration).
+`hybrid_siril_site_model_oss_mosaic.py` (an extra input to the integration),
+then `hybrid_siril_graxpert_proper_coadd.py` (another merge).
 
 ## Sharing masters
 

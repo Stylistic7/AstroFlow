@@ -188,6 +188,53 @@ def merge_polish_scope(mosaic, filter, viewbox, config, targets, *corrected,
     return Graph(trace(_body))
 
 
+class FeatheredMerge:
+    """The default merge recipe: each layer's placed panels blended by
+    distance to their edges and by depth (`mosaics/merging/oss.py`), the
+    starless layer level-solved over the overlaps and, on multi-panel
+    mosaics, polished; deconvolution per panel first.
+
+    A merge recipe has `bxt` (deconvolve each panel before placing it) and
+    two methods, `starless(...)` and `stars(...)`, each returning the
+    presented handle of one filter's layer mosaic from `entries`, the
+    panels' `(target, channel, starless, stars)` in merge order. The
+    proper coadd (`mosaics.merging.coadd.ProperCoadd`) is the other one."""
+    bxt = True
+
+    def starless(self, mosaic, filter, viewbox, config, entries, polish):
+        targets = tuple(t for t, _, _, _ in entries)
+        layers = [s for _, _, s, _ in entries]
+        placed = [IdentityRef(Path(place_image.filename_fn(mosaic, t, filter, viewbox, config, s)).stem)
+                  for t, _, s, _ in entries]
+        merge_path = merge_images_oss.filename_fn(mosaic, filter, *placed)
+        if polish:
+            # Multi-panel mosaics: the polish is the terminal/tap. Targets skip
+            # it: a single panel was already GraXpert-extracted per stack; a
+            # second global model has nothing panel-relative to fix.
+            polish_path = polish_background.filename_fn(mosaic, filter, IdentityRef(Path(merge_path).stem))
+            handle = record(merge_polish_scope, mosaic, filter, viewbox, config, targets, *layers)
+            return present_terminal(handle, polish_background, path=polish_path)
+        handle = record(merge_scope, mosaic, filter, viewbox, config, targets, *layers)
+        return present_terminal(handle, merge_images_oss, path=merge_path)
+
+    def stars(self, mosaic, filter, viewbox, config, entries):
+        # Placed without erosion (a stars layer is mostly zeros; the eroder
+        # reads zeros as outside the footprint) and merged with no matching:
+        # offsets cancel in `stars = channel − starless`. The path arithmetic
+        # mirrors the stars scope exactly, erosion-0 config included.
+        star_config = dataclasses.replace(config, edge_erosion_px=0)
+        targets = tuple(t for t, _, _, _ in entries)
+        layers = [s for _, _, _, s in entries]
+        placed = [IdentityRef(Path(place_image.filename_fn(mosaic, t, filter, viewbox, star_config, s)).stem)
+                  for t, _, _, s in entries]
+        stars_path = merge_images_stars.filename_fn(mosaic, filter, *placed)
+        handle = record(merge_stars_scope, mosaic, filter, viewbox, config, targets, *layers)
+        return present_terminal(handle, merge_images_stars, path=stars_path)
+
+
+FEATHER = FeatheredMerge()
+
+
 def measured_viewbox(channels, single_panel: bool):
     """ONE canvas for the whole object, from the channels' MEASURED geometry.
 
@@ -205,99 +252,54 @@ def measured_viewbox(channels, single_panel: bool):
         tuple(c.content_hash for c in ordered), *ordered)
 
 
-def merged_channels(mosaic, targets_by_id, channels, config,
-                    viewbox, polish: bool = False,
-                    bxt: bool = True) -> tuple:
+def merged_channels(mosaic, targets_by_id, channels, config, viewbox, polish: bool = False,
+                    bxt: bool = True, merge=None, order: tuple = ()) -> tuple:
     """Per-filter LAYER mosaics: `({filter: starless}, {filter: stars})`.
 
     The native per-panel chain runs first, per (target, filter):
-    `bxt_channel` (full BXT) → `sxt_channel` (mono starless — SXT is
-    measured spotless on the native grid, donuts on the canvas) →
-    `stars_channel` (= channel − starless, exact). Both layers are then
-    placed and merged per filter: starless with the overlap level solve
-    (+ polish on multi-panel mosaics), stars with no matching at all
-    (`merge_stars_scope` — offsets cancel in the subtraction) and no
-    erosion (a stars layer is mostly zeros; the eroder reads zeros as
-    outside-footprint).
+    deconvolution (when the recipe wants it) → star separation into a
+    starless and a stars layer. The `merge` recipe (`FEATHER` by default;
+    see `FeatheredMerge`) then places and merges both layers per filter.
 
-    `bxt=False` (labs only) skips deconvolution — see
-    `native_star_separation`. Production always passes the default True.
-
-    Follows the STRIPS iteration order, which the variadic merge key folds
-    in, so changing it would re-key every channel. `viewbox` is the SHARED
-    measured-geometry handle from `measured_viewbox` — one canvas across
-    every filter and layer, so the colour tail combines them
-    pixel-by-pixel. It resolves at runtime inside the scopes."""
-    star_config = dataclasses.replace(config, edge_erosion_px=0)
+    The panels merge in `order` (the mosaic's strips by default, plus any
+    extra panels a pipeline admitted), which the variadic merge key folds,
+    so changing it re-keys every channel. `viewbox` is the SHARED
+    measured-geometry handle from `measured_viewbox`: one canvas across
+    every filter and layer, so the colour tail combines them pixel by
+    pixel. It resolves at runtime inside the scopes."""
+    merge = merge or FEATHER
+    order = tuple(order) or tuple(tid for strip in mosaic.strips for tid in strip)
     starless_out, stars_out = {}, {}
     for filter in mosaic.filters:
-        layers = {
-            tid: native_star_separation(targets_by_id[tid], filter, config,
-                                        channels[(tid, filter)], bxt=bxt)
-            for strip in mosaic.strips
-            for tid in strip
-            if (tid, filter) in channels
-        }
-        entries = [
-            (targets_by_id[tid], *layers[tid])
-            for strip in mosaic.strips
-            for tid in strip
-            if tid in layers
-        ]
+        entries = []
+        for tid in order:
+            if (tid, filter) not in channels:
+                continue
+            channel = channels[(tid, filter)]
+            starless, stars = native_star_separation(targets_by_id[tid], filter, config, channel,
+                                                     bxt=bxt and merge.bxt)
+            entries.append((targets_by_id[tid], channel, starless, stars))
         if not entries:
             continue
-        targets = tuple(t for t, _, _ in entries)
-
-        # ---- starless layer: place → merge(level solve) [→ polish] ----
-        placed_refs = [
-            IdentityRef(Path(place_image.filename_fn(
-                mosaic, target, filter, viewbox, config, starless)).stem)
-            for target, starless, _ in entries
-        ]
-        merge_path = merge_images_oss.filename_fn(
-            mosaic, filter, *placed_refs)
-        if polish:
-            # Multi-panel mosaics: polish is the terminal/tap. Targets skip
-            # it — a single panel was already GraXpert-extracted per stack;
-            # a second global model has nothing panel-relative to fix.
-            polish_path = polish_background.filename_fn(
-                mosaic, filter, IdentityRef(Path(merge_path).stem))
-            handle = record(
-                merge_polish_scope, mosaic, filter, viewbox, config,
-                targets, *[starless for _, starless, _ in entries])
-            starless_out[filter] = present_terminal(
-                handle, polish_background, path=polish_path)
-        else:
-            handle = record(
-                merge_scope, mosaic, filter, viewbox, config,
-                targets, *[starless for _, starless, _ in entries])
-            starless_out[filter] = present_terminal(
-                handle, merge_images_oss, path=merge_path)
-
-        # ---- stars layer: place(no erosion) → merge(no matching) ----
-        # The path arithmetic mirrors merge_stars_scope exactly, including
-        # the erosion-0 config (place_image's filename folds it).
-        star_placed_refs = [
-            IdentityRef(Path(place_image.filename_fn(
-                mosaic, target, filter, viewbox, star_config, stars)).stem)
-            for target, _, stars in entries
-        ]
-        stars_path = merge_images_stars.filename_fn(
-            mosaic, filter, *star_placed_refs)
-        handle = record(
-            merge_stars_scope, mosaic, filter, viewbox, config,
-            targets, *[stars for _, _, stars in entries])
-        stars_out[filter] = present_terminal(
-            handle, merge_images_stars, path=stars_path)
+        starless_out[filter] = merge.starless(mosaic, filter, viewbox, config, entries, polish)
+        stars_out[filter] = merge.stars(mosaic, filter, viewbox, config, entries)
     return starless_out, stars_out
 
 
 def register(name: str, post_processed_master, channel: ChannelRecipe | None = None,
-             panel_graxpert: bool = True, polish: bool = True) -> tuple:
+             panel_graxpert: bool = True, polish: bool = True, merge=None,
+             admits_foreign: bool = False) -> tuple:
     """Offer a pipeline under `name` for stacks, targets and mosaics, built
     from its per-stack recipe `post_processed_master(stack, config)` and,
-    optionally, its `channel` recipe (see `ChannelRecipe`). Returns the
-    three entry points.
+    optionally, its `channel` recipe (see `ChannelRecipe`) and its `merge`
+    recipe (see `FeatheredMerge`, the default). Returns the three entry
+    points.
+
+    `admits_foreign=True` adds to a mosaic the shared masters' targets that
+    overlap it, whatever their rig (`mosaics.neighbours`), as extra panels:
+    the mosaic stays the user's own panels, so the same mosaic page shows
+    this pipeline beside one without them; the canvas is the mosaic's own
+    extent. A merge that admits other rigs' panels wants the proper coadd.
 
     `panel_graxpert=False` is the same pipeline with no background extraction
     on any master: each panel's gradients are left to the flats, the
@@ -359,16 +361,18 @@ def register(name: str, post_processed_master, channel: ChannelRecipe | None = N
         panels = mosaic.panels(config.decisions)
         if not panels:   # quarantined: no products
             return {}
-        targets_by_id = {t.id: t for t in panels}
+        extra = _admitted_foreign(mosaic, config) if admits_foreign else ()
+        targets_by_id = {t.id: t for t in (*panels, *extra)}
         channels = {}
         for target in panels:
             for filter, sink in channels_for_target(target, config, post_processed_master, channel).items():
                 channels[(target.id, filter)] = sink
-        viewbox = _viewbox(panels, channels, config,
-                           single_panel=len(targets_by_id) == 1)
-        starless, stars = merged_channels(mosaic, targets_by_id, channels,
-                                          config, viewbox,
-                                          polish=polish and len(targets_by_id) > 1)
+        viewbox = _viewbox(panels, channels, config, single_panel=len(panels) == 1)   # the mosaic's own extent
+        for target in extra:
+            channels.update(_foreign_channels(mosaic, target, config, post_processed_master, channel))
+        starless, stars = merged_channels(mosaic, targets_by_id, channels, config, viewbox,
+                                          polish=polish and len(targets_by_id) > 1, merge=merge,
+                                          order=(*(t.id for t in panels), *(t.id for t in extra)))
         panel_sources = {
             f: panel_source_manifest(targets_by_id, f, config, channels)
             for f in starless
@@ -378,3 +382,27 @@ def register(name: str, post_processed_master, channel: ChannelRecipe | None = N
         return {**starless, **{f"{f} Stars": h for f, h in stars.items()}, **color}
 
     return for_stack, for_target, for_mosaic
+
+
+def _foreign_channels(mosaic, target, config, post_processed_master, channel) -> dict:
+    """A foreign target's channels under the mosaic's own filter names: its
+    "H-Alpha 656/3" joins the mosaic's "H" (`normalize_filter`); a band the
+    mosaic was not shot in is left out."""
+    from pix.tasks.filters import normalize_filter
+    by_role = {normalize_filter(f): f for f in mosaic.filters}
+    out = {}
+    for filter, sink in channels_for_target(target, config, post_processed_master, channel).items():
+        f = by_role.get(normalize_filter(filter))
+        if f is not None:
+            out[(target.id, f)] = sink
+    return out
+
+
+def _admitted_foreign(mosaic, config) -> tuple:
+    """The foreign targets overlapping `mosaic`, less the quarantined ones,
+    in a fixed order: a pipeline's extra panels."""
+    from mosaics.neighbours import foreign_neighbours
+    from targets.target_channel import _quarantine
+    quarantine = _quarantine(config.decisions)
+    return tuple(sorted((t for t in foreign_neighbours(mosaic) if not quarantine.target(t.stable_hash, t.stack_ids)),
+                        key=lambda t: t.stable_hash))
