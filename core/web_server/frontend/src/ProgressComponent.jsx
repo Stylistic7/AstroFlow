@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Box, Typography, LinearProgress } from '@mui/material';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
 
@@ -18,8 +18,22 @@ const formatTime = (seconds) => {
   return `${secs}s`;
 };
 
+/** The Options page's switch: task types by function name (developers) or in words. */
+const useFunctionNames = () => {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    fetch('/api/options').then((r) => (r.ok ? r.json() : null))
+      .then((o) => { if (o) setOn(!!o.show_function_names); }).catch(() => {});
+    const onChange = (e) => setOn(!!e.detail?.show_function_names);
+    window.addEventListener('astroflow:options', onChange);
+    return () => window.removeEventListener('astroflow:options', onChange);
+  }, []);
+  return on;
+};
+
 const ProgressComponent = () => {
   const { computeGraphStatus } = useContext(AstroFlowContext);
+  const functionNames = useFunctionNames();
 
   const totals = computeGraphStatus._totals || { total_number: 0, remaining_number: 0 };
   const taskEntries = Object.entries(computeGraphStatus)
@@ -79,7 +93,7 @@ const ProgressComponent = () => {
             return (
               <Box key={fn} sx={{ mb: 2, width: '100%' }}>
                 <Typography variant="subtitle2">
-                  {fn} {data.done_number}/{data.total_number}
+                  {functionNames ? fn : (data.label ?? fn)} {data.done_number}/{data.total_number}
                   {(data.running_number > 0 || eta > 0) && (
                     <Typography
                       component="span"

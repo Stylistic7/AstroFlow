@@ -5,6 +5,7 @@ import TargetPanel from "./TargetPanel.jsx";
 import DisambiguationPanel from "./DisambiguationPanel.jsx";
 import RecentPanel from "./RecentPanel.jsx";
 import RegistryPanel from "./RegistryPanel.jsx";
+import OptionsPanel from './OptionsPanel.jsx';
 import SsePanel from "./SsePanel.jsx";
 import { usePageVisibility } from './usePageVisibility';
 import { ThemeProvider } from '@mui/material/styles';
@@ -495,6 +496,11 @@ function App() {
                 <Route path="/finishes" element={
                   <AppLayout>
                     <RegistryPanel key="finishes" kind="finishes" />
+                  </AppLayout>
+                } />
+                <Route path="/options" element={
+                  <AppLayout>
+                    <OptionsPanel />
                   </AppLayout>
                 } />
                 <Route path="/planner" element={

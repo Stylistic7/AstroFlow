@@ -41,6 +41,7 @@ from web_server.backend.asiair_panel import asiair_panel_bp
 from web_server.backend.code_sync import code_sync_bp
 from web_server.backend.finish_saves import finish_saves_bp
 from web_server.backend.extensions import extensions_bp
+from web_server.backend.options import options_bp
 from web_server.backend.finish_export import finish_export_bp
 from web_server.backend.router import stateful_route
 from web_server.backend.planner import planner_bp
@@ -161,6 +162,7 @@ app.register_blueprint(asiair_panel_bp)
 app.register_blueprint(code_sync_bp)
 app.register_blueprint(finish_saves_bp)
 app.register_blueprint(extensions_bp)
+app.register_blueprint(options_bp)
 app.register_blueprint(finish_export_bp)
 app.register_blueprint(planner_bp)
 app.register_blueprint(storage_bp)

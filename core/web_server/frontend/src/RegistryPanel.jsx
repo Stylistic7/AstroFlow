@@ -221,22 +221,14 @@ export default function RegistryPanel({ kind }) {
     const k = KINDS[kind];
     const [rows, setRows] = useState(null);
     const [error, setError] = useState(null);
-    const [allowUnsafe, setAllowUnsafe] = useState(null);
     const [viewing, setViewing] = useState(null);
     const [importing, setImporting] = useState(false);
 
     const load = useCallback(() => {
         setError(null);
         getJson(`/api/registry/${kind}`).then((d) => setRows(d[kind])).catch((e) => setError(e.message));
-        getJson('/api/registry/allow_unsafe').then((d) => setAllowUnsafe(d.allow_unsafe)).catch(() => {});
     }, [kind]);
     useEffect(() => { setRows(null); load(); }, [load]);
-
-    const flipAll = async (e) => {
-        const r = await post('/api/registry/allow_unsafe', { allow_unsafe: e.target.checked });
-        setAllowUnsafe(r.allow_unsafe);
-        load();
-    };
 
     if (error) return <PanelStatus title={k.title} error={error} />;
     if (!rows) return <PanelStatus title={k.title}>Loading {kind}…</PanelStatus>;
@@ -247,14 +239,11 @@ export default function RegistryPanel({ kind }) {
             {rows.length} present: {rows.length - installed} built-in, {installed} installed.
             Installed {kind} load from <Box component="span" sx={mono}>{k.installDir}</Box>; click one to read or copy
             its code. A file that reaches beyond AstroFlow (other programs, files, the network, packages AstroFlow does
-            not ship) loads only once you allow it{held ? `; ${held} waiting` : ''}.
+            not ship) loads only once you allow it, here for that file or in Options for every file
+            {held ? `; ${held} waiting` : ''}.
         </>}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1, flexWrap: 'wrap' }}>
                 <Button variant="outlined" size="small" onClick={() => setImporting(true)}>Import…</Button>
-                <FormControlLabel
-                    control={<Switch size="small" checked={!!allowUnsafe} onChange={flipAll} disabled={allowUnsafe === null} />}
-                    label={<Typography variant="body2">Load every installed file without asking</Typography>}
-                />
             </Box>
             <TableContainer component={Paper} variant="outlined" sx={{ overflowX: 'auto' }}>
                 <Table size="small">

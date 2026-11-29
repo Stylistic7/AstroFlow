@@ -64,10 +64,9 @@ def test_an_unsafe_import_is_saved_but_not_allowed_until_the_user_says_so(client
     assert c.post("/api/registry/finishes/allow", json={}).status_code == 400
 
 
-def test_the_global_switch(client):
+def test_the_global_switch_allows_every_import(client):
     c, _ = client
-    assert c.get("/api/registry/allow_unsafe").get_json() == {"allow_unsafe": False}
-    assert c.post("/api/registry/allow_unsafe", json={"allow_unsafe": True}).get_json() == {"allow_unsafe": True}
+    es.set_allow_all(True)
     r = c.post("/api/registry/finishes/import", json={"code": UNSAFE, "dry_run": True}).get_json()
     assert r["allowed"] is True
 

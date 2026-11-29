@@ -123,6 +123,8 @@ _DURABLE_TUPLE_NS = frozenset(
      # although they reach beyond AstroFlow, and the global switch
      # (`extension_safety`): user decisions, never recomputable.
      "extensions",
+     # The Options page's switches (web_server/backend/options.py).
+     "options",
      # Per-display-product version history (graceful N/N-1 versioning). This
      # records PAST output paths/call_hashes, which nothing can recompute once
      # the old files are gone — an LFU eviction would silently lose the

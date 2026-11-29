@@ -97,6 +97,6 @@ runs when you paste. A file that reaches beyond AstroFlow's own framework
 (it runs other programs, reads or writes files on its own, uses the network,
 loads code dynamically, or imports a package AstroFlow does not ship) is
 listed but held back until you allow it: that file as it is now (an edit asks
-again), or every installed file at once with the switch at the top of the
-page. The verdict names what the file reaches for, so you can decide with
+again), or every installed file at once with the switch on the Options page
+in the menu. The verdict names what the file reaches for, so you can decide with
 your eyes open; it reads the file's own code and is a tripwire, not a sandbox.

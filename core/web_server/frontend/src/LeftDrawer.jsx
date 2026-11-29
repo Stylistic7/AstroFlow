@@ -27,6 +27,7 @@ import BlurOnIcon from '@mui/icons-material/BlurOn';
 import PlaceIcon from '@mui/icons-material/Place';
 import FolderIcon from '@mui/icons-material/Folder';
 import BuildIcon from '@mui/icons-material/Build';
+import TuneIcon from '@mui/icons-material/Tune';
 import Divider from '@mui/material/Divider';
 
 const POLL_MS = 30000;
@@ -150,6 +151,7 @@ export default function LeftDrawer() {
             <Divider sx={{ my: 1 }} />
             <Entry icon={<FolderIcon />} label="Folders" to="/folders" entry={readiness?.folders} navigate={navigate} />
             <Entry icon={<BuildIcon />} label="Third-Party Tools" to="/tools" entry={readiness?.tools} navigate={navigate} />
+            <Entry icon={<TuneIcon />} label="Options" to="/options" navigate={navigate} />
           </List>
         </Box>
       </Drawer>

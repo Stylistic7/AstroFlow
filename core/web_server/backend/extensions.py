@@ -1,7 +1,8 @@
 """The files behind the Pipelines and Finishes pages: a listed file's source,
 read-only, to copy into a forum post; pasted code imported into the user's
-folder; and the allowances that let a file reaching beyond AstroFlow load
-(`extension_safety`). Editing happens in the user's own editor, never here.
+folder; and the per-file allowance that lets a file reaching beyond AstroFlow
+load (`extension_safety`; the switch for every file at once is an Option).
+Editing happens in the user's own editor, never here.
 """
 from __future__ import annotations
 
@@ -44,14 +45,6 @@ def source(kind):
     return jsonify({"path": str(path), "builtin": builtin,
                     "source": path.read_text(encoding="utf-8", errors="replace"),
                     **extension_safety.file_status(path, builtin)})
-
-
-@extensions_bp.route("/api/registry/allow_unsafe", methods=["GET", "POST"])
-def allow_unsafe():
-    """The global switch: load every installed file without asking."""
-    if request.method == "POST":
-        extension_safety.set_allow_all(bool((request.get_json(silent=True) or {}).get("allow_unsafe")))
-    return jsonify({"allow_unsafe": extension_safety.allow_all()})
 
 
 @extensions_bp.route("/api/registry/<kind>/allow", methods=["POST"])
