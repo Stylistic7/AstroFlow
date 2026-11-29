@@ -45,7 +45,7 @@ def test_pipeline_listing_describes_every_built_in():
     pi = rows["PixInsight Master"]
     assert pi["origin"] == "built-in" and pi["author"] == "AstroFlow"
     assert pi["version"] == astroflow_version()
-    assert pi["description"].startswith("Reference pipeline")
+    assert pi["description"].startswith("One stack's master and one target's channels")
     assert pi["processes"][0] == "Stack" and pi["listed"]
     path, line = pi["location"].rsplit(":", 1)
     assert Path(path).is_file() and int(line) > 0

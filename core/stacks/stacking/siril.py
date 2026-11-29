@@ -256,6 +256,28 @@ GLOW_CODE = hash_string("".join(inspect.getsource(f) for f in (
     model_module.coverage_cell, model_module.covered, frame_surface, _without_glow, _gather)))
 
 
+def glow_models(stack, table: model_module.SiteModels | None) -> tuple[SiteModel | NightAmplitudes | str, ...]:
+    """What `integrate_with_siril` needs to take the sky glow out of each of
+    `stack`'s frames: the models of the sites its frames state, the nights'
+    own amplitudes where a model has them, and the hash of the correction
+    code (so a change to the correction re-integrates every corrected stack
+    and nothing else). Frames at a site without a model, or stating none,
+    are stacked as they are; a stack no model applies to gets nothing and is
+    left alone. Each group is in hash order: the order is part of the key."""
+    if table is None:
+        return ()
+    found, nights = {}, {}
+    for meta in stack.all_metadata().values():
+        model = table.model_for(site_of(meta.header))
+        if model is None:
+            continue
+        found[model.content_hash] = model
+        night = model.night(str(meta.header.get("FILTER", "")), night_of(mid_exposure(meta.header), model.site.lon))
+        if night is not None:
+            nights[night.content_hash] = night
+    return (*(found[k] for k in sorted(found)), *(nights[k] for k in sorted(nights)), GLOW_CODE) if found else ()
+
+
 def _stack_script(all_dir: Path, tmp: Path, mem_gb: float, image_type: str = "light") -> str:
     """Phase 2: integrate the gathered frames within `mem_gb` (Siril's
     default, 0.9 of free memory, would let concurrent instances each claim

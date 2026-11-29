@@ -1,0 +1,75 @@
+# Writing a pipeline
+
+A pipeline is how AstroFlow turns the frames of a stack into a master, and
+masters into channels, mosaics and colour images. Each built-in pipeline is one
+short Python file in `core/pipelines/`; yours go in `~/AstroFlow/pipelines/`
+and appear in the cart next to the built-ins the next time AstroFlow starts.
+
+## The shape of a pipeline file
+
+Every pipeline answers two questions and registers itself:
+
+```python
+"""Pipeline "My Siril pipeline": what it does, in a few plain sentences."""
+from pipelines.framework import calibrated_master, oss_channel, register, stacked_master
+from stacks.post_processing.graxpert_stack import post_stack_calibrate
+from stacks.stacking.siril import integrate_with_siril
+
+PIPELINE = "My Siril pipeline"          # the name the cart shows
+
+
+def raw_master(stack, config):
+    """How one stack becomes a master: calibration masters, Siril, a plate solution."""
+    return stacked_master(stack, config, integrate_with_siril)
+
+
+def post_processed_master(stack, config):
+    """How that master is calibrated: Gaia gain, GraXpert, pedestal."""
+    return calibrated_master(stack, config, raw_master, post_stack_calibrate)
+
+
+channel = oss_channel(raw_master, post_processed_master)
+for_stack, for_target, for_mosaic = register(PIPELINE, post_processed_master, channel=channel)
+```
+
+Everything after the per-stack master is shared (`core/pipelines/framework.py`):
+combining a filter's stacks into a channel, deconvolution and star separation
+per panel, placing the panels on one canvas, merging them, polishing the
+merged mosaic, and the colour images. `register` wires those steps around the
+recipes you give it.
+
+## Changing a step
+
+- **A different stacker.** Pass another integration node to `stacked_master`:
+  PixInsight's `stack_files` instead of `integrate_with_siril`
+  (`hybrid_graxpert_oss_mosaic.py` does exactly this).
+- **A different post-processing.** Pass another node to `calibrated_master`:
+  PixInsight's `post_process_stack` instead of `post_stack_calibrate`
+  (`hybrid_pi_oss_mosaic.py`).
+- **No background extraction.** `register(..., panel_graxpert=False)`; that is
+  the whole of `hybrid_siril_oss_mosaic.py`.
+- **Something fed into the integration.** Add it after the integrator:
+  `stacked_master(stack, config, integrate_with_siril, *extra)`; the site-model
+  pipeline passes each frame's predicted sky glow this way.
+- **A different way to make a channel.** Pass `register` a `ChannelRecipe`
+  whose `combine(target, filter, stacks, config)` builds one filter's channel
+  from its stacks; without one PixInsight HDR-combines the post-processed
+  masters, and `oss_channel` is the open-source alternative.
+
+## What the pieces are
+
+- A **stack** is one set of frames of one target in one filter; a **target** is
+  a panel with its filters; a **mosaic** is several overlapping targets.
+- A **node** such as `integrate_with_siril` or `post_stack_calibrate` is a
+  cached step. You compose nodes; you rarely write one. The pipeline file runs
+  in a fraction of a second: it only describes how the nodes connect, and
+  AstroFlow runs the nodes whose results are not already on disk.
+- `config` carries the settings and the user's decisions; pass it along.
+
+## Reading the built-ins
+
+Each built-in file opens with what the pipeline does and what it needs, then
+the recipe, then a "Notes" section with the measurements behind the choices.
+Start with `hybrid_siril_oss_mosaic.py` (one setting), then
+`hybrid_siril_graxpert_oss_mosaic.py` (the full shape), then
+`hybrid_siril_site_model_oss_mosaic.py` (an extra input to the integration).

@@ -62,7 +62,7 @@ from mosaics.color.post_process import FAST_COMPRESSION, _open_mono_vips, _save_
 from mosaics.identification import mosaic_from_targets
 from mosaics.types import Mosaic, Viewbox
 from mosaics.viewbox import compute_viewbox
-from pipelines.hybrid_graxpert_oss_mosaic import _merged_channels
+from pipelines.framework import merged_channels
 from pipelines.hybrid_siril_graxpert_oss_mosaic import PIPELINE as SIRIL_PIPELINE, channel
 from previews.types import VIDEO
 from targets.target_channel import _resolved_by_filter, group_stacks_by_filter
@@ -399,9 +399,9 @@ def for_mosaic(mosaic, config):
     for night, (m, targets, channel_stacks) in built.items():
         if night != final and night not in window:
             continue
-        channels = {(tid, f): channel(targets[tid], f, stacks, config)
+        channels = {(tid, f): channel.combine(targets[tid], f, stacks, config)
                     for (tid, f), stacks in channel_stacks.items()}
-        starless, stars = _merged_channels(m, targets, channels, config, canvas,
+        starless, stars = merged_channels(m, targets, channels, config, canvas,
                                            polish=len(targets) > 1, bxt=False)
         layers[night] = (starless, stars)
     composites = {night: sho_composite(canvas, sl.get("S"), sl.get("H"), sl.get("O"))

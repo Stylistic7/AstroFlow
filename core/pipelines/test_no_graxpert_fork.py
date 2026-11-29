@@ -20,10 +20,10 @@ def test_the_fork_is_offered_beside_the_pipeline_it_forks():
 
 
 def test_only_the_fork_turns_background_extraction_off(monkeypatch):
-    import pipelines.hybrid_siril_graxpert_oss_mosaic as siril
+    import pipelines.framework as fw
     seen = []
-    monkeypatch.setattr(siril, "foreign_post_processed_master", lambda s, c, op: seen.append(c))
-    monkeypatch.setattr(siril, "is_foreign", lambda s: True)
+    monkeypatch.setattr(fw, "foreign_post_processed_master", lambda s, c, op: seen.append(c))
+    monkeypatch.setattr(fw, "is_foreign", lambda s: True)
     for name in ("Siril + OSS Mosaic (no per-panel GraXpert)", "Siril + GraXpert + OSS Mosaic"):
         _for_stack(name)(object(), ProcessingConfig())
     assert [c.background_extraction for c in seen] == [False, True]

@@ -105,15 +105,13 @@ _CONFIG = ProcessingConfig(
 
 def _tail(target, channels, config):
     from mosaics.color.post_process import color_post_process
-    from pipelines.hybrid_pi_oss_mosaic import (
-        _measured_viewbox, _merged_channels,
-    )
+    from pipelines.framework import measured_viewbox, merged_channels
     # Trace-level only: the viewbox is a recorded HANDLE here (the node
     # body never runs, so the synthetic channels' absent plate solutions
     # are never read) — exactly the state the real pipeline traces in.
-    viewbox = _measured_viewbox(channels, single_panel=True)
-    starless, stars = _merged_channels(target, {target.id: target}, channels,
-                                       config, viewbox)
+    viewbox = measured_viewbox(channels, single_panel=True)
+    starless, stars = merged_channels(target, {target.id: target}, channels,
+                                      config, viewbox)
     color = color_post_process(target, starless, stars, config, viewbox)
     return {**starless, **{f"{f} Stars": h for f, h in stars.items()}, **color}
 

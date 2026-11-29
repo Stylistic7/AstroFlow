@@ -32,6 +32,7 @@ from stacks.types import StackIdDependency
 from decisions.resolve import resolve_calibration, resolve_decisions
 from decisions.compute_graph import ALL_EXCLUSION_TYPES
 from decisions.settings import ProcessingConfig
+from stacks.calibration_selection import calibration_master, calibration_plan, has_own_producer
 
 log = structlog.get_logger()
 
@@ -258,3 +259,21 @@ def stack_files_oss(
     )
     log.info("OSS stacking complete", output=str(out), frames=num_combined)
     return Produced(out)
+
+
+def calibration_masters_on_disk(stack, config) -> tuple:
+    """`stack`'s calibration masters, each integrated by `stack_files_oss`
+    after the masters it needs (bias before the dark and flat that use it),
+    for the light master's `_after`: this stacker reads its calibration
+    masters from disk rather than taking them as inputs, and `_after` is
+    ordering only, outside the cache key. A star flat or a night-sky flat
+    has its own producer and is not integrated here."""
+    done, masters = [], {}
+    for cal_stack, dep_ids in calibration_plan(stack, config)[0]:
+        if has_own_producer(cal_stack):
+            m = calibration_master(cal_stack, config, [masters[i] for i in dep_ids], dep_ids)
+        else:
+            m = stack_files_oss(cal_stack, config, _after=tuple(done))
+        masters[str(cal_stack.stable_hash)] = m
+        done.append(m)
+    return tuple(done)

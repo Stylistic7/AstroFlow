@@ -12,7 +12,7 @@ graph executes it (trace + run_graph on the anonymous test cluster).
 Per panel and filter:  synthetic master
     → post_stack_calibrate          (real SPFC + optional GraXpert + pedestal)
     → merge_target_channel          (real PI n=1 channel master)
-then the pipeline's own `_measured_viewbox` → `_merged_channels`
+then the pipeline's own `measured_viewbox` → `merged_channels`
 (native `sxt_channel` starless + `stars_channel` residual → place both
 layers → starless merge with level solve [+ polish] and stars merge with
 none) → `color_post_process` (canvas combines + NXT) → Linear SHO and
@@ -257,10 +257,7 @@ def _lab_flow(mosaic, config, stacks_by_key, masters_by_key,
     measurement attempt, 2026-09-01, was confounded by the viewbox's
     RA-mirrored x axis)."""
     from mosaics.color.post_process import color_post_process
-    from pipelines.hybrid_graxpert_oss_mosaic import (
-        _measured_viewbox,
-        _merged_channels,
-    )
+    from pipelines.framework import measured_viewbox, merged_channels
     from dataclasses import replace
 
     from mosaics.color.post_process import panel_source_manifest
@@ -286,13 +283,13 @@ def _lab_flow(mosaic, config, stacks_by_key, masters_by_key,
                 master = post_stack_calibrate(stack, cal_config, master)
             channels[(tid, f)] = merge_target_channel(
                 target, f, (stack,), config, master)
-    viewbox = _measured_viewbox(channels, single_panel=False)
+    viewbox = measured_viewbox(channels, single_panel=False)
     # bxt=False (Stylistic7, 2026-09-02): BXT is PSF cosmetics, orthogonal to
     # the calibration under test, and was the lab's largest compute lane
     # (192 rc-astro launches, ~1500s serial). Skipping it also feeds SXT
     # un-deconvolved stars — closer to the SXT'd-truth reference, so the
     # symmetric cancellation in _sxt_reference is tighter.
-    starless, stars = _merged_channels(mosaic, targets_by_id, channels,
+    starless, stars = merged_channels(mosaic, targets_by_id, channels,
                                        config, viewbox,
                                        polish=graxpert, bxt=False)
     panel_sources = {

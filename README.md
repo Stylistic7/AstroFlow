@@ -81,6 +81,13 @@ Six principles, in eight slides ([PDF](docs/AstroFlow-Design-Principles.pdf)):
 
 </details>
 
+## Making it yours
+
+Every pipeline and every finish is a short Python file, and yours go in
+`~/AstroFlow/pipelines/` and `~/AstroFlow/finishes/`, where AstroFlow picks them up at the
+next start. [Writing a pipeline](docs/writing-a-pipeline.md) and
+[Writing a finish](docs/writing-a-finish.md) walk through one of each.
+
 ## Contributing
 
 Pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) for the sign-off, the

@@ -335,3 +335,57 @@ def vec3(r, g, b):
 def screen(a, b):
     """Screen blend `1 − (1−a)·(1−b)` — pure composition, dual for free."""
     return 1.0 - (1.0 - saturate(a)) * (1.0 - saturate(b))
+
+
+# ── building blocks written from the helpers above ────────────────────────
+# Plain compositions, so they run on both backends like everything else;
+# the built-in finishes are made of them and a user finish can import them.
+
+def stretch(x, bp, wp, mid):
+    """Black/white-point + midtones — the per-channel building block."""
+    return mtf(saturate((x - bp) / maximum(wp - bp, 1e-6)), mid)
+
+
+def stars_layer(stars, star_s, star_mid, star_white):
+    """The RGB stars, stretched and scaled, ready to screen over a palette:
+    divided by `star_white` so a bright star maps to 1 first, then the
+    midtones curve, then `star_s` for how much star to add back."""
+    return saturate(star_s * mtf(saturate(stars / maximum(star_white, 1e-6)),
+                                 star_mid))
+    # Notes: the division is the whole reason stars are visible. The layer
+    # is linear data on the photometric scale (sky 0.005, star pixels
+    # 0.005-0.5), not a 0-1 display image, and curving it raw crushed it:
+    # measured 2026-09-03, a p99.9 star at 0.005 came out of mtf(0.25, .)
+    # at 0.0149, so even star_s=2 screened a 3% brightening and the slider
+    # looked dead.
+
+
+_E = 2.718281828459045
+_GHS_B = 15.0
+
+
+def ghs_pinned(x, sky, sig, top, level, neb, strength):
+    """One channel through the pinned GHS stretch: a fixed generalised
+    hyperbolic stretch (b = 15, its symmetry point just below the sky peak,
+    `strength` for how hard), then a straight line solved so the sky median
+    lands exactly on `level` and the bright anchor `top` exactly on `neb`.
+    So the sky slider and the nebula slider move independently, each
+    holding its own point whatever the other does. `sky`, `sig` and `top`
+    are measured from the channel; `neb` above 1 clips the brightest nebula
+    to white on purpose."""
+    d = maximum(_E ** strength - 1.0, 0.05)
+    sp = sky - 1.5 * sig
+
+    def t(u):   # the b > 0 GHS integral, u >= 0
+        return 1.0 - (1.0 + _GHS_B * d * maximum(u, 0.0)) ** (-1.0 / _GHS_B)
+
+    def f(v):   # point-symmetric about SP
+        return where(v < sp, -t(sp - v), t(v - sp))
+
+    f_sky = f(sky)
+    scale = (neb - level) / maximum(f(top) - f_sky, 1e-12)
+    return saturate((f(x) - f_sky) * scale + level)
+    # Notes: designed on the 75a1 H-alpha mosaic (2026-10-02). The shape is
+    # Siril's GHS with SP = sky - 1.5 sigma and D from strength = ln(D + 1);
+    # only its shape matters, because the GHS normalisation constants
+    # cancel in the two-point solve, so f is used un-normalised.

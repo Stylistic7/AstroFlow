@@ -1,23 +1,33 @@
-"""The stock finishes — the canonical looks, each a short per-pixel
-function over the linear scene formats, plus the CHANNEL finishes (H, S, O,
-R, G, B, L): one band of a tap, autostretched, RGB stars screened back in.
-These are the reference for user-authored finishes
-(`~/AstroFlow/finishes/`): copy one, rename it, change the math.
+"""The built-in finishes: how a linear image becomes the picture on screen.
 
-Registration order is the default-view preference: the first finish that
-binds for an object is its landing view.
+A finish is a short function that turns one pixel of linear data into one
+displayed colour. Its positional arguments are the images it reads (the
+`inputs` named on the decorator, as `.r .g .b` vectors), its keyword
+arguments are the sliders (`Param`), and its body is ordinary arithmetic
+plus a few helpers (`mtf`, `saturate`, `screen`, `where`, `vec3`, ...).
+AstroFlow runs the same body two ways: traced into a GPU shader for the
+viewer, and on NumPy arrays for exports. That is why a body cannot use
+`if`, loops or NumPy calls directly; `where(condition, a, b)` is the
+branch.
 
-Conventions that make the knobs pleasant:
-  * stretch params named `blackpoint/whitepoint/midtones` (linked) or
-    `blackS/whiteS/midS` … (per-channel) get image-adaptive starting values
-    from the viewer's STF seeding — free, by name.
-  * scene formats are STARLESS + STARS layer pairs (no with-stars format is
-    baked): `star_s` scales the stars layer added back onto the starless —
-    `starless + star_s·stars` is the plain photo at 1 (placement and merging
-    are linear, so the layer sum reproduces the composite exactly), starless
-    at 0, star reduction between. A missing stars format binds black, which
-    degrades gracefully to the starless view.
-  * Hα is band `.g` of the zero-filled S,H,O narrowband layout.
+Start with `rgb` below: two inputs, four sliders, two lines of math. Then
+`hubble_ghs`: the same idea per channel, which is why it has many sliders.
+To make your own, copy one into `~/AstroFlow/finishes/`, rename it, change
+the math; a user finish with the same name and primary input replaces the
+built-in one.
+
+Three conventions worth knowing:
+  * Sliders named `blackpoint/whitepoint/midtones`, or `blackS/whiteS/midS`
+    per channel, get starting values measured from the image.
+  * A slider with `kind="data"` is measured from the image and never shown:
+    the sky level, the noise and a bright anchor the stretch is pinned to.
+  * Images come as STARLESS + STARS layer pairs; `starless + star_s * stars`
+    is the plain photo at `star_s` = 1, the starless view at 0. A missing
+    stars layer reads as black. H-alpha is the `.g` band of the S, H, O
+    narrowband layout.
+
+The order of the finishes below is the default-view preference: the first
+one that binds for an object is the view it opens on.
 """
 from __future__ import annotations
 
@@ -25,62 +35,15 @@ import inspect
 
 from finishes.framework import Color, Param, finish
 from finishes.stdlib import (
-    maximum, minimum, mtf, replace_lightness, saturate, screen, vec3, where,
+    ghs_pinned, maximum, minimum, mtf, replace_lightness, saturate, screen, stars_layer, stretch,
+    vec3, where,
 )
 
 
-def _stretch(x, bp, wp, mid):
-    """Black/white-point + midtones — the per-channel building block."""
-    return mtf(saturate((x - bp) / maximum(wp - bp, 1e-6)), mid)
-
-
-def _stars_layer(stars, star_s, star_mid, star_white):
-    """Stretched, intensity-scaled RGB stars ready to screen over a palette.
-
-    `star_white` NORMALIZES before the midtones curve, and is the whole
-    reason stars are visible: the layer is LINEAR data on the pinned
-    photometric gauge (sky 0.005, star pixels ~0.005-0.5), not a 0-1
-    display image. Curving raw values crushed them — measured
-    2026-09-03: a p99.9 star at 0.005 came out of `mtf(0.25, ·)` at
-    0.0149, so even star_s=2 screened a 3% brightening over the palette
-    and the slider looked dead. Dividing by the bright anchor (`high`
-    from channelStats, ~0.0089) maps a bright star to 1.0 first, so the
-    curve then does what it was written to do."""
-    return saturate(star_s * mtf(saturate(stars / maximum(star_white, 1e-6)),
-                                 star_mid))
-
-
-_E = 2.718281828459045
-_GHS_B = 15.0
-
-
-def _ghs_pinned(x, sky, sig, top, level, neb, strength):
-    """One channel of the pinned GHS stretch (designed with Stylistic7 on the
-    75a1 Hα mosaic, 2026-10-02): a FIXED GHS shape -- b = 15, SP just left
-    of the sky peak (sky − 1.5σ) as in Siril's GHS tutorial, D from
-    `strength` = ln(D + 1) -- followed by a linear black/white map SOLVED so
-    the sky median lands exactly on `level` and the bright anchor `top`
-    exactly on `neb`. Sky and nebula then move independently: each slider
-    holds its own point fixed whatever the others do. `sky`, `sig` and `top`
-    are data anchors seeded from the channel's stats; `neb` > 1 clips the
-    brightest nebula to white on purpose.
-
-    Only the GHS's own shape matters here: its normalisation constants
-    cancel in the two-point solve, so f is used un-normalised."""
-    d = maximum(_E ** strength - 1.0, 0.05)
-    sp = sky - 1.5 * sig
-
-    def t(u):   # the b > 0 GHS integral, u >= 0
-        return 1.0 - (1.0 + _GHS_B * d * maximum(u, 0.0)) ** (-1.0 / _GHS_B)
-
-    def f(v):   # point-symmetric about SP
-        return where(v < sp, -t(sp - v), t(v - sp))
-
-    f_sky = f(sky)
-    scale = (neb - level) / maximum(f(top) - f_sky, 1e-12)
-    return saturate((f(x) - f_sky) * scale + level)
-
-
+# Hubble has many sliders because it is the same six per channel (SII, Ha,
+# OIII) plus the stars and one colour knob. Three of the six per channel
+# are kind="data": measured, never shown. Read it as three copies of one
+# idea, then the two lines that combine them.
 @finish(name="Hubble", inputs=("Linear SHO", "Linear RGB Stars"),
         alt_primaries=("Linear Narrowband Starless",),
         optional=("Linear RGB Stars",))
@@ -107,15 +70,15 @@ def hubble_ghs(nb, stars,
                star_mid=Param(0.25, 0.05, 0.95, step=0.03, label="star mid", scale="log", group="Stars"),
                star_white=Param(0.0089, 0.001, 0.5, step=0.03, label="star white", scale="log", group="Stars"),
                scnr=Param(0.9, 0.0, 1.0, step=0.1, label="green→gold", group="Colour")):
-    """Hubble palette (R=SII, G=Hα, B=OIII) with the pinned GHS stretch per
-    channel: sky level, nebula level and stretch are independent knobs.
-    The anchors (sky<R>, sig<R>, top<R>) are kind="data": measured from each
-    starless channel's sky median, sky noise and bright level, never shown."""
-    s = _ghs_pinned(nb.r, skyS, sigS, topS, levelS, nebS, strS)
-    h = _ghs_pinned(nb.g, skyH, sigH, topH, levelH, nebH, strH)
-    o = _ghs_pinned(nb.b, skyO, sigO, topO, levelO, nebO, strO)
+    """Hubble palette: R from SII, G from H-alpha, B from OIII, each through
+    the pinned GHS stretch so its sky level, nebula level and stretch are
+    independent sliders; `scnr` turns green toward gold; the stars are
+    screened back on top."""
+    s = ghs_pinned(nb.r, skyS, sigS, topS, levelS, nebS, strS)
+    h = ghs_pinned(nb.g, skyH, sigH, topH, levelH, nebH, strH)
+    o = ghs_pinned(nb.b, skyO, sigO, topO, levelO, nebO, strO)
     h = minimum(h, (1.0 - scnr) * h + scnr * 0.5 * (s + o))
-    return screen(vec3(s, h, o), _stars_layer(stars, star_s, star_mid, star_white))
+    return screen(vec3(s, h, o), stars_layer(stars, star_s, star_mid, star_white))
 
 
 @finish(name="Emission Hues", inputs=("Linear SHO", "Linear RGB Stars"),
@@ -147,19 +110,17 @@ def emission_hues(nb, stars,
                   star_s=Param(1.0, 0.0, 2.0, step=0.1, label="stars", group="Stars"),
                   star_mid=Param(0.25, 0.05, 0.95, step=0.03, label="star mid", scale="log", group="Stars"),
                   star_white=Param(0.0089, 0.001, 0.5, step=0.03, label="star white", scale="log", group="Stars")):
-    """Each emission line gets its own colour (a `Color` knob: the viewer's
-    picker keeps it at full value), weighted by its pinned-GHS-stretched
-    intensity, and the three are ADDED: every line keeps its own structure where it emits, overlaps
-    blend, nothing is discarded (Stylistic7, 2026-10-03; replaces SCNR's green
-    cap). `scale` multiplies the summed colour — a linear gain, so every
-    ratio (contrast) survives; an experiment alongside the nebula levels. A pixel whose sum passes 1 is scaled down by its own largest
-    component — per pixel, hue-preserving; no global rescale."""
-    s = _ghs_pinned(nb.r, skyS, sigS, topS, levelS, nebS, strS)
-    h = _ghs_pinned(nb.g, skyH, sigH, topH, levelH, nebH, strH)
-    o = _ghs_pinned(nb.b, skyO, sigO, topO, levelO, nebO, strO)
+    """Each emission line in its own colour (a `Color` slider), weighted by
+    its stretched intensity, and the three ADDED: every line keeps its
+    structure where it emits and overlaps blend. `scale` is a plain gain on
+    the sum, so contrast survives; a pixel whose sum passes 1 is scaled down
+    by its own largest component, which keeps its hue."""
+    s = ghs_pinned(nb.r, skyS, sigS, topS, levelS, nebS, strS)
+    h = ghs_pinned(nb.g, skyH, sigH, topH, levelH, nebH, strH)
+    o = ghs_pinned(nb.b, skyO, sigO, topO, levelO, nebO, strO)
     c = (colS * s + colH * h + colO * o) * scale
     c = c / maximum(maximum(maximum(c.r, c.g), c.b), 1.0)
-    return screen(c, _stars_layer(stars, star_s, star_mid, star_white))
+    return screen(c, stars_layer(stars, star_s, star_mid, star_white))
 
 
 @finish(name="Foraxx", inputs=("Linear SHO", "Linear RGB Stars"),
@@ -182,16 +143,16 @@ def foraxx(nb, stars,
     """Foraxx dynamic palette: per-pixel data-dependent narrowband weights
     (`~x = 1−x`): R = (O^~O)·S + ~(O^~O)·H; G blends H/O by (O·H)^~(O·H);
     B = O. Inputs saturated first so pow never sees a negative base."""
-    s = saturate(_stretch(nb.r, blackS, whiteS, midS))
-    h = saturate(_stretch(nb.g, blackH, whiteH, midH))
-    o = saturate(_stretch(nb.b, blackO, whiteO, midO))
+    s = saturate(stretch(nb.r, blackS, whiteS, midS))
+    h = saturate(stretch(nb.g, blackH, whiteH, midH))
+    o = saturate(stretch(nb.b, blackO, whiteO, midO))
     wr = o ** (1.0 - o)
     r = wr * s + (1.0 - wr) * h
     m = o * h
     wg = m ** (1.0 - m)
     g = wg * h + (1.0 - wg) * o
     g = minimum(g, (1.0 - scnr) * g + scnr * 0.5 * (r + o))
-    return screen(vec3(r, g, o), _stars_layer(stars, star_s, star_mid, star_white))
+    return screen(vec3(r, g, o), stars_layer(stars, star_s, star_mid, star_white))
 
 
 @finish(name="RGB", inputs=("Linear RGB Starless", "Linear RGB Stars"),
@@ -205,7 +166,7 @@ def rgb(starless, stars,
     (1 = plain photo, 0 = starless), then a LINKED stretch — one curve
     for all three channels, so the stretch never shifts hue."""
     c = starless + star_s * stars
-    return _stretch(c, blackpoint, whitepoint, midtones)
+    return stretch(c, blackpoint, whitepoint, midtones)
 
 
 @finish(name="LRGB",
@@ -223,9 +184,9 @@ def lrgb(starless, stars, lum, lum_stars,
     replaced by the (separately stretched) luminance in CIE Lab. `star_s`
     rides BOTH layer pairs, so stars keep their lightness in the L plane
     exactly as they keep their chroma in RGB."""
-    c = _stretch(starless + star_s * stars,
+    c = stretch(starless + star_s * stars,
                  blackpoint, whitepoint, midtones)
-    la = _stretch(lum.r + star_s * lum_stars.r,
+    la = stretch(lum.r + star_s * lum_stars.r,
                   blackpoint, whitepoint, lum_mid)
     return replace_lightness(c, la, chroma)
 
@@ -253,20 +214,21 @@ def halrgb(starless, stars, nb, lum,
     lab's confetti gate watches that boundary."""
     c = starless + star_s * stars
     r2 = c.r + ha_k * maximum(nb.g - ha_q * c.r, 0.0)
-    c = _stretch(vec3(r2, c.g, c.b), blackpoint, whitepoint, midtones)
+    c = stretch(vec3(r2, c.g, c.b), blackpoint, whitepoint, midtones)
     star_l = star_s * (stars.r + stars.g + stars.b) / 3.0
-    la = _stretch(lum.r + star_l, blackpoint, whitepoint, lum_mid)
+    la = stretch(lum.r + star_l, blackpoint, whitepoint, lum_mid)
     return replace_lightness(c, la, chroma)
 
 
-# ── channel finishes ──────────────────────────────────────────────────────
-# One body serves every level: a mono tap (a stack's Post-Processed master,
-# a target's Channel) is broadcast to (r, r, r) by the viewer and the bake,
-# so `band` reads the same value whichever tap binds. Primaries are in
-# preference order; the catalog binds a per-filter tap to the entry whose
-# filter normalises to `role`. "Mosaic" is a pipeline's finished per-filter
-# mosaic (the PI post-processed channel, or the Subframe preview's merge);
-# "Master" is the fallback while a stack's Post-Processed is still building.
+# ── the single-channel finishes: H, S, O, R, G, B, L ─────────────────────
+# One filter alone through the pinned GHS stretch, no stars layer. Seven
+# finishes share one body, so they are generated below rather than written
+# out seven times; nothing here is a model to copy, the finishes above are.
+# A mono image is broadcast to (r, r, r) by the viewer and the export, so
+# `band` reads the same value whichever image binds. The primaries are in
+# preference order; a per-filter image binds to the finish whose `role`
+# matches its filter. "Mosaic" is a pipeline's finished per-filter mosaic,
+# "Master" the fallback while a stack's post-processing is still building.
 _NARROWBAND = ("Linear SHO", "Linear Narrowband Starless", "Mosaic Starless",
                "Post-Processed", "Channel", "Mosaic", "Master")
 _BROADBAND = ("Linear RGB Starless", "Mosaic Starless",
@@ -276,12 +238,11 @@ _LUM = ("Linear L Starless", "Mosaic Starless",
 
 
 def _channel(role: str, band: str, primaries: tuple):
-    """A single filter's channel through the pinned GHS stretch — the
-    per-channel controls of Hubble (sky level, nebula level,
-    stretch) on one band, no stars layer (Stylistic7, 2026-10-03). The anchors
-    (sky/sig/top<role>) are measured from the image like Hubble's, so seeding needs nothing new."""
+    """Make the finish for one filter: Hubble's per-channel sliders (sky
+    level, nebula level, stretch) on one band, the anchors measured from the
+    image as Hubble's are."""
     def body(c, **k):
-        x = _ghs_pinned(getattr(c, band), k["sky" + role], k["sig" + role],
+        x = ghs_pinned(getattr(c, band), k["sky" + role], k["sig" + role],
                         k["top" + role], k["level" + role], k["neb" + role],
                         k["str" + role])
         return vec3(x, x, x)
@@ -316,4 +277,4 @@ def master(c,
            whitepoint=Param(0.0089, 0.002, 1.0, step=0.03, label="white", scale="log"),
            midtones=Param(0.088, 0.01, 0.95, step=0.015, label="mid", scale="log")):
     """A filterless master (dark, bias): the autostretched integration."""
-    return _stretch(c, blackpoint, whitepoint, midtones)
+    return stretch(c, blackpoint, whitepoint, midtones)

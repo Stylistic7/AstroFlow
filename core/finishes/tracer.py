@@ -69,8 +69,8 @@ def tracing() -> bool:
 def active_trace() -> Trace:
     if _active is None:
         raise FinishTraceError(
-            "finish expressions can only be built inside @finish tracing — "
-            "a proxy value leaked out of a finish definition")
+            "a finish's values exist only while its body is being traced: "
+            "keep the arithmetic inside the @finish function")
     return _active
 
 
@@ -90,8 +90,9 @@ def _cons(op: str, dtype: str, args: tuple, meta) -> Node:
     for a in args:
         if a.trace_id != t.trace_id:
             raise FinishTraceError(
-                "a value from another finish's trace was reused — module-"
-                "level Expr constants can't be shared across finishes")
+                "a value computed in one finish was used in another: compute "
+                "it inside each finish (a helper function is fine), not once "
+                "at module level")
     key = (op, meta, dtype, tuple(id(a) for a in args))
     node = t.nodes.get(key)
     if node is None:
@@ -103,7 +104,7 @@ def _cons(op: str, dtype: str, args: tuple, meta) -> Node:
 def const(x: float) -> Node:
     x = float(x)
     if not np.isfinite(x):
-        raise FinishTraceError(f"non-finite literal {x!r} in a finish")
+        raise FinishTraceError(f"the number {x!r} cannot be used in a finish (a pixel value is always finite)")
     return _cons("const", "f32", (), x)
 
 
@@ -115,8 +116,9 @@ def _as_node(x) -> Node:
     if isinstance(x, (int, float)):
         return const(x)
     raise FinishTraceError(
-        f"can't mix {type(x).__name__} into a finish expression — only "
-        f"numbers, Params, and source channels")
+        f"a {type(x).__name__} cannot take part in a finish's arithmetic: only "
+        f"plain numbers, the sliders (Param, Color) and the input images can. "
+        f"NumPy arrays and lists have no place in a finish, it runs per pixel")
 
 
 def wrap(node: Node) -> "Expr":
@@ -161,19 +163,32 @@ class Expr:
     def __gt__(self, o): return _bin(">", self, o)
     def __ge__(self, o): return _bin(">=", self, o)
 
-    # the friendly symbolic errors
+    # Python's own control flow and NumPy cannot see the pixels: say so plainly
     def __bool__(self):
         raise FinishTraceError(
-            "this value is symbolic at trace time (it becomes a GPU "
-            "uniform/pixel) — use where(cond, a, b) instead of if/and/or")
+            "a finish cannot use if / and / or / while on a pixel or slider "
+            "value: the body runs on every pixel at once, on the GPU. Write "
+            "the branch as where(condition, value_if_true, value_if_false)")
 
     def __float__(self):
         raise FinishTraceError(
-            "this value is symbolic at trace time — use the finishes stdlib "
-            "(mtf, exp, sqrt, …) instead of math.* / float()")
+            "a finish cannot turn a pixel or slider value into a plain number "
+            "(float(), int(), math.*): use the helpers from finishes.stdlib "
+            "instead (mtf, saturate, exp, log, sqrt, absolute, minimum, maximum, ...)")
 
     __int__ = __float__
     __index__ = __float__
+
+    def __iter__(self):
+        raise FinishTraceError(
+            "a finish cannot loop over a pixel or slider value: a colour is "
+            "one vec3, read its bands as .r .g .b and build one with vec3(r, g, b)")
+
+    def __array__(self, dtype=None, copy=None):
+        raise FinishTraceError(
+            "a finish cannot call NumPy on a pixel or slider value: the body "
+            "is traced into a GPU shader. Use the same-named helpers from "
+            "finishes.stdlib (exp, log, sqrt, absolute, minimum, maximum, where, ...)")
 
 
 class Scalar(Expr):
