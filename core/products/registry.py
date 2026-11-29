@@ -383,6 +383,17 @@ def _inherited_cards(header, args) -> dict:
     return hints
 
 
+def _plain_data(value) -> bool:
+    """Numbers, strings, booleans, and tuples, lists or dicts of them."""
+    if isinstance(value, (str, int, float, bool)):
+        return True
+    if isinstance(value, (tuple, list)):
+        return all(_plain_data(v) for v in value)
+    if isinstance(value, dict):
+        return all(isinstance(k, str) and _plain_data(v) for k, v in value.items())
+    return False
+
+
 def _pipeline_stamp_for(op_name: str, params: list, args: tuple, kwargs: dict) -> str:
     """The `PIPEHASH` this op writes (`hashing.pipeline_stamp`): the science
     code, the op, and the stamp of its PRIMARY image input — the first
@@ -390,12 +401,19 @@ def _pipeline_stamp_for(op_name: str, params: list, args: tuple, kwargs: dict) -
     (`*cal_masters`, `*masters`) are data, not pipeline: how many a user has
     must not move the stamp."""
     from decisions.settings import ProcessingConfig
+    from hashing.hashing import make_hashable
     from hashing.pipeline_stamp import pipeline_stamp, stamp_of
     from metadata.classes import ImageMetadata
     named = [a for p, a in zip(params, args)
              if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
     named += [kwargs[p.name] for p in params if p.kind is p.KEYWORD_ONLY and p.name in kwargs]
     settings = next((a.pipeline_settings() for a in named if isinstance(a, ProcessingConfig)), None)
+    # Plain data among the named arguments is part of the recipe too (the
+    # step lists of pix.steps and siril_steps, a filter name): folded by
+    # value, so two pipelines that differ only there stamp differently.
+    plain = [repr(make_hashable(a)) for a in named if _plain_data(a)]
+    if plain:
+        settings = "|".join([settings or "", *plain])
     upstream = None
     for value in named:
         if isinstance(value, ImageMetadata):

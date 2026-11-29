@@ -22,6 +22,10 @@ def _write_float_tiff(path, a):
 A = (np.arange(60 * 40, dtype="float32").reshape(40, 60) / 1e4)
 
 
+class _Opaque:
+    """A stand-in for an entity or a config: not data, so not in the stamp."""
+
+
 def _producer(store, op):
     return registry.makes_image_wrap(
         op, filename_fn=lambda *a, **k: TiffFilePath(store / "abc123.tiff"),
@@ -41,7 +45,7 @@ def test_an_op_with_no_image_input_stamps_the_science_code_and_its_name(tmp_path
         return _body(out)
 
     upstream = solved_master_metadata(tmp_path / "flat.fits", stamp="f1a7000000000001")
-    _producer(store, stack_files)("stack", "config", upstream)
+    _producer(store, stack_files)(_Opaque(), _Opaque(), upstream)
     header = read_header(store / "abc123.tiff")
     assert header["PIPEHASH"] == pipeline_stamp("stack_files", None)
     assert header["CALLHASH"] == "abc123"
@@ -55,7 +59,7 @@ def test_the_primary_named_image_input_is_folded_in(tmp_path):
         return _body(out)
 
     master = solved_master_metadata(tmp_path / "m.fits", stamp="feed000000000001")
-    _producer(store, post_stack_calibrate)("stack", "config", master)
+    _producer(store, post_stack_calibrate)(_Opaque(), _Opaque(), master)
     header = read_header(store / "abc123.tiff")
     assert header["PIPEHASH"] == pipeline_stamp("post_stack_calibrate", "feed000000000001")
     assert header["PIPEHASH"] != pipeline_stamp("post_stack_calibrate", None)
@@ -79,8 +83,25 @@ def test_the_pipelines_settings_come_from_the_config_among_the_arguments(tmp_pat
     for i, config in enumerate((on, off)):
         store = tmp_path / f"store{i}"
         store.mkdir()
-        _producer(store, post_stack_calibrate)("stack", config, master)
+        _producer(store, post_stack_calibrate)(_Opaque(), config, master)
         stamps.append(read_header(store / "abc123.tiff")["PIPEHASH"])
     assert stamps[0] == pipeline_stamp("post_stack_calibrate", "feed000000000001", settings=on.pipeline_settings())
     assert stamps[1] == pipeline_stamp("post_stack_calibrate", "feed000000000001", settings=off.pipeline_settings())
     assert stamps[0] != stamps[1]
+
+
+def test_plain_data_among_the_arguments_is_part_of_the_recipe(tmp_path):
+    """A list of steps, a filter name: data that says what was done, folded
+    by value, so two step lists never share a stamp."""
+    def siril_steps(stack, config, master, steps, *, out: TiffFilePath) -> Produced:
+        return _body(out)
+
+    master = solved_master_metadata(tmp_path / "m.fits", stamp="feed000000000001")
+    stamps = []
+    for i, steps in enumerate((("subsky -rbf",), ("subsky -rbf", "rmgreen"))):
+        store = tmp_path / f"store{i}"
+        store.mkdir()
+        _producer(store, siril_steps)(_Opaque(), _Opaque(), master, steps)
+        stamps.append(read_header(store / "abc123.tiff")["PIPEHASH"])
+    assert stamps[0] != stamps[1]
+    assert stamps[0] == pipeline_stamp("siril_steps", "feed000000000001", settings="|" + repr(("subsky -rbf",)))

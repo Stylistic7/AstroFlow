@@ -56,6 +56,44 @@ recipes you give it.
   from its stacks; without one PixInsight HDR-combines the post-processed
   masters, and `oss_channel` is the open-source alternative.
 
+## Calling PixInsight and Siril
+
+Two nodes run a list of steps on a master in one session and return the
+result, so a pipeline can use any PixInsight process or any Siril command
+without a wrapper of its own:
+
+```python
+from pix.steps import pixinsight_steps
+from siril_steps import siril_steps
+
+
+def post_processed_master(stack, config):
+    master = raw_master(stack, config)
+    master = siril_steps(stack, config, master, ("subsky -rbf", "rmgreen"))
+    return pixinsight_steps(stack, config, master, (
+        ("SCNR", {"amount": 0.8}),
+        ("CurvesTransformation", {}),
+    ))
+```
+
+- **Siril steps are Siril's own command lines**, as its documentation and
+  `help` write them. The node loads the master, runs the lines in order and
+  saves the result; it refuses a step the installed Siril does not know, by
+  name, before anything runs, and a failing step comes back with Siril's
+  "Error in line N".
+- **PixInsight steps name a process and the parameters you change.** Every
+  installed process is a function in `pix/processes.py`, with PixInsight's
+  own defaults from `pix/pixinsight_processes.json`; `dir(pix.processes)`
+  lists them and `pix.processes.SCNR.parameters` the parameters of one. A
+  wrong parameter name is refused with the closest right one. Enumerated
+  values are their PixInsight names, written `"SCNR.AverageNeutral"`; table
+  parameters are lists of rows. The hand-written tasks in `pix/tasks/` keep
+  AstroFlow's tuned defaults for the processes the built-ins use.
+
+The step lists are part of the master's identity and of its pipeline stamp:
+two pipelines whose steps differ never share a master, and a group that
+agrees on a step list agrees on a stamp.
+
 ## What the pieces are
 
 - A **stack** is one set of frames of one target in one filter; a **target** is

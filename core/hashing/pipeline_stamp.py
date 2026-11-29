@@ -28,7 +28,8 @@ every produced image's header as `PIPEHASH` (`products.registry._stamp_header`):
     that shape a master's pixels (`ProcessingConfig.pipeline_settings`), so
     two pipelines with one op chain but different settings — GraXpert on or
     off — stamp differently, and so does a user's pipeline that changes a
-    setting, wherever its file lives.
+    setting, wherever its file lives. So does any plain data among an op's
+    named arguments: the step lists `pix.steps` and `siril_steps` run.
 
 Nothing user-specific enters: no paths, no data hashes, no parameters that
 differ by user.
@@ -64,6 +65,7 @@ SCIENCE_PACKAGES = (
     "pix",
     "plate_solving.py",
     "quarantining",
+    "siril_steps.py",
     "stacks",
 )
 

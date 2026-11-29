@@ -22,6 +22,10 @@ One optional recipe lets a pipeline differ further down: `channel`, a
 Without it PixInsight HDR-combines the post-processed masters; `oss_channel`
 builds the open-source alternative from the two per-stack recipes.
 
+Any PixInsight process or Siril command can be a step of a recipe through
+`pix.steps.pixinsight_steps` and `siril_steps.siril_steps`, each taking the
+master and a list of steps (see docs/writing-a-pipeline.md).
+
 Nothing in this module is a cached node: these functions describe how the
 nodes connect (they run at trace time, in a fraction of a second), so a
 change here never invalidates a product on disk by itself.
