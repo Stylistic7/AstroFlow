@@ -1,123 +1,27 @@
-"""Worker-side head attachment: mount the head's shared disks over 10 GbE
-and read the head's advertised code version and settings.
+"""Worker-side head attachment: what a worker reads from the head over HTTP
+before it joins, and what it tells the head when it cannot.
 
 Code does NOT move through here — code moves via git, and the worker FENCES
-on version equality before joining (`state_machine._join_head`). This module
-is mounts + two HTTP reads (version, `node_settings`).
+on version equality before joining (`state_machine._join_head`). Nor do
+disks: file sharing is the user's layer under AstroFlow, and the second
+fence only checks that the head's folders read and write at the same paths
+on this machine (`cluster_probe.folders_here`). A worker that fails either
+fence posts a report the head's Folders and Third-Party Tools pages show,
+because a message in a worker's own Terminal is one nobody is watching.
 
-Everything here is worker-initiated. The head only *advertises* (via zeroconf)
-its 10 GbE IP, its share names, and its `cluster_version`; nothing in this
-module runs on the head, and the head never reaches into a worker.
-
-Mounts go to `/Volumes/<share>` — the SAME absolute path the head uses — so the
-content-addressed cache and on-disk file paths agree cluster-wide. `/Volumes`
-is root-owned, so we can't `mkdir` + `mount_smbfs` there as a normal user;
-instead we use macOS's `mount volume` (the automounter, the same path Finder
-takes), which creates the mountpoint and mounts as the user. The share is
-addressed by EXPLICIT IP so the directly-connected 10 GbE route is used rather
-than WiFi.
+Everything here is worker-initiated. The head only *advertises* (via
+zeroconf) its IP and its `cluster_version`; nothing in this module runs on
+the head, and the head never reaches into a worker.
 """
 import json
-import os
-import subprocess
 import time
 import urllib.request
-from pathlib import Path
 
 HTTP_PORT = 8000
-_MOUNT_CONFIRM_S = 8
-
-
-def _mountpoint(share: str) -> Path:
-    return Path("/Volumes") / share
-
-
-def _is_mounted(mp: Path) -> bool:
-    return os.path.ismount(mp)
-
-
-def _mount_is_alive(mp: Path, timeout_s: float = 5.0) -> bool:
-    """True iff `mp` answers a real read within `timeout_s`.
-
-    `os.path.ismount` only checks the mount TABLE. After a head reboot, a
-    worker can hold a ZOMBIE SMB mountpoint from the dead session: still in
-    the table, but every I/O errors or hangs — so the old
-    ismount-then-continue path skipped remounting and the worker joined Ray
-    with dead disks (WBPP then failed instantly on missing inputs,
-    2026-08-10). Probe with a listdir in a worker thread because a dead SMB
-    mount often HANGS rather than erroring — a plain listdir here could
-    wedge the whole join loop."""
-    import threading
-    result: list[bool] = []
-
-    def _probe():
-        try:
-            os.listdir(mp)
-            result.append(True)
-        except OSError:
-            result.append(False)
-
-    t = threading.Thread(target=_probe, daemon=True)
-    t.start()
-    t.join(timeout_s)
-    return bool(result and result[0])
-
-
-def _force_unmount(mp: Path) -> None:
-    """Best-effort eviction of a dead mountpoint so a fresh mount can land
-    at the CANONICAL path (macOS would otherwise mount at `<share>-1` and
-    every task would read the stale/empty original)."""
-    subprocess.run(["diskutil", "unmount", "force", str(mp)],
-                   capture_output=True, text=True)
-
-
-def mount_head_shares(head_ip: str, shares: list[str]) -> None:
-    """Mount each `//head_ip/<share>` at `/Volumes/<share>` with NO explicit
-    user in the URL — macOS then authenticates the current login session (same
-    Apple ID across the LAN → passwordless). An explicit `user@` (or `guest@`)
-    instead forces a per-user credential lookup that prompts / silently fails
-    (the mount never appears). Verified: `mount volume "smb://<ip>/Astro"`
-    mounts, `smb://nobody@<ip>/Astro` does not. Idempotent; raises if a mount
-    can't be established."""
-    for share in shares:
-        mp = _mountpoint(share)
-        if _is_mounted(mp):
-            if _mount_is_alive(mp):
-                continue
-            # Zombie from a dead head session (post-reboot): evict and
-            # fall through to a fresh mount at the canonical path.
-            print(f"### {mp} is mounted but DEAD; force-unmounting to remount")
-            _force_unmount(mp)
-        url = f"smb://{head_ip}/{share}"
-        result = subprocess.run(
-            ["osascript", "-e", f'mount volume "{url}"'],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(
-                f"mount volume {url} failed: {result.stderr.strip()}"
-            )
-        # `mount volume` blocks until mounted, but confirm defensively (SMB can
-        # report success before the mount is visible).
-        for _ in range(_MOUNT_CONFIRM_S):
-            if _is_mounted(mp):
-                break
-            time.sleep(1)
-        if not _is_mounted(mp):
-            raise RuntimeError(f"{url} did not appear at {mp}")
-
-
-def unmount_head_shares(shares: list[str]) -> None:
-    """Best-effort force-unmount — used on quit and before remounting at a new
-    head IP (a stale SMB mount otherwise blocks os.listdir for ~60 s)."""
-    for share in shares:
-        mp = _mountpoint(share)
-        if _is_mounted(mp):
-            subprocess.run(
-                ["diskutil", "unmount", "force", str(mp)],
-                capture_output=True,
-            )
+# A refusal is retried every discovery tick; the tools' trials in its report
+# (GraXpert's is a real background extraction) are redone no more often than this.
+_TOOLS_REPORT_MAX_AGE_S = 600
+_tools_report: tuple[float, dict] | None = None
 
 
 def head_current_version(head_ip: str) -> str:
@@ -138,3 +42,39 @@ def head_node_settings(head_ip: str) -> dict:
     worker keeps its own copy of."""
     with urllib.request.urlopen(f"http://{head_ip}:{HTTP_PORT}/api/node_settings", timeout=90) as r:
         return json.loads(r.read())
+
+
+def head_folders(head_ip: str) -> dict:
+    """The head's chosen folders (`/api/storage`): the paths this worker must
+    see too, since every task it is handed names them."""
+    with urllib.request.urlopen(f"http://{head_ip}:{HTTP_PORT}/api/storage", timeout=90) as r:
+        return json.loads(r.read())
+
+
+def refusal_report(reason: str, problems: list[str], folders: dict | None = None) -> dict:
+    """What a refused worker tells the head: who it is (`describe_this_node`),
+    why it did not join, the folders as it saw them, and its tools' trials."""
+    from cluster_probe import describe_this_node
+    from state.ray_control import get_ip
+    return {**describe_this_node(), "ip": get_ip(), "reason": reason, "problems": problems,
+            "folders": folders, "tools": _tools_for_report()}
+
+
+def _tools_for_report() -> dict:
+    global _tools_report
+    if _tools_report is None or time.monotonic() - _tools_report[0] > _TOOLS_REPORT_MAX_AGE_S:
+        from third_party_tools import check_this_mac
+        _tools_report = (time.monotonic(), check_this_mac()["tools"])
+    return _tools_report[1]
+
+
+def report_to_head(head_ip: str, report: dict) -> None:
+    """Best effort: a head that cannot be told is a head that cannot be
+    joined either, and the refusal is already in this worker's log."""
+    body = json.dumps(report).encode()
+    request = urllib.request.Request(f"http://{head_ip}:{HTTP_PORT}/api/nodes/report", data=body,
+                                     headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        urllib.request.urlopen(request, timeout=30).close()
+    except Exception as e:
+        print(f"### Could not report the refusal to the head ({e})")

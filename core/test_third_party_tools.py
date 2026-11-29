@@ -98,8 +98,11 @@ def test_rc_astro_names_the_unlicensed_products(monkeypatch):
 
 
 def test_solve_field_counts_the_apps_index_files_and_the_extra_ones(settings, monkeypatch, tmp_path):
+    import refdata.fetch
     monkeypatch.setattr(tools.subprocess, "run", _fake_run("0.97\n"))
     monkeypatch.delenv("ASTROFLOW_INDEX_DIR", raising=False)
+    # Not this Mac's fetched reference data: the test wants a node with none.
+    monkeypatch.setattr(refdata.fetch, "data_dir", lambda: tmp_path / "refdata")
     with pytest.raises(RuntimeError, match="no index folder"):
         tools._trial_solve_field("solve-field")
     bundled, extra = tmp_path / "bundled", tmp_path / "extra"

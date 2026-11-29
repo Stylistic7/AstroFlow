@@ -122,8 +122,14 @@ export default function ShoppingCartPanel() {
 
   // Summary slot. When the cart's empty we still show a muted label so
   // the chip carries the same information density as the other panels
-  // (otherwise it'd be an icon floating in space).
+  // (otherwise it'd be an icon floating in space). An empty cart with a
+  // library to choose from keeps a standing invitation open under the chip:
+  // nothing is processed until something is in it, and a newcomer has no
+  // other way to learn that.
   const starred = cartGroups.filter(isStarred).length;
+  const INVITATION = "Add targets and mosaics to the shopping cart to process them.";
+  const libraryHasObjects = Object.keys(targets || {}).length + Object.keys(mosaics || {}).length > 0;
+  const hint = cartItems.length === 0 && libraryHasObjects ? INVITATION : null;
   const summaryNode = cartItems.length === 0
     ? <Typography variant="body2" color="text.secondary">empty</Typography>
     : <Typography variant="body2">
@@ -138,6 +144,7 @@ export default function ShoppingCartPanel() {
         tone={cartItems.length > 0 ? "active" : "default"}
         tooltipTitle="Shopping cart"
         ariaLabel="Shopping cart"
+        hint={hint}
       >
         {({ close }) => (
           <>
@@ -147,9 +154,9 @@ export default function ShoppingCartPanel() {
               </Typography>
             </MenuItem>
             {cartItems.length === 0 ? (
-              <MenuItem disabled>
+              <MenuItem disabled sx={{ opacity: "1 !important", whiteSpace: "normal" }}>
                 <Typography variant="body2" color="text.secondary">
-                  (empty)
+                  {INVITATION}
                 </Typography>
               </MenuItem>
             ) : (

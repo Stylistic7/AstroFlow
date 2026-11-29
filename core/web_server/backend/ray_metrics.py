@@ -171,6 +171,7 @@ def _store_cluster_summary(nodes: list, cluster_resources: dict) -> None:
             message = node.get("MetricsExportError") or "Unknown failure"
         node_list.append({
             "ip": node.get("NodeManagerAddress"),
+            "host": (node.get("NodeManagerHostname") or "").removesuffix(".local"),
             "health": "healthy" if node.get("Alive") else "unhealthy",
             "cpus": int(node.get("Resources", {}).get("CPU", 0)),
             "ram": int(node.get("Resources", {}).get("memory", 0) / 1e9),

@@ -11,9 +11,10 @@ from state.astroflow_zeroconf import AstroFlowListener, _pick_peer_ip
 
 
 class _Info:
-    def __init__(self, properties, addresses=("10.0.0.53",)):
+    def __init__(self, properties, addresses=("10.0.0.53",), server="MacStudio.local."):
         self.properties = properties
         self._addresses = list(addresses)
+        self.server = server
 
     def parsed_addresses(self):
         return self._addresses
@@ -38,10 +39,9 @@ def _discover(properties, addresses=("10.0.0.53",)):
 def test_present_but_none_values_use_defaults():
     # The crashing case: keys present with None values (empty TXT).
     status, captured = _discover(
-        {b"ray_head": None, b"mounted_volumes": None, b"cluster_version": None}
+        {b"ray_head": None, b"cluster_version": None}
     )
     assert status["ray_head"] == "no"
-    assert status["mounted_volumes"] == []
     assert status["cluster_version"] == ""
     assert captured["type"] == "update_astroflow_services"
 
@@ -49,7 +49,6 @@ def test_present_but_none_values_use_defaults():
 def test_absent_keys_use_defaults():
     status, _ = _discover({})
     assert status["ray_head"] == "no"
-    assert status["mounted_volumes"] == []
     assert status["cluster_version"] == ""
 
 
@@ -57,13 +56,12 @@ def test_present_values_are_parsed():
     sha = "a" * 40
     status, _ = _discover({
         b"ray_head": b"yes",
-        b"mounted_volumes": b'["Astro", "Astro2"]',
         b"cluster_version": sha.encode(),
     })
     assert status["ray_head"] == "yes"
-    assert status["mounted_volumes"] == ["Astro", "Astro2"]
     assert status["cluster_version"] == sha
     assert status["ip"] == "10.0.0.53"
+    assert status["host"] == "MacStudio"          # the peer's name, for a worker's status line
 
 
 def test_pick_peer_ip_prefers_link_local_direct_link():

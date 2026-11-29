@@ -44,6 +44,18 @@ On first launch the app opens at `http://localhost:8000`. The Folders page is wh
 the folder your capture software writes to and the folder the products go to; the rest
 happens on its own.
 
+Several Macs make one cluster: install the same release on each; at its first start the app
+asks whether a Mac runs everything itself or joins another Mac as a worker, and the Dock icon's
+menu changes that later and shows a worker's state. Workers find the head on the local network
+by themselves. File
+sharing is yours: the head's raw and output folders must be reachable on every worker at the
+same paths, so share them from the head or a NAS and mount them on each worker where the head
+has them. A worker that cannot see them refuses to join and says so on the head's Folders page,
+which shows every machine's view of the folders; the Third-Party Tools page does the same for
+the programs. Windows PCs get the same question and the same menu, in the tray; they can form a
+cluster of their own when the folders share one UNC path, and cannot join a Mac cluster, since
+the paths cannot match.
+
 ## Design principles
 
 Six principles, in eight slides ([PDF](docs/AstroFlow-Design-Principles.pdf)):

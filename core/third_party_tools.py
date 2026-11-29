@@ -221,29 +221,14 @@ def check(key: str) -> dict:
 
 
 def check_this_mac() -> dict:
-    import socket
+    """Every tool's trial on this node: {"tools": {key: check(key)}}."""
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(len(TOOLS)) as pool:
-        results = dict(zip(_BY_KEY, pool.map(check, _BY_KEY)))
-    return {"host": socket.gethostname().removesuffix(".local"), "tools": results}
+        return {"tools": dict(zip(_BY_KEY, pool.map(check, _BY_KEY)))}
 
 
 def check_cluster() -> list[dict]:
-    """Every tool's trial on every node in the cluster, the head first."""
-    import ray
-    from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
-
-    from ray_infra.ray_init import connect_to_ray_cluster
-    connect_to_ray_cluster()  # a web worker connects on first use
-    remote = ray.remote(num_cpus=0)(check_this_mac)
-    head = ray.get_runtime_context().get_node_id()
-    nodes = sorted((n for n in ray.nodes() if n.get("Alive")), key=lambda n: n["NodeID"] != head)
-    refs = [remote.options(scheduling_strategy=NodeAffinitySchedulingStrategy(n["NodeID"], soft=False)).remote()
-            for n in nodes]
-    out = []
-    for n, ref in zip(nodes, refs):
-        try:
-            out.append({"ip": n["NodeManagerAddress"], **ray.get(ref, timeout=_TIMEOUT_S + 30)})
-        except Exception as e:
-            out.append({"ip": n["NodeManagerAddress"], "host": None, "error": f"{type(e).__name__}: {e}"})
-    return out
+    """Every tool's trial on every node in the cluster, the head first, each
+    node described (`cluster_probe.on_every_node`)."""
+    from cluster_probe import on_every_node
+    return on_every_node(check_this_mac)

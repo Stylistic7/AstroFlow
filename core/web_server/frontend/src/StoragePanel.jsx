@@ -3,10 +3,16 @@
 // master folders a group exchanges calibrated masters through (any number;
 // a synced folder — AstroFlow never learns how it syncs). `GET/PUT
 // /api/storage`; "Choose…" opens the Mac's own folder picker on the machine
-// running AstroFlow (`POST /api/storage/choose_folder`).
+// running AstroFlow (`POST /api/storage/choose_folder`). Below the settings,
+// every machine in the cluster reports the folders as it sees them at those
+// paths (`GET /api/folders/cluster`), and a worker that refused to join
+// because it could not see them appears there with its reason.
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Alert, Box, Button, IconButton, Stack, TextField, Tooltip } from '@mui/material';
+import {
+  Alert, Box, Button, Chip, CircularProgress, IconButton, Stack, Table, TableBody, TableCell,
+  TableContainer, TableRow, TextField, Tooltip, Typography,
+} from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { PanelPage, PanelSection, PanelStatus } from './PanelPage.jsx';
 
@@ -39,8 +45,117 @@ export function FolderField({ id, label, value, onChange, prompt, onRemove, plac
   );
 }
 
+const freeText = (gb) => (gb == null ? '' : gb >= 1000 ? `${(gb / 1000).toFixed(1)} TB free` : `${gb.toFixed(0)} GB free`);
+
+// One machine's view of the folders: the rows the head configured, each with
+// how this node sees it at that path.
+function FolderRows({ seen }) {
+  const rows = [
+    ...(seen.input_dirs || []).map((c, i) => ({ label: `Raw data folder ${i + 1}`, ...c })),
+    ...(seen.output_dir ? [{ label: 'Output folder', ...seen.output_dir }] : []),
+    ...(seen.shared_dirs || []).map((c, i) => ({ label: `Shared master folder ${i + 1}`, ...c })),
+  ];
+  return (
+    <TableContainer sx={{ overflowX: 'auto' }}>
+      <Table size="small">
+        <TableBody>
+          {rows.map((r) => (
+            <TableRow key={`${r.label}-${r.path}`}>
+              <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.label}</TableCell>
+              <TableCell sx={{ fontFamily: 'monospace' }}>{r.path}</TableCell>
+              <TableCell>
+                {r.ok
+                  ? <Chip size="small" color="success" label="Seen" />
+                  : <Chip size="small" color="error" label={r.problem} />}
+              </TableCell>
+              <TableCell sx={{ whiteSpace: 'nowrap', color: 'text.secondary' }}>{freeText(r.free_gb)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </TableContainer>
+  );
+}
+
+// The node's header: who it is (model, chip, memory), its name and address.
+export function NodeHeader({ node, ip, head, tail }) {
+  const summary = node?.summary ? `${node.summary} · ` : '';
+  return (
+    <Box sx={{ mb: 1 }}>
+      <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+        {node?.host || ip}{head ? ' (head)' : ''}{tail || ''}
+      </Typography>
+      <Typography variant="caption" color="text.secondary">{summary}{ip}</Typography>
+    </Box>
+  );
+}
+
+// Every node's view, and the workers that could not join because of it.
+function ClusterFolders({ enabled, version }) {
+  const [cluster, setCluster] = useState(null);
+  const [state, setState] = useState('loading');   // loading | ready | starting | failed
+
+  const load = async () => {
+    setState('loading');
+    try {
+      const r = await fetch('/api/folders/cluster');
+      if (r.status === 503) { setState('starting'); return; }
+      if (!r.ok) { setState('failed'); return; }
+      setCluster(await r.json()); setState('ready');
+    } catch (e) {
+      setState('failed');
+    }
+  };
+  useEffect(() => { if (enabled) load(); }, [enabled, version]);
+  if (!enabled) return null;
+
+  const nodes = cluster?.nodes || [];
+  const reports = cluster?.reports || [];
+  // Most installations are one Mac: then this is simply how AstroFlow sees the
+  // folders, and nothing speaks of nodes, heads or sharing.
+  const single = state !== 'ready' || (nodes.length <= 1 && reports.length === 0);
+  return (
+    <PanelSection title={single ? 'As AstroFlow sees them' : 'Every node'}
+      meta={!single ? `${nodes.length} node${nodes.length === 1 ? '' : 's'}` : null}
+      subtitle={single
+        ? 'Whether each folder can be read, whether the output folder can be written, and the free space on its disk.'
+        : 'The folders as each machine in the cluster sees them, at the same paths. File sharing is yours to '
+          + 'set up: share the head\'s disks and mount them on each worker where the head has them. A worker that '
+          + 'cannot see a folder does not join, and says so here.'}>
+      {state === 'loading' && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><CircularProgress size={16} /><Typography variant="body2">Checking…</Typography></Box>}
+      {state === 'starting' && <Typography variant="body2" color="text.secondary">AstroFlow is still starting; try again in a moment.</Typography>}
+      {state === 'failed' && <Alert severity="error">The folder check did not run.</Alert>}
+      {state === 'ready' && (
+        <Stack spacing={2}>
+          {nodes.map((n) => (
+            <Box key={n.ip}>
+              <NodeHeader node={n.node} ip={n.ip} head={!single && n.head} />
+              {n.error
+                ? <Alert severity="warning">Did not answer the folder check: {n.error}</Alert>
+                : <FolderRows seen={n} />}
+            </Box>
+          ))}
+          {reports.map((r) => (
+            <Box key={r.host}>
+              <NodeHeader node={r} ip={r.ip} tail=" — has not joined" />
+              <Alert severity="error" sx={{ mb: 1 }}>
+                {(r.problems || []).map((p) => <div key={p}>{p}</div>)}
+              </Alert>
+              {r.folders && <FolderRows seen={r.folders} />}
+            </Box>
+          ))}
+        </Stack>
+      )}
+      <Box sx={{ mt: 1.5 }}>
+        <Button variant="outlined" size="small" disabled={state === 'loading'} onClick={load}>Check again</Button>
+      </Box>
+    </PanelSection>
+  );
+}
+
 export default function StoragePanel() {
   const [saved, setSaved] = useState(null);
+  const [checked, setChecked] = useState(0);
   const [inputs, setInputs] = useState([]);
   const [output, setOutput] = useState('');
   const [shared, setShared] = useState([]);
@@ -83,6 +198,7 @@ export default function StoragePanel() {
     }
     load(await r.json());
     setStatus('Saved. AstroFlow is rescanning with the new folders.');
+    setChecked((n) => n + 1);
   };
 
   const setInput = (i) => (v) => setInputs(inputs.map((d, j) => (j === i ? v : d)));
@@ -141,6 +257,7 @@ export default function StoragePanel() {
         </Button>
         <Button disabled={!dirty || saving} onClick={() => { load(saved); setError(null); }}>Revert</Button>
       </Box>
+      <ClusterFolders enabled={Boolean(saved.output_dir && saved.input_dirs.length)} version={checked} />
     </PanelPage>
   );
 }

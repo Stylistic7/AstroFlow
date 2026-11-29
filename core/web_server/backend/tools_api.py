@@ -60,8 +60,19 @@ def put_tools():
 @tools_bp.route("/api/tools/check", methods=["POST"])
 def check_tools():
     """Every tool's trial on every node, the head first. Takes a few seconds:
-    GraXpert's trial runs a real background extraction."""
-    return jsonify({"nodes": check_cluster()})
+    GraXpert's trial runs a real background extraction. The result is kept
+    for the drawer's badges (`nodes.readiness`)."""
+    from web_server.backend.nodes import store_tools_check
+    nodes = check_cluster()
+    store_tools_check(nodes)
+    return jsonify({"nodes": nodes})
+
+
+@tools_bp.route("/api/tools/last", methods=["GET"])
+def last_check():
+    """The last cluster check and when it ran; nodes null before the first."""
+    from web_server.backend.nodes import last_tools_check
+    return jsonify(last_tools_check() or {"at": None, "nodes": None})
 
 
 @tools_bp.route("/api/refdata", methods=["GET"])

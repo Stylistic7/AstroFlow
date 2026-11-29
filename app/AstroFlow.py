@@ -3,7 +3,13 @@
 AstroFlow itself (`core/main.py`) runs as a child process, exactly as
 `make start` runs it, with its output in ~/Library/Logs/AstroFlow. This
 process only owns the Mac side: the Dock icon and menus, opening the
-dashboard once it answers, and a graceful shutdown on Quit.
+dashboard once it answers, a graceful shutdown on Quit, and the Mac's ROLE.
+
+The role is asked once, at the first start: run everything on this Mac (the
+head, which is also the single-Mac case), or join another Mac as a worker. A
+worker has no dashboard, so the Dock icon's menu (right-click, or click and
+hold) is where its owner looks: it shows which head the worker joined, or why
+it refused (`core/state/worker_status.py`), and switches the role either way.
 
 What the bundle ships beside the code (`app/build_app.sh`): Python with every
 package, GraXpert, solve-field and libvips (`Resources/tools`,
@@ -13,6 +19,7 @@ first start (core/refdata). Nothing comes from Homebrew.
 The app bundle (`app/build_app.sh`) runs this with its own Python; from a
 checkout, `uv run --with pyobjc-framework-Cocoa python app/AstroFlow.py`.
 """
+import json
 import os
 import signal
 import socket
@@ -55,6 +62,11 @@ SUPPORT = Path.home() / "Library" / "Application Support" / "AstroFlow"
 # "worker" makes this Mac a worker; anything else (or no file) a head. A file,
 # not NSUserDefaults: the process is the bundled Python, with no bundle id.
 ROLE_FILE = SUPPORT / "role"
+# What the worker is doing, written by `state.worker_status` for the menu.
+WORKER_STATUS = SUPPORT / "worker_status.json"
+WORKER_NEEDS = ("A worker needs the head Mac to run the same version of AstroFlow, and the "
+                "head's raw and output folders to be reachable on this Mac at the same paths "
+                "(share them from the head or a NAS and mount them here).")
 # How long Quit waits for AstroFlow's own graceful shutdown (in-flight work
 # finishing) before it interrupts it.
 GRACEFUL_QUIT_S = 600
@@ -68,6 +80,45 @@ def _dashboard_answers() -> bool:
         return True
     except OSError:
         return False
+
+
+def _write_role(role: str) -> None:
+    ROLE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ROLE_FILE.write_text(role)
+
+
+def _worker_status() -> dict | None:
+    try:
+        return json.loads(WORKER_STATUS.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _worker_status_line() -> str:
+    """One line from the worker's status file: the same wording as
+    `state.worker_status.describe`, kept here because this process runs
+    without the core on its path."""
+    status = _worker_status()
+    if not status:
+        return "looking for a head on your network…"
+    head = status.get("head") or {}
+    who = head.get("host") or head.get("ip") or "the head"
+    state = status.get("state")
+    if state == "joined":
+        return f"joined {who}"
+    if state == "refused":
+        return f"not joined: {(status.get('problems') or ['could not join'])[0]}"
+    if state == "found":
+        return f"found {who}, joining…"
+    if state == "left":
+        return f"left {who}; looking again…"
+    return "looking for a head on your network…"
+
+
+def _head_dashboard() -> str | None:
+    """The head's dashboard URL, once a worker knows its head."""
+    head = (_worker_status() or {}).get("head") or {}
+    return f"http://{head['ip']}:{DASHBOARD_PORT}" if head.get("ip") else None
 
 
 def _menu_item(title, action, key="", target=None):
@@ -93,7 +144,21 @@ class AppDelegate(NSObject):
             webbrowser.open(DASHBOARD)
             NSApp.terminate_(None)
             return
+        if not ROLE_FILE.exists():
+            self._ask_role()
         self._start_child()
+
+    @objc.python_method
+    def _ask_role(self):
+        """The first start's one question. Both answers write the role file,
+        so it is asked once; the Dock menu changes it later."""
+        choice = self._alert(
+            "How should this Mac run AstroFlow?",
+            "On its own, or as the head of a cluster: it runs the dashboard and does the work, and other "
+            "Macs can join it later.\n\nAs a worker: it has no dashboard and takes a share of another Mac's "
+            f"work. {WORKER_NEEDS}\n\nYou can change this later from the Dock icon's menu.",
+            buttons=("Run everything here", "Join another Mac as a worker"))
+        _write_role("head" if choice == NSAlertFirstButtonReturn else "worker")
 
     def applicationShouldTerminate_(self, _app):
         if self.child is None or self.child.poll() is not None:
@@ -219,18 +284,29 @@ class AppDelegate(NSObject):
         NSApp.setMainMenu_(bar)
 
     def applicationDockMenu_(self, _sender):
+        """Rebuilt each time the menu opens: the status line is current."""
         menu = NSMenu.alloc().init()
         head = self._is_head()
         running = self.child is not None and self.child.poll() is None
-        status = _menu_item(f"{'Head' if head else 'Worker'}: {'running' if running else 'stopped'}", None)
+        if head:
+            line = f"Head: {'running' if running else 'stopped'}"
+        else:
+            line = f"Worker: {_worker_status_line() if running else 'stopped'}"
+        status = _menu_item(line, None)
         status.setEnabled_(False)
         menu.addItem_(status)
         if head:
             menu.addItem_(_menu_item("Open AstroFlow", "openDashboard:", "", self))
             menu.addItem_(_menu_item("Folders…", "openFolders:", "", self))
+        elif _head_dashboard():
+            menu.addItem_(_menu_item("Open the Head's Dashboard", "openHeadDashboard:", "", self))
         menu.addItem_(_menu_item("Show Log", "showLog:", "", self))
         menu.addItem_(NSMenuItem.separatorItem())
-        menu.addItem_(_menu_item("Run as a Worker" if head else "Run as the Head", "toggleRole:", "", self))
+        as_head = _menu_item("Head: Run Everything on This Mac", "becomeHead:", "", self)
+        as_worker = _menu_item("Worker: Join Another Mac", "becomeWorker:", "", self)
+        (as_head if head else as_worker).setState_(1)
+        menu.addItem_(as_head)
+        menu.addItem_(as_worker)
         return menu
 
     def openDashboard_(self, _sender):
@@ -244,16 +320,30 @@ class AppDelegate(NSObject):
     def showLog_(self, _sender):
         NSWorkspace.sharedWorkspace().openURL_(NSURL.fileURLWithPath_(str(LOG)))
 
-    def toggleRole_(self, _sender):
-        head = self._is_head()
-        if self._alert(
-                "Run this Mac as a worker?" if head else "Run this Mac as the head?",
-                "A worker has no dashboard: it joins the head Mac on your network and takes a share "
-                "of its work." if head else "The head runs the dashboard and hands work to any workers.",
-                buttons=("Switch", "Cancel")) != NSAlertFirstButtonReturn:
+    def openHeadDashboard_(self, _sender):
+        url = _head_dashboard()
+        if url:
+            webbrowser.open(url)
+
+    def becomeHead_(self, _sender):
+        if not self._is_head():
+            self._switch_role("head")
+
+    def becomeWorker_(self, _sender):
+        if self._is_head():
+            self._switch_role("worker")
+
+    @objc.python_method
+    def _switch_role(self, role):
+        if role == "worker":
+            title, text = "Run this Mac as a worker?", (
+                "A worker has no dashboard: it joins the head Mac on your network and takes a share of "
+                f"its work. {WORKER_NEEDS} This menu will show whether it joined.")
+        else:
+            title, text = "Run this Mac as the head?", "The head runs the dashboard and hands work to any workers."
+        if self._alert(title, text, buttons=("Switch", "Cancel")) != NSAlertFirstButtonReturn:
             return
-        ROLE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        ROLE_FILE.write_text("worker" if head else "head")
+        _write_role(role)
         threading.Thread(target=self._restart_child, daemon=True).start()
 
     @objc.python_method

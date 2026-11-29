@@ -6,7 +6,6 @@ import {
   List,
   ListItem,
   ListItemText,
-  Switch,
   Divider,
   FormControl,
   Select,
@@ -27,7 +26,6 @@ const formatSpeed = (mbps) => {
 const RayStatus = () => {
   const { rayStatus, sseConnected } = useContext(AstroFlowContext);
 
-  const [isHeadNode, setIsHeadNode] = useState(false);
   const [clusterInterface, setClusterInterface] = useState("");
   const [interfaces, setInterfaces] = useState([]);
 
@@ -35,7 +33,6 @@ const RayStatus = () => {
     fetch('/api/network_settings')
       .then(r => r.json())
       .then(j => {
-        setIsHeadNode(j.ray_head_node_enabled);
         setClusterInterface(j.cluster_interface || "");
       })
       .catch(console.error);
@@ -51,12 +48,6 @@ const RayStatus = () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updates),
     });
-  };
-
-  const toggleHeadNode = () => {
-    const newHeadState = !isHeadNode;
-    setIsHeadNode(newHeadState);
-    patchSettings({ ray_head_node_enabled: newHeadState });
   };
 
   const handleInterfaceChange = (e) => {
@@ -207,7 +198,7 @@ const RayStatus = () => {
                   <StatusDot tone={node.health === "healthy" ? "active" : "error"} />
                 </Box>
                 <ListItemText
-                  primary={`${node.ip}: ${node.cpus} CPUs, ${Math.round(node.ram)} GB RAM`}
+                  primary={`${node.host ? `${node.host} · ` : ''}${node.ip}: ${node.cpus} CPUs, ${Math.round(node.ram)} GB RAM`}
                   secondary={node.health === "unhealthy" ? node.message : ""}
                   sx={{ color: node.health === "unhealthy" ? "error.main" : "text.primary" }}
                 />
@@ -216,13 +207,6 @@ const RayStatus = () => {
             <Divider />
           </List>
         )}
-        <MenuItem>
-          <Typography variant="body2" sx={{ flexGrow: 1 }}>
-            Run Ray Head Node on this Machine
-          </Typography>
-          <Switch checked={isHeadNode} onChange={toggleHeadNode} />
-        </MenuItem>
-        <Divider />
         <MenuItem disableRipple sx={{ flexDirection: "column", alignItems: "stretch" }}>
           <Typography variant="body2" sx={{ mb: 0.5 }}>
             Cluster network interface

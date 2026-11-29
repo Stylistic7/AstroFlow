@@ -22,6 +22,8 @@ from state.ray_control import (
 )
 from state.astroflow_zeroconf import AstroFlowZeroconf
 from state.procs import kill_matching
+from cluster_probe import folder_problems, folders_here
+from state.worker_status import publish as publish_worker_status
 from state.network_settings import (
     get_network_settings,
     resolve_interface_ip,
@@ -53,19 +55,6 @@ T = TypeVar("T")
 _state = dict()
 
 QUEUE_NAME = "node_state_machine"
-
-# SMB share names the head exposes, mirrored 1:1 to /Volumes/<share> mountpoints
-# on every node. Matches the hardcoded paths in `_populate_context`
-# (/Volumes/AstroRaw, /Volumes/AstroProcessed). Advertised to workers via
-# zeroconf so they can mount the head's disks over 10 GbE.
-#
-# Renamed 2026-08-18 from Astro/Astro2. The volumes now split by REPLACEABILITY,
-# not by history: AstroRaw holds the one thing that cannot be regenerated (and
-# is the only one worth backing up), AstroProcessed holds derived output that
-# any rebuild reproduces from Raw + a code SHA. These names ARE the SMB share
-# names, so a rename here without renaming the volumes leaves workers unable to
-# mount, and vice versa.
-HEAD_SHARES = ["AstroRaw", "AstroProcessed"]
 
 
 def is_uncommitted_mode() -> bool:
@@ -151,9 +140,10 @@ def get_state(key: str):
 def is_head_node() -> bool:
     """Whether this machine should run as the AstroFlow head node.
 
-    Defaults to True — single-machine setups Just Work. Multi-machine
-    workers opt out by setting ASTROFLOW_HEAD_NODE=0 (env var, one-shot
-    — persisted) or toggling off in the web UI.
+    Defaults to True — single-machine setups Just Work. A worker is made
+    one from the launcher's Dock menu (`app/AstroFlow.py` passes the role as
+    ASTROFLOW_HEAD_NODE), or by ASTROFLOW_HEAD_NODE=0 in a checkout's
+    environment; the env var is one-shot and persisted.
     """
     env = os.environ.get("ASTROFLOW_HEAD_NODE", "").lower()
     if env in ("1", "true", "yes"):
@@ -194,8 +184,20 @@ def _init(state: State, action: Action) -> tuple[State, list[Action]]:
 
     if is_head_node():
         new_actions.append(Action(type="start_ray_head_node"))
+    else:
+        _publish(state, "searching")
 
     return state, new_actions
+
+
+def _publish(state: State, status: str, head: dict | None = None, problems=()) -> None:
+    """The worker's status file for its Dock menu (`state.worker_status`),
+    written when the story moves on, not on every discovery tick."""
+    entry = (status, (head or {}).get("ip"), tuple(problems))
+    if state.get("published_status") == entry:
+        return
+    state["published_status"] = entry
+    publish_worker_status(status, head=head, problems=list(problems))
 
 
 def _populate_context(
@@ -264,9 +266,8 @@ def _advertise_zeroconf(
     state["astroflow_zeroconf"].update_state(
         is_ray_head=True,
         advertised_ip=advertised_ip,
-        # Tell workers the frozen snapshot to run and the disks to mount.
+        # Tell workers the frozen snapshot to run.
         cluster_version=_cluster_version,
-        mounted_volumes=HEAD_SHARES,
     )
     return state, []
 
@@ -357,15 +358,6 @@ def _restart_ray(state: State, action: Action) -> tuple[State, list[Action]]:
     return state, actions
 
 
-def _unmount_worker_shares(state: State) -> None:
-    """Drop whatever SMB shares this worker mounted from the head. Tracked in
-    `state["mounted_shares"]` so we never touch the head's real local disks."""
-    shares = state.pop("mounted_shares", [])
-    if shares:
-        from state.worker_sync import unmount_head_shares
-        unmount_head_shares(shares)
-
-
 def _update_astroflow_services(
     state: State, action: Action
 ) -> tuple[State, list[Action]]:
@@ -393,11 +385,11 @@ def _route_head_update(state: State, head: dict) -> tuple[State, list[Action]]:
     `_update_astroflow_services` so the routing is testable without zeroconf
     scaffolding."""
     head_ip = head["ip"]
-    shares = head.get("mounted_volumes", [])
+    who = {"host": head.get("host"), "ip": head_ip}
 
     # Head restarted at a NEW IP (e.g. its 10 GbE link-local re-rolled): the old
-    # Ray connection + SMB mounts point at a dead address, so drop them and
-    # reconnect to the new one. This is a concrete advertised-IP change, not a
+    # Ray connection points at a dead address, so drop it and reconnect to the
+    # new one. This is a concrete advertised-IP change, not a
     # health probe — it only fires when the IP genuinely differs.
     if "ray_process" in state and state.get("connected_head_ip") != head_ip:
         print(
@@ -408,9 +400,9 @@ def _route_head_update(state: State, head: dict) -> tuple[State, list[Action]]:
             stop_ray_node()
         except Exception:
             pass
-        _unmount_worker_shares(state)
         state.pop("ray_process", None)
         state.pop("connected_head_ip", None)
+        _publish(state, "left", who)
 
     # The head's ADVERTISED version moved while we're joined (the zeroconf
     # props carry it, so this is free — no HTTP): our code is now wrong, and
@@ -431,10 +423,10 @@ def _route_head_update(state: State, head: dict) -> tuple[State, list[Action]]:
             stop_ray_node()
         except Exception:
             pass
-        _unmount_worker_shares(state)
         state.pop("ray_process", None)
         state.pop("connected_head_ip", None)
         state.pop("joined_version", None)
+        _publish(state, "left", who)
 
     # Already joined this head → nothing to do. We do NOT probe connection
     # health (Ray does that; our `ray status` probe flaked and tore down
@@ -443,17 +435,16 @@ def _route_head_update(state: State, head: dict) -> tuple[State, list[Action]]:
     if "ray_process" in state:
         return state, []
 
-    # Not joined → mount disks and attempt the fenced join. The version is
-    # read from the head's HTTP endpoint inside _join_head (not the zeroconf
-    # TXT), so the action only needs the head's IP + shares.
-    return state, [
-        Action(type="join_head", head_ip=head_ip, shares=shares)
-    ]
+    # Not joined → attempt the fenced join. The version is read from the
+    # head's HTTP endpoint inside _join_head (not the zeroconf TXT), so the
+    # action only needs the head's IP; its name is for the status line.
+    _publish(state, "found", who)
+    return state, [Action(type="join_head", head_ip=head_ip, head_host=head.get("host"))]
 
 
 def _join_head(state: State, action: Action) -> tuple[State, list[Action]]:
-    """Fence, don't sync: mount the head's disks, then join ONLY if this
-    machine's git checkout computes the SAME code version the head advertises.
+    """Fence, don't sync: join ONLY if this machine runs the SAME code version
+    the head advertises AND sees the head's folders at the same paths.
 
     Code moves via git. On a mismatch the worker refuses LOUDLY, names the
     remedy (`git pull`), and retries on the next discovery tick — so it joins
@@ -465,14 +456,20 @@ def _join_head(state: State, action: Action) -> tuple[State, list[Action]]:
 
     The version is read from the head's HTTP endpoint, not the zeroconf TXT,
     which a hard-killed prior head can leave behind as a ghost.
+
+    The folders are the second fence: a worker that cannot read the raw
+    folders or write the output folder at the paths the head uses would look
+    healthy to the scheduler and fail every file-touching task it is handed
+    (three blind-rejoin incidents burned ~40 nodes on 2026-08-20/21, from a
+    launcher without disk access and a half-unmounted share). File sharing
+    is the user's: the fence only checks that it is in place. Either refusal
+    is reported to the head (`worker_sync.report_to_head`), where the Folders
+    and Third-Party Tools pages show it, since nobody watches a worker's log.
     """
-    from state.worker_sync import head_current_version, mount_head_shares
+    from state.worker_sync import head_current_version, head_folders, refusal_report, report_to_head
 
     head_ip = action["head_ip"]
-    shares = action["shares"]
-    if shares:
-        mount_head_shares(head_ip, shares)
-        state["mounted_shares"] = list(shares)
+    who = {"host": action.get("head_host"), "ip": head_ip}
 
     try:
         head_version = head_current_version(head_ip)
@@ -497,6 +494,24 @@ def _join_head(state: State, action: Action) -> tuple[State, list[Action]]:
             "stash local edits); the worker joins automatically on the next "
             "discovery tick once the versions match."
         )
+        problem = f"Runs a different version of AstroFlow ({local[:12]}; the head runs {head_version[:12]})"
+        report_to_head(head_ip, refusal_report("version", [problem]))
+        _publish(state, "refused", who, [problem])
+        return state, []
+
+    try:
+        seen = folders_here(head_folders(head_ip))
+    except Exception as e:
+        print(f"### Cannot read the head's folders ({e}); will retry.")
+        return state, []
+    problems = folder_problems(seen)
+    if problems:
+        print("### REFUSING to join the cluster: this machine does not see the head's folders at the same paths.\n"
+              + "".join(f"###   {p}\n" for p in problems)
+              + "### Share the head's disks and mount them here at these paths; the worker joins "
+              "automatically on the next discovery tick once they read.")
+        report_to_head(head_ip, refusal_report("folders", problems, folders=seen))
+        _publish(state, "refused", who, problems)
         return state, []
 
     import node_settings
@@ -511,15 +526,8 @@ def _join_head(state: State, action: Action) -> tuple[State, list[Action]]:
 
     state["joined_version"] = head_version
     return state, [
-        Action(type="start_ray_subordinate_node", head_ip=head_ip)
+        Action(type="start_ray_subordinate_node", head_ip=head_ip, head_host=action.get("head_host"))
     ]
-
-
-def _unmount_head_shares(
-    state: State, action: Action
-) -> tuple[State, list[Action]]:
-    _unmount_worker_shares(state)
-    return state, []
 
 
 def _start_ray_subordinate_node(
@@ -541,6 +549,7 @@ def _start_ray_subordinate_node(
         # Compute-only: the head owns the orchestrator actors. A worker pinning
         # them onto itself takes the whole derivation down when it unplugs.
         connect_to_ray_cluster(create_orchestrator_actors=False)
+        _publish(state, "joined", {"host": action.get("head_host"), "ip": head_ip})
     except Exception as e:
         print(f"### Failed to connect to head node: {e}")
         # Clean up so the next periodic re-check can retry.
@@ -550,6 +559,8 @@ def _start_ray_subordinate_node(
             pass
         state.pop("ray_process", None)
         state.pop("connected_head_ip", None)
+        _publish(state, "refused", {"host": action.get("head_host"), "ip": head_ip},
+                 [f"Could not connect to the head's Ray cluster: {e}"])
 
     return state, []
 
@@ -653,10 +664,6 @@ def _quit(state: State, action: Action) -> tuple[State, list[Action]]:
         Action(type="stop_mcp"),
         Action(type="stop_ray_node"),
     ]
-    # Workers leave the head's disks unmounted on exit; the head must never
-    # unmount its own real local disks, so this is worker-only.
-    if not is_head_node():
-        actions.append(Action(type="unmount_head_shares"))
     return state, actions
 
 
@@ -701,7 +708,6 @@ _HANDLERS = {
     "advertise_zeroconf": _advertise_zeroconf,
     "update_astroflow_services": _update_astroflow_services,
     "join_head": _join_head,
-    "unmount_head_shares": _unmount_head_shares,
     "stop_zeroconf": _stop_zeroconf,
     "prepare_pix": _prepare_pix,
     "add_to_shopping_cart": _add_to_shopping_cart,
@@ -787,7 +793,7 @@ def _handle_sigterm(sig, frame):
 # (2026-10-17, the stream server on :8001).
 _AFTER_QUIT = frozenset({
     "stop_scheduler", "stop_zeroconf", "stop_gunicorn", "stop_mcp", "stop_ray_node",
-    "unmount_head_shares", "graph_done", "noop",
+    "graph_done", "noop",
 })
 
 

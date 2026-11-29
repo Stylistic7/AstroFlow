@@ -2,7 +2,6 @@ from dataclasses import dataclass, field
 from typing import Callable
 from zeroconf import Zeroconf, ServiceInfo, ServiceListener, ServiceBrowser
 import socket
-import json
 import os
 import hashlib
 import threading
@@ -70,8 +69,9 @@ class AstroFlowListener(ServiceListener):
             status = {
                 "name": name,
                 "ip": ip,
+                # The peer's machine name, for a worker's status line.
+                "host": (info.server or "").rstrip(".").removesuffix(".local"),
                 "ray_head": prop(b"ray_head", b"no"),
-                "mounted_volumes": json.loads(prop(b"mounted_volumes", b"[]")),
                 # The committed SHA (or wt:<hash>) the head is running. Workers
                 # follow it; absent/"" means a peer not advertising a snapshot.
                 "cluster_version": prop(b"cluster_version", b""),
@@ -102,7 +102,6 @@ class AstroFlowZeroconf:
     enqueue_action_fn: Callable[[Action], None]
     port: int = 6379
     is_ray_head: bool = False
-    mounted_volumes: list[str] = field(default_factory=list)
     # The committed SHA this node is running (or "dev"). Advertised so workers
     # can follow the head's code. Empty until the head computes it.
     cluster_version: str = ""
@@ -155,7 +154,6 @@ class AstroFlowZeroconf:
         """Registers or updates the AstroFlow instance on the network."""
         properties = {
             "ray_head": "yes" if self.is_ray_head else "no",
-            "mounted_volumes": json.dumps(self.mounted_volumes),
             "cluster_version": self.cluster_version,
             # The interface IP this node CHOSE to advertise (the pinned cluster
             # interface, e.g. 10 GbE). Peers use this directly instead of
@@ -183,15 +181,12 @@ class AstroFlowZeroconf:
     def update_state(
         self,
         is_ray_head: bool | None = None,
-        mounted_volumes: list[str] | None = None,
         advertised_ip: str | None = None,
         cluster_version: str | None = None,
     ):
         """Call this function when the state changes."""
         if is_ray_head is not None:
             self.is_ray_head = is_ray_head
-        if mounted_volumes is not None:
-            self.mounted_volumes = mounted_volumes
         if advertised_ip is not None:
             self.advertised_ip = advertised_ip
         if cluster_version is not None:

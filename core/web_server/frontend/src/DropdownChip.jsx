@@ -1,5 +1,5 @@
 import React, { useState, useRef } from "react";
-import { Box, Menu, Tooltip, Typography } from "@mui/material";
+import { Box, Menu, Paper, Popper, Tooltip, Typography } from "@mui/material";
 
 import Chevron from "./Chevron.jsx";
 import { toneColor } from "./tones.js";
@@ -32,6 +32,12 @@ import { toneColor } from "./tones.js";
  *                  Menu anchored to the chip. Auto-closes when the
  *                  user clicks outside or hits Escape; explicit
  *                  close is via the `onClose` callback Menu provides.
+ *   hint         — optional React node. While set and the menu is
+ *                  closed, it stays open under the chip in a small
+ *                  card with no backdrop, so the page beneath keeps
+ *                  working: the panel's standing invitation when it
+ *                  has nothing to show (an empty cart). Gone the
+ *                  moment the prop is null.
  *
  * Visually:
  *   - 32 px tall, padded 8 px horizontally.
@@ -45,6 +51,7 @@ const DropdownChip = ({
   tone = "default",
   tooltipTitle,
   ariaLabel,
+  hint = null,
   children,
 }) => {
   const [anchorEl, setAnchorEl] = useState(null);
@@ -120,6 +127,14 @@ const DropdownChip = ({
   return (
     <>
       {chipMaybeTooltipped}
+      <Popper open={Boolean(hint) && !open} anchorEl={chipRef.current} placement="bottom-start"
+        sx={{ zIndex: (theme) => theme.zIndex.appBar + 1 }}>
+        <Paper elevation={3} sx={{ mt: 0.5, px: 1.5, py: 1, maxWidth: 320 }}>
+          {typeof hint === "string"
+            ? <Typography variant="body2">{hint}</Typography>
+            : hint}
+        </Paper>
+      </Popper>
       <Menu
         anchorEl={anchorEl}
         open={open}

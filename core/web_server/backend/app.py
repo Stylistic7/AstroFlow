@@ -45,6 +45,7 @@ from web_server.backend.router import stateful_route
 from web_server.backend.planner import planner_bp
 from web_server.backend.storage import storage_bp
 from web_server.backend.tools_api import tools_bp
+from web_server.backend.nodes import nodes_bp
 from web_server.backend.healpix import healpix_bp
 
 debug = False
@@ -162,6 +163,7 @@ app.register_blueprint(finish_export_bp)
 app.register_blueprint(planner_bp)
 app.register_blueprint(storage_bp)
 app.register_blueprint(tools_bp)
+app.register_blueprint(nodes_bp)
 
 
 class CustomJSONProvider(DefaultJSONProvider):

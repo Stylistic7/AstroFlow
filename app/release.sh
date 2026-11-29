@@ -150,6 +150,8 @@ until ssh "${key[@]}" -o ConnectTimeout=5 "$mh" true 2>/dev/null; do sleep 5; do
 # login macOS reopens an app that was running when the VM stopped, and one
 # reopened after the only quit left `open` raising that stale launcher, with
 # no server behind it (2026-11-08).
+# A first start with no role file asks the user head-or-worker (app/AstroFlow.py);
+# the smoke test answers in advance: this install is the head.
 ssh "${key[@]}" "$mh" "set -e; quit() { pkill -f '[A]stroFlow.app' || true; sleep 3; }
 until pgrep -xq Dock; do sleep 2; done
 quit; rm -rf /Applications/AstroFlow.app
@@ -157,7 +159,7 @@ hdiutil attach -nobrowse -quiet '/Volumes/My Shared Files/share/AstroFlow-$versi
 ditto /Volumes/AstroFlow/AstroFlow.app /Applications/AstroFlow.app; hdiutil detach -quiet /Volumes/AstroFlow
 d=\"\$HOME/Library/Application Support/AstroFlow\"; rm -rf \"\$d/refdata\"; mkdir -p \"\$d\"
 cp -R '/Volumes/My Shared Files/share/refdata' \"\$d/refdata\"
-quit; open -a /Applications/AstroFlow.app"
+quit; printf head > \"\$d/role\"; open -a /Applications/AstroFlow.app"
 /usr/bin/python3 "$check" "http://$mip:8000" "$sha"
 ssh "${key[@]}" "$mh" "set -e; R=/Applications/AstroFlow.app/Contents/Resources; t=\$(mktemp -d); mkdir \$t/tmp
 cp '/Volumes/My Shared Files/share/${frame##*/}' \$t/frame.fits
@@ -187,6 +189,9 @@ $rd = "$env:LOCALAPPDATA\AstroFlow\refdata"
 if (Test-Path $rd) { Remove-Item -Recurse -Force $rd }
 New-Item -ItemType Directory -Force (Split-Path $rd) | Out-Null
 Copy-Item -Recurse C:\AstroFlow-release\refdata $rd
+# A first start with no role file asks head-or-worker (app/windows/AstroFlow.pyw);
+# the smoke test answers in advance: this install is the head.
+Set-Content "$env:LOCALAPPDATA\AstroFlow\role" head -NoNewline
 Start-Process -FilePath "C:\Program Files\AstroFlow\python\pythonw.exe" `
     -ArgumentList "`"C:\Program Files\AstroFlow\AstroFlow\app\windows\AstroFlow.pyw`"" `
     -WorkingDirectory "C:\Program Files\AstroFlow\AstroFlow\core"

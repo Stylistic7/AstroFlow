@@ -2,14 +2,17 @@
 // whether it works on every node in the cluster; plus solve-field's extra index
 // files, for fields smaller than the app's own set covers. `GET/PUT
 // /api/tools`; `POST /api/tools/check` runs each tool's trial on every node
-// (a few seconds: GraXpert's is a real background extraction).
+// (a few seconds: GraXpert's is a real background extraction), `GET
+// /api/tools/last` is the previous run, shown at once. A worker that refused
+// to join (`GET /api/nodes/reports`) is listed below the table with its own
+// trials, since its tools matter too once it can join.
 import React, { useEffect, useState } from 'react';
 import {
   Alert, Box, Button, Chip, CircularProgress, Stack, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, Tooltip, Typography,
 } from '@mui/material';
 import { PanelPage, PanelSection, PanelStatus } from './PanelPage.jsx';
-import { FolderField } from './StoragePanel.jsx';
+import { FolderField, NodeHeader } from './StoragePanel.jsx';
 
 const TITLE = 'Third-Party Tools';
 
@@ -31,12 +34,15 @@ export default function ToolsPanel() {
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [refdata, setRefdata] = useState(null);
+  const [reports, setReports] = useState([]);
 
   const load = (t) => {
     setSaved(t);
     setPaths(Object.fromEntries(t.tools.map((tool) => [tool.key, tool.path || ''])));
     setExtraIndex(t.extra_index_dir || '');
   };
+  const loadReports = () => fetch('/api/nodes/reports').then((r) => (r.ok ? r.json() : { reports: [] }))
+    .then((d) => setReports(d.reports || [])).catch(() => setReports([]));
   const check = async () => {
     setChecking(true);
     try {
@@ -47,11 +53,16 @@ export default function ToolsPanel() {
       setError(String(e));
     }
     setChecking(false);
+    loadReports();
   };
   useEffect(() => {
     fetch('/api/refdata').then((r) => (r.ok ? r.json() : null)).then(setRefdata).catch(() => setRefdata(null));
     fetch('/api/tools').then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then(load).catch((e) => setError(String(e)));
+    // The last run first, so the page has an answer at once; then a fresh one.
+    fetch('/api/tools/last').then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d?.nodes) setNodes((current) => current || d.nodes); }).catch(() => {});
+    loadReports();
     check();
   }, []);
   if (!saved) return <PanelStatus title={TITLE} error={error}>Loading…</PanelStatus>;
@@ -77,21 +88,27 @@ export default function ToolsPanel() {
     check();
   };
 
-  const macName = (n) => n.host || n.ip;
+  const macName = (n) => n.node?.host || n.ip;
+  // One Mac is the common case: no "node", no "head", no cluster.
+  const single = (nodes || []).length <= 1 && reports.length === 0;
   const failures = (nodes || []).flatMap((n) => (n.error
     ? [{ key: n.ip, title: `${macName(n)} didn't answer`, detail: n.error }]
     : saved.tools.filter((t) => !n.tools[t.key].ok).map((t) => ({
-      key: `${n.ip}-${t.key}`, title: `${t.name} on ${macName(n)}`, detail: n.tools[t.key].detail,
+      key: `${n.ip}-${t.key}`, title: single ? t.name : `${t.name} on ${macName(n)}`, detail: n.tools[t.key].detail,
     }))));
 
   return (
     <PanelPage title={TITLE} intro={
       'The programs AstroFlow runs. GraXpert, solve-field and libvips come with AstroFlow; PixInsight, '
-      + 'Siril and RC Astro are yours to install if you want their pipelines. Each is tried on every node '
-      + 'in your cluster; hover over a result for what the program said. Leave a location empty to use '
-      + 'where the program normally is; a location you set applies on every node.'}>
-      <PanelSection title="Every node" meta={nodes ? `${nodes.length} node${nodes.length === 1 ? '' : 's'}` : null}
-        subtitle={checking ? 'Trying each tool on every node…' : null}>
+      + 'Siril and RC Astro are yours to install if you want their pipelines. '
+      + (single
+        ? 'Each is tried here; hover over a result for what the program said. Leave a location empty to use '
+          + 'where the program normally is.'
+        : 'Each is tried on every node in your cluster; hover over a result for what the program said. Leave a '
+          + 'location empty to use where the program normally is; a location you set applies on every node.')}>
+      <PanelSection title={single ? 'Trial runs' : 'Every node'}
+        meta={!single && nodes ? `${nodes.length} node${nodes.length === 1 ? '' : 's'}` : null}
+        subtitle={checking ? (single ? 'Trying each tool…' : 'Trying each tool on every node…') : null}>
         <TableContainer sx={{ overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
@@ -99,8 +116,12 @@ export default function ToolsPanel() {
                 <TableCell>Tool</TableCell>
                 {(nodes || []).map((n) => (
                   <TableCell key={n.ip} align="center">
-                    <Typography variant="body2" sx={{ fontWeight: 600 }}>{macName(n)}</Typography>
-                    {n.host && <Typography variant="caption" color="text.secondary">{n.ip}</Typography>}
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                      {single ? 'This Mac' : macName(n)}{!single && n.head ? ' (head)' : ''}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" component="div">
+                      {n.node?.summary || ''}{!single && n.node?.summary ? ' · ' : ''}{single ? '' : n.ip}
+                    </Typography>
                   </TableCell>
                 ))}
                 {checking && !nodes && <TableCell><CircularProgress size={16} /></TableCell>}
@@ -135,6 +156,31 @@ export default function ToolsPanel() {
           <Box component="pre" sx={{ m: 0, mt: 0.5, whiteSpace: 'pre-wrap', fontSize: 12 }}>{f.detail}</Box>
         </Alert>
       ))}
+      {reports.length > 0 && (
+        <PanelSection title="Not in the cluster" meta={`${reports.length} machine${reports.length === 1 ? '' : 's'}`}
+          subtitle="Workers that found the head but refused to join, and what their own tools said.">
+          <Stack spacing={2}>
+            {reports.map((r) => (
+              <Box key={r.host}>
+                <NodeHeader node={r} ip={r.ip} tail=" — has not joined" />
+                <Alert severity="error" sx={{ mb: 1 }}>
+                  {(r.problems || []).map((p) => <div key={p}>{p}</div>)}
+                </Alert>
+                {r.tools && (
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                    {saved.tools.map((t) => (
+                      <Box key={t.key} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                        <Typography variant="caption">{t.name}</Typography>
+                        <Trial result={r.tools[t.key]} />
+                      </Box>
+                    ))}
+                  </Stack>
+                )}
+              </Box>
+            ))}
+          </Stack>
+        </PanelSection>
+      )}
       {refdata && (
         <PanelSection title="Reference data" meta={refdata.complete ? 'complete' : 'incomplete'}
           subtitle={`The index files the solver matches stars against and the Gaia catalogue the photometry reads, `
