@@ -104,3 +104,16 @@ appear.
 Start with `rgb`, then `hubble`, which is the same idea with one
 `PinnedStretch` per channel, then the groups in `finishes/sliders.py`. The
 "Notes" comments after a function hold the measurements behind its choices.
+
+## Sharing code
+
+The Finishes page shows every finish present and the file behind it. Click a
+row to read the file and copy it, into a forum post for example; Import
+pastes code back into `~/AstroFlow/finishes/`, where it loads at the next start. Nothing
+runs when you paste. A file that reaches beyond AstroFlow's own framework
+(it runs other programs, reads or writes files on its own, uses the network,
+loads code dynamically, or imports a package AstroFlow does not ship) is
+listed but held back until you allow it: that file as it is now (an edit asks
+again), or every installed file at once with the switch at the top of the
+page. The verdict names what the file reaches for, so you can decide with
+your eyes open; it reads the file's own code and is a tripwire, not a sandbox.

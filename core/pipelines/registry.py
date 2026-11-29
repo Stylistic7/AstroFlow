@@ -14,6 +14,7 @@ log = structlog.get_logger()
 
 _REGISTRY: dict[tuple[str, type], Callable] = {}
 _DISCOVERED: bool = False
+_GATED: dict[str, object] = {}     # user files not loaded: path -> extension_safety.Verdict
 
 
 def _discover_builtin_pipelines() -> None:
@@ -53,11 +54,22 @@ def _discover_user_pipelines() -> None:
     collide with the `pipelines.*` package; their `@pipeline(...)`
     side effects still hit the same global registry.
     """
+    import extension_safety
+    _GATED.clear()
     user_dir = Path.home() / "AstroFlow" / "pipelines"
     if not user_dir.is_dir():
         return
     for path in sorted(user_dir.glob("*.py")):
         if path.name.startswith("_") or path.name.startswith("test_"):
+            continue
+        # A file that reaches beyond AstroFlow (other programs, files, the
+        # network, dynamic code, packages we do not ship) loads only once the
+        # user has allowed it, in the Pipelines page; see extension_safety.
+        verdict, ok = extension_safety.may_load(path)
+        if not ok:
+            _GATED[str(path)] = verdict
+            log.warning("User pipeline file held back until allowed", path=str(path),
+                        reaches=list(verdict.reaches), error=verdict.error)
             continue
         spec = importlib.util.spec_from_file_location(
             f"_user_pipelines.{path.stem}", path,
@@ -156,7 +168,10 @@ def pipeline_listing() -> list[dict]:
     """One row per pipeline name for the Pipelines page: author, version,
     description, built-in or installed, and the file (and line) defining
     it, plus the entity classes it processes. Unlisted (app-internal)
-    pipelines are included and marked, since they are present."""
+    pipelines are included and marked, since they are present. Installed
+    files the registry held back (`extension_safety`) are rows too, with
+    `loaded` False and what they reach for, so the user can allow them."""
+    import extension_safety
     from extension_info import describe
 
     if not _DISCOVERED:
@@ -174,13 +189,18 @@ def pipeline_listing() -> list[dict]:
         declared = {k: next((r._pipeline_about[k] for _, r in entries
                              if getattr(r, "_pipeline_about", {}).get(k)), None)
                     for k in ("author", "version", "description")}
+        about = describe(fn, doc=home.get("doc") or fn.__globals__.get("__doc__"),
+                         source=home.get("file"), line=home.get("line"), **declared)
         rows.append({
             "name": name,
             # The pipeline FILE's docstring describes the pipeline; each
             # entry point's own docstring describes only one level of it.
-            **describe(fn, doc=home.get("doc") or fn.__globals__.get("__doc__"),
-                       source=home.get("file"), line=home.get("line"), **declared),
+            **about,
+            "loaded": True,
+            **extension_safety.file_status(Path(about["location"].rsplit(":", 1)[0]), about["origin"] == "built-in"),
             "processes": [c for c, _ in entries],
             "listed": all(getattr(r, "_pipeline_listed", True) for _, r in entries),
         })
+    for path, verdict in sorted(_GATED.items()):
+        rows.append({**extension_safety.gated_row(Path(path), verdict), "processes": [], "listed": True})
     return rows

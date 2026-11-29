@@ -119,6 +119,10 @@ _DURABLE_TUPLE_NS = frozenset(
      # curation -- an eviction loses the user's work. See
      # web_server/backend/finish_saves.py.
      "finish_saves",
+     # Which installed pipeline and finish files the user allowed to load
+     # although they reach beyond AstroFlow, and the global switch
+     # (`extension_safety`): user decisions, never recomputable.
+     "extensions",
      # Per-display-product version history (graceful N/N-1 versioning). This
      # records PAST output paths/call_hashes, which nothing can recompute once
      # the old files are gone — an LFU eviction would silently lose the

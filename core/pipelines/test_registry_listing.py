@@ -86,3 +86,35 @@ def test_a_pipeline_registered_through_the_framework_is_listed_at_its_own_file()
     fork = rows["Siril + OSS Mosaic (no per-panel GraXpert)"]
     assert fork["location"].rsplit(":", 1)[0].endswith("pipelines/hybrid_siril_oss_mosaic.py")
     assert fork["description"].startswith("The Siril pipeline with background extraction switched off")
+
+
+def test_an_installed_file_that_reaches_beyond_astroflow_is_held_back_until_allowed(tmp_path, monkeypatch):
+    import extension_safety as es
+    import pipelines.registry as r
+    from mosaics.types import Mosaic
+
+    class _Store(dict):
+        def set(self, k, v): self[k] = v
+        def delete(self, k): self.pop(k, None)
+    monkeypatch.setattr(es, "_store", lambda s=_Store(): s)
+    d = tmp_path / "AstroFlow" / "pipelines"
+    d.mkdir(parents=True)
+    (d / "theirs.py").write_text(
+        '"""Their pipeline, with a helper program."""\nimport subprocess\n'
+        "from pipelines.decorators import pipeline\nfrom mosaics.types import Mosaic\n"
+        "@pipeline('Held Back Pipeline', processes=Mosaic)\ndef entry(mosaic, config):\n    return None\n")
+    monkeypatch.setattr(r.Path, "home", lambda: tmp_path)
+    try:
+        r.refresh_pipelines()
+        assert "Held Back Pipeline" not in r.registered_pipeline_names()
+        row = next(x for x in r.pipeline_listing() if x["name"] == "theirs")
+        assert row["loaded"] is False and row["reaches"] == ["runs other programs (subprocess)"]
+        assert row["description"] == "Their pipeline, with a helper program." and row["origin"] == "installed"
+        es.set_allowed(row["hash"], True)
+        r.refresh_pipelines()
+        assert "Held Back Pipeline" in r.registered_pipeline_names()
+        row = next(x for x in r.pipeline_listing() if x["name"] == "Held Back Pipeline")
+        assert row["loaded"] is True and row["allowed"] is True and row["reaches"] == ["runs other programs (subprocess)"]
+    finally:
+        r._REGISTRY.pop(("Held Back Pipeline", Mosaic), None)
+        r._GATED.clear()

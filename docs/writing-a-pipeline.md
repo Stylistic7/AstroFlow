@@ -87,3 +87,16 @@ with a concern on the stack saying whether it is another version of the same
 pipeline or a different pipeline; a master from a pipeline that has built
 nothing here yet merges without a verdict. For a group to see one identical
 mosaic, everyone runs the same pipeline file on the same release.
+
+## Sharing code
+
+The Pipelines page shows every pipeline present and the file behind it. Click a
+row to read the file and copy it, into a forum post for example; Import
+pastes code back into `~/AstroFlow/pipelines/`, where it loads at the next start. Nothing
+runs when you paste. A file that reaches beyond AstroFlow's own framework
+(it runs other programs, reads or writes files on its own, uses the network,
+loads code dynamically, or imports a package AstroFlow does not ship) is
+listed but held back until you allow it: that file as it is now (an edit asks
+again), or every installed file at once with the switch at the top of the
+page. The verdict names what the file reaches for, so you can decide with
+your eyes open; it reads the file's own code and is a tripwire, not a sandbox.

@@ -35,12 +35,25 @@ def _discover_builtin() -> None:
         importlib.import_module(mod)
 
 
+_GATED: dict[str, object] = {}     # user files not loaded: path -> extension_safety.Verdict
+
+
 def _discover_user() -> None:
+    import extension_safety
+    _GATED.clear()
     user_dir = Path.home() / "AstroFlow" / "finishes"
     if not user_dir.is_dir():
         return
     for path in sorted(user_dir.glob("*.py")):
         if path.name.startswith("_") or path.name.startswith("test_"):
+            continue
+        # A file that reaches beyond AstroFlow loads only once the user has
+        # allowed it, in the Finishes page; see extension_safety.
+        verdict, ok = extension_safety.may_load(path)
+        if not ok:
+            _GATED[str(path)] = verdict
+            log.warning("User finish file held back until allowed", path=str(path),
+                        reaches=list(verdict.reaches), error=verdict.error)
             continue
         try:
             spec = importlib.util.spec_from_file_location(
@@ -100,10 +113,14 @@ def finish_listing() -> list[dict]:
     order: author, version, description, built-in or installed, the
     defining file:line, the role (channel finishes), and the primary taps
     it can read, in preference order."""
+    import extension_safety
     rows: dict[str, dict] = {}
     for f in all_finishes():
-        row = rows.setdefault(f.name, {"name": f.name, **f.about,
-                                       "role": f.role, "reads": []})
-        if f.inputs[0] not in row["reads"]:
-            row["reads"].append(f.inputs[0])
-    return list(rows.values())
+        if f.name not in rows:
+            location = Path(f.about["location"].rsplit(":", 1)[0])
+            rows[f.name] = {"name": f.name, **f.about, "role": f.role, "reads": [], "loaded": True,
+                            **extension_safety.file_status(location, f.about["origin"] == "built-in")}
+        if f.inputs[0] not in rows[f.name]["reads"]:
+            rows[f.name]["reads"].append(f.inputs[0])
+    held = [{**extension_safety.gated_row(Path(p), v), "role": None, "reads": []} for p, v in sorted(_GATED.items())]
+    return list(rows.values()) + held
