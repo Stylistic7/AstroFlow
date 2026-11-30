@@ -331,7 +331,7 @@ export default function TileViewerV2({
     const [seedLate, setSeedLate] = useState(false);
     // The values the SEED produced. Slider ranges centre on these; using the
     // live values instead would make the track move under the user's finger.
-    const [seedValues, setSeedValues] = useState({});
+    const [seedCentre, setSeedCentre] = useState({});
     useEffect(() => {
         setSeedReady(false);
         setSeedLate(false);
@@ -362,7 +362,7 @@ export default function TileViewerV2({
             Object.assign(init, seed);
             setSeedReady(true);   // release the first paint (see the tile effect)
         }
-        setSeedValues(seed ? init : {});
+        setSeedCentre(seed ? init : {});
         setGenericValues(init);
     }, [renderer, activeFinish, primary, seedKey]);
 
@@ -861,7 +861,7 @@ export default function TileViewerV2({
                             params={activeFinish.params}
                             values={genericValues}
                             onChange={(patch) => setGenericValues((s) => ({ ...s, ...patch }))}
-                            seedValues={seedValues}
+                            seedValues={seedCentre}
                             channelStats={primary?.channelStats}
                             folded={folded}
                             onToggleSection={toggleSection}
