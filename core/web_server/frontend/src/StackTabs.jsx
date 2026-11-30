@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useParams } from 'react-router-dom';
 import {
   Box,
   Tabs,
@@ -77,6 +78,15 @@ function QualityFilterInfo({ stack_id }) {
 }
 
 const StackTabs = ({ stack_type, stack, stack_id, pipeline, finish }) => {
+  // A stack is never a cart item, so it has no workflow graph of its own: the
+  // graph to show is the slice of its mosaic's (or, failing that, its
+  // target's) graph that feeds this stack's filter. The page URL says which
+  // of the two the stack is being viewed under; a bare stack URL has neither.
+  const { mosaic_id, target_id } = useParams();
+  const graphOwner = mosaic_id ? ['mosaic', mosaic_id] : target_id ? ['target', target_id] : null;
+  const graphUrl = stack_type === 'stack' && graphOwner && pipeline
+    ? `/api/workflow_graph/${graphOwner[0]}/${graphOwner[1]}/${encodeURIComponent(pipeline)}/${encodeURIComponent(stack.filter)}`
+    : null;
   const [tabIndex, setTabIndex] = useState(0);
 
   return (
@@ -103,7 +113,7 @@ const StackTabs = ({ stack_type, stack, stack_id, pipeline, finish }) => {
         >
           <Tab label="Stacked" />
           {(stack_type === 'stack') && <Tab label="Runs" />}
-          {(stack_type === 'stack') && <Tab label="Graph" />}
+          {graphUrl && <Tab label="Graph" />}
         </Tabs>
       </Box>
       <Divider />
@@ -131,8 +141,8 @@ const StackTabs = ({ stack_type, stack, stack_id, pipeline, finish }) => {
           <RunsTab stack={stack} />
         </Box>
 
-        {(stack_type === 'stack') && <Box hidden={tabIndex !== 2} sx={{ height: '100%', overflow: 'auto', position: 'absolute', inset: 0, p: 3 }}>
-          <WorkflowGraph theme={darkTheme} url={`/api/workflow_graph/stack/${stack_id}`} />
+        {graphUrl && <Box hidden={tabIndex !== 2} sx={{ height: '100%', overflow: 'auto', position: 'absolute', inset: 0, p: 3 }}>
+          <WorkflowGraph theme={darkTheme} url={graphUrl} />
         </Box>}
       </Box>
     </Paper>

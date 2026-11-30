@@ -4,6 +4,14 @@ ai-dag-scaffold {
   background: white;
 }
 
+/* The library paints a light canvas. Invert it, turn the hues back so blues
+   stay blue, and lift the black point (the SVG filter WorkflowGraph renders)
+   to the app's dark grey. This used to be patched into a vendored copy of
+   the library bundle, which a reinstall silently replaced. */
+google-workflow-graph {
+  filter: invert(1) hue-rotate(180deg) url(#workflow-graph-lift);
+}
+
 .App {
   display: flex;
   flex-direction: column;

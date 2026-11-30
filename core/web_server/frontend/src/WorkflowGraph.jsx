@@ -1071,11 +1071,6 @@ export default function WorkflowGraph({ theme, url }) {
     }
   }, [computeGraph, showLarge])
 
-  React.useEffect(() => {
-    document.body.classList.add('workflow-graph-theme-dark');
-    return () => document.body.classList.remove('workflow-graph-theme-dark');
-  }, []);
-
   if (!computeGraph) {
     return;
   }
@@ -1091,6 +1086,14 @@ export default function WorkflowGraph({ theme, url }) {
   }
 
   return <>
+    {/* The additive lift the stylesheet's filter chain ends in: +10 % on
+        every channel, so the inverted canvas's black becomes the app's
+        dark grey instead of pure black. */}
+    <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}>
+      <filter id="workflow-graph-lift" colorInterpolationFilters="sRGB">
+        <feColorMatrix type="matrix" values="1 0 0 0 0.1  0 1 0 0 0.1  0 0 1 0 0.1  0 0 0 1 0" />
+      </filter>
+    </svg>
     <div className="WorkflowGraph">
       <div className="example-wrapper">
         {/* Key the Angular Element by `url` so a filter/pipeline switch

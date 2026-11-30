@@ -164,3 +164,25 @@ def test_every_hierarchy_level_strips_server_fields(tmp_path, monkeypatch):
             assert "filters" not in meta and "expectedPath" not in (meta.get("options") or {})
         assert out["state"]["done@root"]["state"] == "SUCCEEDED", "durable overlay must have run"
     assert compute_graphs._workflow_graph("target", "t1", None) == compute_graphs._EMPTY_WORKFLOW_GRAPH
+
+
+def test_filter_segment_slices_the_target_and_stack_routes(tmp_path, monkeypatch):
+    """A stack page shows the slice of its mosaic's or target's graph that
+    feeds its filter, so the target and stack routes take the same trailing
+    filter segment the mosaic route always had: nodes of other filters go,
+    shared ones stay, and the overlay has run before the slice."""
+    snap, ctx = _build(tmp_path, monkeypatch)
+    snap["state"]["done@root"]["filters"] = ["H"]
+    snap["state"]["failed@root"]["filters"] = ["S"]
+    snap["state"]["skipped@root"]["filters"] = []
+    monkeypatch.setattr(compute_graphs, "_resolve_ref", lambda ref: ref)
+    for level, oid in (("target", "t1"), ("stack", "s1")):
+        ctx.outcomes["workflow_graphs"] = {(level, oid, "P"): snap}
+        out = compute_graphs._workflow_graph(level, oid, "P", "H")
+        assert "done@root" in out["state"] and "skipped@root" in out["state"]
+        assert "failed@root" not in out["state"], "an S-only node is not in the H slice"
+        assert out["state"]["done@root"]["state"] == "SUCCEEDED", "durable overlay must have run"
+        assert all("filters" not in m for m in out["state"].values())
+    ctx.outcomes["workflow_graphs"] = {("target", "t1", "P"): snap}
+    whole = compute_graphs._workflow_graph("target", "t1", "P")
+    assert "failed@root" in whole["state"], "no filter segment means the whole graph"

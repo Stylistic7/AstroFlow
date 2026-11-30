@@ -16,13 +16,12 @@ def compute_graph_status():
     return context.compute_graph_status or {}
 
 
-# Workflow-graph routes. Today user pipelines don't call
-# `set_workflow_key(...)` from their bodies, so the `workflow_graphs`
-# context dict is empty and these routes return the empty-graph
-# sentinel. The pipeline / filter segments are accepted but unused;
-# they reserve the URL shape for when pipelines start tagging their
-# trace with workflow keys.
-def _workflow_graph(object_type: str, object_id: str, pipeline_name) -> dict:
+# Workflow-graph routes. A snapshot exists per CART ITEM and pipeline: the
+# mosaics and targets the cart names, keyed `(object_type, object_id,
+# pipeline)` when their pipeline is traced. A stack is never a cart item, so
+# a stack page asks for the slice of its mosaic's or target's graph that
+# feeds its filter; a request with no pipeline has nothing to look up.
+def _workflow_graph(object_type: str, object_id: str, pipeline_name, filter=None) -> dict:
     """One object's workflow-graph snapshot, prepared for the frontend the
     same way at every hierarchy level: durable state overlaid, server-only
     fields stripped. The stack and target routes used to return the raw
@@ -35,19 +34,24 @@ def _workflow_graph(object_type: str, object_id: str, pipeline_name) -> dict:
     snapshot = _resolve_ref(wf.get((object_type, object_id, pipeline_name)))
     if snapshot is None:
         return _EMPTY_WORKFLOW_GRAPH
-    return _strip_server_internal_fields(_overlay_durable_state(snapshot))
+    snapshot = _overlay_durable_state(snapshot)
+    if filter:
+        snapshot = _slice_workflow_graph_by_filter(snapshot, filter)
+    return _strip_server_internal_fields(snapshot)
 
 
 @compute_graphs_bp.route("/api/workflow_graph/stack/<stack_id>")
 @compute_graphs_bp.route("/api/workflow_graph/stack/<stack_id>/<pipeline_name>")
-def workflow_graph_for_stack(stack_id, pipeline_name=None):
-    return _workflow_graph("stack", stack_id, pipeline_name)
+@compute_graphs_bp.route("/api/workflow_graph/stack/<stack_id>/<pipeline_name>/<filter>")
+def workflow_graph_for_stack(stack_id, pipeline_name=None, filter=None):
+    return _workflow_graph("stack", stack_id, pipeline_name, filter)
 
 
 @compute_graphs_bp.route("/api/workflow_graph/target/<target_id>")
 @compute_graphs_bp.route("/api/workflow_graph/target/<target_id>/<pipeline_name>")
-def workflow_graph_for_target(target_id, pipeline_name=None):
-    return _workflow_graph("target", target_id, pipeline_name)
+@compute_graphs_bp.route("/api/workflow_graph/target/<target_id>/<pipeline_name>/<filter>")
+def workflow_graph_for_target(target_id, pipeline_name=None, filter=None):
+    return _workflow_graph("target", target_id, pipeline_name, filter)
 
 
 @compute_graphs_bp.route("/api/workflow_graph/mosaic/<mosaic_id>")
