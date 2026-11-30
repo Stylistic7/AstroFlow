@@ -231,3 +231,35 @@ def test_graph_path_reads_the_page_hierarchy_then_pipeline_then_filter():
     assert parse("mosaic/m") is None, "no pipeline"
     assert parse("mosaic/m/P/H/extra") is None
     assert parse("planet/x/P") is None
+
+
+def test_a_hidden_entrys_visible_descendants_take_its_place():
+    """An object's slice hides the skeleton's roots (the night-sky flats'
+    integrations are nobody's), so a hidden entry's visible descendants are
+    hoisted into its place; one the pruned structure keeps elsewhere is not
+    hoisted a second time."""
+    snap = {
+        "skeleton": [
+            {"id": "flat_int", "type": "execution", "next": [
+                {"id": "gain", "type": "execution", "next": [
+                    {"id": "integrate", "type": "execution", "next": [
+                        {"id": "solve", "type": "execution"},
+                    ]},
+                ]},
+                {"id": "other_gain", "type": "execution"},
+            ]},
+            {"id": "integrate", "type": "execution", "next": [{"id": "solve", "type": "execution"}]},
+        ],
+        "state": {
+            "flat_int": {"displayName": "integrate_with_siril", "stacks": []},
+            "gain": {"displayName": "fit_flat_gain", "stacks": ["s1"]},
+            "integrate": {"displayName": "integrate_with_siril", "stacks": ["s1"]},
+            "solve": {"displayName": "plate_solve_image", "stacks": ["s1"]},
+            "other_gain": {"displayName": "fit_flat_gain", "stacks": ["s2"]},
+        },
+    }
+    out = compute_graphs._slice_workflow_graph_by_object(snap, "stacks", "s1")
+    roots = [e["id"] for e in out["skeleton"]]
+    assert roots == ["gain", "integrate"], roots
+    assert [e["id"] for e in out["skeleton"][0]["next"]] == ["integrate"], "the hoisted subtree keeps its own children"
+    assert set(out["state"]) == {"gain", "integrate", "solve"}

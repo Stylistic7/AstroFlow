@@ -262,31 +262,38 @@ def _carriers(node: Node) -> frozenset[tuple[str, str]]:
                      if (k := key_of(node)) is not None)
 
 
-def _owners(vg: VisualGraph, carriers: dict) -> dict[VisualNode, frozenset]:
-    """Per node, the nearest carriers downstream of it: its own, or else the
-    first met on each path down. They say whose work a node is: one object's
-    when only that object's ops read it, shared when many objects' do (a
+def _owners(vg: VisualGraph, carriers: dict, kinds: tuple, own_sets: dict) -> tuple[dict, set]:
+    """Per node, who reads it: its own carriers of `kinds`, or else the
+    owners of its children, skipping the hubs. A hub is a node with no
+    carrier of its own that no single object's own work accounts for: a
     night-sky flat read by every stack's gain fit, a mosaic's viewbox read
-    by every panel's placement)."""
+    by every panel's placement. Skipping hubs is what keeps a stack's
+    solved master the stack's, although the viewbox reads it too. Returns
+    the owners and the set of hubs."""
     children: dict[VisualNode, list[VisualNode]] = {vn: [] for vn in vg}
     for vn, deps in vg.items():
         for dep in deps:
             children.setdefault(dep, []).append(vn)
-    memo: dict[VisualNode, frozenset] = {}
+    owners: dict[VisualNode, frozenset] = {}
+    hubs: set[VisualNode] = set()
     for start in vg:
         stack = [(start, False)]
         while stack:
             vn, children_done = stack.pop()
-            if vn in memo:
+            if vn in owners:
                 continue
-            if carriers[vn]:
-                memo[vn] = carriers[vn]
+            mine = frozenset(c for c in carriers[vn] if c[0] in kinds)
+            if mine:
+                owners[vn] = mine
             elif children_done:
-                memo[vn] = frozenset().union(*(memo[c] for c in children[vn]))
+                readers = frozenset().union(*(owners[c] for c in children[vn] if c not in hubs))
+                owners[vn] = readers
+                if readers and not any(readers <= own for own in own_sets.values()):
+                    hubs.add(vn)
             else:
                 stack.append((vn, True))
-                stack.extend((c, False) for c in children[vn] if c not in memo)
-    return memo
+                stack.extend((c, False) for c in children[vn] if c not in owners)
+    return owners, hubs
 
 
 def _own_work(kind: str, carriers: dict) -> dict[str, frozenset]:
@@ -316,16 +323,18 @@ def _membership(vg: VisualGraph, kind: str) -> dict[VisualNode, set[str]]:
     walk upstream from each key's carriers (the nodes naming it in their
     literal args) follows every node that only the key's own ops read, so a
     stack's slice is its chain back to its inputs and a panel's its stacks'
-    chains and its own channel work. A node other objects' ops read too (a
-    mosaic's viewbox, fed by every panel; a night-sky flat, built from many
-    stacks) is tagged as the input it is but not followed, so nothing of
-    the other objects' work comes along. An empty set means no carrier lies
-    downstream of the node."""
+    chains and its own channel work. A hub, a node many objects' ops read
+    (a mosaic's viewbox, fed by every panel; a night-sky flat, built from
+    many stacks), is tagged as the input it is but not followed, so nothing
+    of the other objects' work comes along; and reading by a hub does not
+    make a node shared, or every solved master would be the viewbox's. An
+    empty set means no carrier lies downstream of the node."""
     carriers = {vn: _carriers(vn.canonical) for vn in vg}
-    owners = _owners(vg, carriers)
     kinds = _OWN_KINDS[kind]
+    own_work = _own_work(kind, carriers)
+    owners, hubs = _owners(vg, carriers, kinds, own_work)
     membership: dict[VisualNode, set[str]] = {vn: set() for vn in vg}
-    for key, own in _own_work(kind, carriers).items():
+    for key, own in own_work.items():
         seen: set = set()
         stack = [vn for vn in vg if (kind, key) in carriers[vn]]
         while stack:
@@ -337,8 +346,7 @@ def _membership(vg: VisualGraph, kind: str) -> dict[VisualNode, set[str]]:
             for dep in vg.get(vn, []):
                 if dep in seen:
                     continue
-                read_by = {c for c in owners[dep] if c[0] in kinds}
-                if (kind, key) in carriers[dep] or read_by <= own:
+                if (kind, key) in carriers[dep] or (dep not in hubs and owners[dep] <= own):
                     stack.append(dep)
                 else:                      # an input others read too: shown, not followed
                     seen.add(dep)

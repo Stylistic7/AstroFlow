@@ -269,11 +269,32 @@ def _slice_workflow_graph(snapshot: dict, tag: str, value: str, keep_untagged: b
 
     _collect_defs(skeleton)
 
+    # A hidden entry's visible descendants take its place, so a slice whose
+    # roots are hidden (an object's slice: the skeleton's roots are the
+    # night-sky flats' integrations, nobody's) still has a skeleton. A
+    # descendant the pruned structure keeps elsewhere is not hoisted again.
+    def ids_in(entries, out):
+        for e in entries:
+            nid = e.get("id")
+            if nid is None or not visible_id(nid):
+                continue
+            out.add(nid)
+            for key in ("next", "definition"):
+                if isinstance(e.get(key), list):
+                    ids_in(e[key], out)
+        return out
+
+    kept = ids_in(skeleton, set())
+
     def prune(entries):
         out = []
         for e in entries:
             nid = e.get("id")
             if nid is not None and not visible_id(nid):
+                for h in prune(e.get("next", [])):
+                    if h.get("id") not in kept:
+                        kept.add(h.get("id"))
+                        out.append(h)
                 continue
             new_e = dict(e)
             if "next" in new_e:
