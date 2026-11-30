@@ -5,11 +5,8 @@ import { Box, Typography } from "@mui/material";
 import StackThumbnail from "./StackThumbnail.jsx";
 import DecisionBadge from "./DecisionBadge.jsx";
 import ConcernsBadge from "./ConcernsBadge.jsx";
-import SuggestionBadge from "./suggestions/SuggestionBadge.jsx";
-import QuarantineToggle from "./QuarantineToggle.jsx";
 import MosaicMembershipToggle from "./MosaicMembershipToggle.jsx";
 import SharingMenu from "./SharingMenu.jsx";
-import ShoppingCartMenu from "./ShoppingCartMenu.jsx";
 import AstroFlowContext from './AstroFlowContext.jsx';
 import { PipelineSection } from './MosaicDashboard.jsx';
 import { useFinishes } from './useVersions.js';
@@ -42,12 +39,12 @@ export default function TargetPanel() {
 
 	return (
 		<div style={{ opacity: isQuarantined("target", params.target_id) ? 0.5 : 1 }}>
+			{/* The cart, quarantine and suggestion controls live in the
+			    breadcrumb bar, once, for whatever object the page is about;
+			    only the target-specific ones sit here. */}
 			<div style={{ display: "flex", alignItems: "center", marginLeft: "2em", marginBottom: "0.5em" }}>
-				<ShoppingCartMenu objectType="target" objectId={params.target_id} />
-				<QuarantineToggle objectType="target" objectId={params.target_id} />
 				<MosaicMembershipToggle targetId={params.target_id} />
 				<SharingMenu objectType="target" objectId={params.target_id} />
-				<SuggestionBadge objectType="target" objectId={params.target_id} />
 			</div>
 			<Box sx={{ mx: "2em", mt: "1em" }}>
 				{pipelines.map((p) => (
