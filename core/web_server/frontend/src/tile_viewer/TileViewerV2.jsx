@@ -10,8 +10,10 @@
  * taste-grid explorer.
  *
  * Click navigation: pointerdown that doesn't drag fires a tap event;
- * we hit-test the polygons in JS (precedence: stack → target →
- * mosaic) and navigate.
+ * while the footprints are drawn (outlines or depth fills) we hit-test
+ * the polygons in JS (precedence: stack → target → mosaic) and navigate.
+ * With the footprints hidden a click is just a click: the user is panning
+ * and zooming, and nothing on screen says where a panel starts or ends.
  */
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -381,8 +383,11 @@ export default function TileViewerV2({
     };
 
     // Hit-test polygons at the tapped world position. Precedence
-    // matches the Pixi viewer: stack > target > mosaic.
+    // matches the Pixi viewer: stack > target > mosaic. Only while the
+    // footprints are visible: a click on an unmarked image, between pans
+    // and zooms, must never leave the viewer.
     const handleTap = (e) => {
+        if (!showPolygons && !showDepth) return;
         if (!polygons || !canvasRef.current || !viewportRef.current) return;
         const rect = canvasRef.current.getBoundingClientRect();
         const sx = e.clientX - rect.left;
