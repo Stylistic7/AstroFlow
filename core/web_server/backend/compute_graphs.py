@@ -18,72 +18,73 @@ def compute_graph_status():
 
 # Workflow-graph routes. A snapshot exists per CART ITEM and pipeline: the
 # mosaics and targets the cart names, keyed `(object_type, object_id,
-# pipeline)` when their pipeline is traced. A stack is never a cart item, so
-# a stack page asks for the slice of its mosaic's or target's graph that
-# feeds its filter; a request with no pipeline has nothing to look up.
-def _workflow_graph(object_type: str, object_id: str, pipeline_name, filter=None) -> dict:
-    """One object's workflow-graph snapshot, prepared for the frontend the
-    same way at every hierarchy level: durable state overlaid, server-only
-    fields stripped. The stack and target routes used to return the raw
-    snapshot, and the DagNode constructor rejects its `filters` key — every
-    target page in the cart errored once targets were cart items of their
-    own (2026-09-20)."""
-    if not pipeline_name:
+# pipeline)` when their pipeline is traced. Every node of a snapshot carries
+# the ids of the targets and stacks it feeds (`visual_graph.SLICE_TAGS`), so
+# a target or stack page shows the part of its cart item's graph that
+# pertains to it, cut from the whole on read.
+_OBJECT_TAG = {"target": "targets", "stack": "stacks", "calibration_stack": "stacks"}
+_HIERARCHY_TYPES = ("mosaic", "target", "stack", "calibration_stack")
+
+
+def _workflow_graph(hierarchy: list[tuple[str, str]], pipeline_name, filter=None,
+                    raw: bool = False) -> dict:
+    """The graph behind a page. `hierarchy` is the page's own nesting,
+    `[(type, id), ...]`: its head is the cart item whose snapshot holds the
+    graph, its last entry the object the page is about. A deeper object gets
+    the slice tagged with it; a filter, when the view is a single channel,
+    cuts that again. Durable state is overlaid before any cut, server-only
+    fields stripped after, the same way at every level."""
+    if not pipeline_name or not hierarchy:
         return _EMPTY_WORKFLOW_GRAPH
-    wf = context["workflow_graphs"] or {}
-    snapshot = _resolve_ref(wf.get((object_type, object_id, pipeline_name)))
-    if snapshot is None:
-        return _EMPTY_WORKFLOW_GRAPH
-    snapshot = _overlay_durable_state(snapshot)
-    if filter:
-        snapshot = _slice_workflow_graph_by_filter(snapshot, filter)
-    return _strip_server_internal_fields(snapshot)
-
-
-@compute_graphs_bp.route("/api/workflow_graph/stack/<stack_id>")
-@compute_graphs_bp.route("/api/workflow_graph/stack/<stack_id>/<pipeline_name>")
-@compute_graphs_bp.route("/api/workflow_graph/stack/<stack_id>/<pipeline_name>/<filter>")
-def workflow_graph_for_stack(stack_id, pipeline_name=None, filter=None):
-    return _workflow_graph("stack", stack_id, pipeline_name, filter)
-
-
-@compute_graphs_bp.route("/api/workflow_graph/target/<target_id>")
-@compute_graphs_bp.route("/api/workflow_graph/target/<target_id>/<pipeline_name>")
-@compute_graphs_bp.route("/api/workflow_graph/target/<target_id>/<pipeline_name>/<filter>")
-def workflow_graph_for_target(target_id, pipeline_name=None, filter=None):
-    return _workflow_graph("target", target_id, pipeline_name, filter)
-
-
-@compute_graphs_bp.route("/api/workflow_graph/mosaic/<mosaic_id>")
-@compute_graphs_bp.route("/api/workflow_graph/mosaic/<mosaic_id>/<pipeline_name>")
-@compute_graphs_bp.route("/api/workflow_graph/mosaic/<mosaic_id>/<pipeline_name>/<filter>")
-def workflow_graph_for_mosaic(mosaic_id, pipeline_name=None, filter=None):
-    """One workflow graph per `(mosaic, id, pipeline)`, snapshotted
-    at pipeline-trace time and refreshed with live runtime state
-    by the runtime's `graph_update_fn`. The optional `<filter>`
-    segment slices the snapshot to nodes whose ancestor closure
-    reaches a `filter`-bearing sink — sliced on read here rather
-    than written as a separate snapshot, so `graph_update_fn`
-    stays filter-unaware.
-
-    Query param `?raw=1` skips the `sanitize_for_display` transform
-    pipeline and serializes the trace's raw graph (transparent ops
-    visible, shared Nodes not duplicated). Re-traces the pipeline
-    on the spot, so it's slower but only used for debugging when
-    the sanitized view looks wrong."""
-    if not pipeline_name:
-        return _EMPTY_WORKFLOW_GRAPH
-    if request.args.get("raw") == "1":
-        snapshot = _build_raw_workflow_graph(mosaic_id, pipeline_name)
+    root_type, root_id = hierarchy[0]
+    if raw and root_type == "mosaic":
+        snapshot = _build_raw_workflow_graph(root_id, pipeline_name)
     else:
         wf = context["workflow_graphs"] or {}
-        snapshot = _resolve_ref(wf.get(("mosaic", mosaic_id, pipeline_name)))
+        snapshot = _resolve_ref(wf.get((root_type, root_id, pipeline_name)))
     if snapshot is None:
         return _EMPTY_WORKFLOW_GRAPH
     snapshot = _overlay_durable_state(snapshot)
+    leaf_type, leaf_id = hierarchy[-1]
+    if len(hierarchy) > 1 and leaf_type in _OBJECT_TAG:
+        snapshot = _slice_workflow_graph_by_object(snapshot, _OBJECT_TAG[leaf_type], leaf_id)
     if filter:
         snapshot = _slice_workflow_graph_by_filter(snapshot, filter)
     return _strip_server_internal_fields(snapshot)
+
+
+def _parse_graph_path(rest: str):
+    """`<type>/<id>` pairs as the page URL nests them, then the pipeline and
+    an optional filter: `mosaic/<m>/target/<t>/stack/<s>/<pipeline>[/<filter>]`.
+    None when the path has no such shape."""
+    parts = rest.split("/")
+    hierarchy: list[tuple[str, str]] = []
+    while len(parts) >= 2 and parts[0] in _HIERARCHY_TYPES:
+        hierarchy.append((parts[0], parts[1]))
+        parts = parts[2:]
+    if not hierarchy or not parts or len(parts) > 2:
+        return None
+    return hierarchy, parts[0], (parts[1] if len(parts) == 2 else None)
+
+
+@compute_graphs_bp.route("/api/workflow_graph/<path:rest>")
+def workflow_graph(rest: str):
+    """The workflow graph behind a page, asked for the way the page URL is
+    written: the hierarchy, the pipeline, then the filter of a single-channel
+    view (`mosaic/<m>/target/<t>/stack/<s>/<pipeline>/<filter>`). The graph
+    is the cart item's at the head of the hierarchy, cut to the object at its
+    tail, so a panel or a stack shows its own part of the mosaic's graph.
+
+    Query param `?raw=1` on a mosaic skips the `sanitize_for_display`
+    transform pipeline and serializes the trace's raw graph (transparent ops
+    visible, shared Nodes not duplicated). Re-traces the pipeline on the
+    spot, so it's slower but only used for debugging when the sanitized view
+    looks wrong."""
+    parsed = _parse_graph_path(rest)
+    if parsed is None:
+        return _EMPTY_WORKFLOW_GRAPH
+    hierarchy, pipeline_name, filter = parsed
+    return _workflow_graph(hierarchy, pipeline_name, filter, raw=request.args.get("raw") == "1")
 
 
 def _build_raw_workflow_graph(mosaic_id: str, pipeline_name: str) -> dict | None:
@@ -181,9 +182,23 @@ def _overlay_durable_state(snapshot: dict) -> dict:
 
 
 def _slice_workflow_graph_by_filter(snapshot: dict, filter: str) -> dict:
-    """Prune the snapshot's `state` and `skeleton` to entries whose
-    `filters` list contains `filter` (or is empty — empty means
-    "shared / global", visible in every slice).
+    """The snapshot cut to one filter: the nodes tagged with it plus the
+    untagged ones, which no filter-bearing sink lies downstream of (the
+    shared machinery, in every filter's slice)."""
+    return _slice_workflow_graph(snapshot, "filters", filter, keep_untagged=True)
+
+
+def _slice_workflow_graph_by_object(snapshot: dict, tag: str, object_id: str) -> dict:
+    """The snapshot cut to one target or stack: only the nodes tagged with
+    it, which its own ops are downstream of. An untagged node feeds no
+    target (or stack) at all, the mosaic-wide merge and colour tail among
+    them, so it is left out."""
+    return _slice_workflow_graph(snapshot, tag, object_id, keep_untagged=False)
+
+
+def _slice_workflow_graph(snapshot: dict, tag: str, value: str, keep_untagged: bool) -> dict:
+    """Prune the snapshot's `state` and `skeleton` to entries whose `tag`
+    list contains `value` (or, with `keep_untagged`, is empty).
 
     Group entries' `state` is RE-AGGREGATED from their surviving
     children, so a group that contained a FAILED descendant only
@@ -193,8 +208,8 @@ def _slice_workflow_graph_by_filter(snapshot: dict, filter: str) -> dict:
     state = snapshot.get("state", {})
 
     def visible(meta):
-        filters = (meta or {}).get("filters", [])
-        return not filters or filter in filters
+        tagged = (meta or {}).get(tag) or []
+        return value in tagged or (keep_untagged and not tagged)
 
     # Group re-aggregation after a filter slice — shared with the build side
     # and the durable overlay via `aggregate_states` (the overlay already ran,
@@ -284,12 +299,15 @@ def _slice_workflow_graph_by_filter(snapshot: dict, filter: str) -> dict:
 def _strip_server_internal_fields(snapshot: dict) -> dict:
     """Drop server-only fields from every meta entry before returning to
     the frontend — the DagNode constructor rejects unknown top-level keys.
-    Removes `filters` (used by `_slice_workflow_graph_by_filter`) and the
-    baked `options.expectedPath` (used by `_overlay_durable_state`; an
-    absolute on-disk path that must not leak). Recurses into `groupMeta`,
-    which nests meta dicts for synthetic-group / subgraph entries."""
+    Removes the slice tags (`visual_graph.SLICE_TAGS`: filters, targets,
+    stacks) and the baked `options.expectedPath` (used by
+    `_overlay_durable_state`; an absolute on-disk path that must not leak).
+    Recurses into `groupMeta`, which nests meta dicts for synthetic-group /
+    subgraph entries."""
+    from dependency_graph.visual_graph import SLICE_TAGS
+
     def strip(meta):
-        out = {k: v for k, v in meta.items() if k != "filters"}
+        out = {k: v for k, v in meta.items() if k not in SLICE_TAGS}
         opts = out.get("options")
         if isinstance(opts, dict) and "expectedPath" in opts:
             out["options"] = {k: v for k, v in opts.items() if k != "expectedPath"}

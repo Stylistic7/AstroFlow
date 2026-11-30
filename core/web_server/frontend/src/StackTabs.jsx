@@ -14,6 +14,7 @@ import { AstroFlowImage } from './AstroFlowImage.jsx';
 import RunsTab from './RunsTab.jsx';
 import WorkflowGraph from './WorkflowGraph.jsx';
 import darkTheme from './theme.js';
+import { buildApiUrl } from './urls.js';
 
 function QualityFilterInfo({ stack_id }) {
   const [decision, setDecision] = useState(null);
@@ -78,14 +79,18 @@ function QualityFilterInfo({ stack_id }) {
 }
 
 const StackTabs = ({ stack_type, stack, stack_id, pipeline, finish }) => {
-  // A stack is never a cart item, so it has no workflow graph of its own: the
-  // graph to show is the slice of its mosaic's (or, failing that, its
-  // target's) graph that feeds this stack's filter. The page URL says which
-  // of the two the stack is being viewed under; a bare stack URL has neither.
+  // A stack is never a cart item, so it has no workflow graph of its own: its
+  // graph is the part of its mosaic's (or, failing that, its target's) that
+  // feeds this stack, and the API is asked the way the page URL is written.
+  // A bare stack URL names no cart item, so it has no graph to show.
   const { mosaic_id, target_id } = useParams();
-  const graphOwner = mosaic_id ? ['mosaic', mosaic_id] : target_id ? ['target', target_id] : null;
-  const graphUrl = stack_type === 'stack' && graphOwner && pipeline
-    ? `/api/workflow_graph/${graphOwner[0]}/${graphOwner[1]}/${encodeURIComponent(pipeline)}/${encodeURIComponent(stack.filter)}`
+  const hierarchy = [
+    ...(mosaic_id ? [{ type: 'mosaic', id: mosaic_id }] : []),
+    ...(target_id ? [{ type: 'target', id: target_id }] : []),
+    { type: stack_type, id: stack_id },
+  ];
+  const graphUrl = stack_type === 'stack' && hierarchy.length > 1 && pipeline
+    ? `${buildApiUrl('/api/workflow_graph', hierarchy, null)}/${encodeURIComponent(pipeline)}`
     : null;
   const [tabIndex, setTabIndex] = useState(0);
 

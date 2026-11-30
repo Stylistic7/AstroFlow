@@ -19,6 +19,7 @@ import os
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
+from collections.abc import Callable
 
 from cache.types import NeverRun
 from context import context
@@ -218,17 +219,49 @@ def _filter_of(node: Node) -> str | None:
     return filter_of(node, node.args)
 
 
-def _filter_membership(vg: VisualGraph) -> dict[VisualNode, set[str]]:
-    """Per-VisualNode set of filters whose ancestor closure reaches
-    that node (walking deps upstream from filter-bearing sinks).
-    Empty set = "global", visible in every per-filter slice."""
-    sinks_by_filter: dict[str, list[VisualNode]] = {}
+def _target_of(node: Node) -> str | None:
+    """The target a node's literal args carry, by id: the per-panel ops
+    (channel merge, placement, a target's colour tail) are handed their
+    Target. A Mosaic also lists targets but is not one."""
+    for a in getattr(node, "args", ()) or ():
+        if hasattr(a, "stack_ids") and not callable(getattr(a, "panel_numbers", None)):
+            return str(a.id)
+    return None
+
+
+def _stack_of(node: Node) -> str | None:
+    """The stack a node's literal args carry, by stable hash: stack ops
+    (`stack_files`, `integrate_with_siril`, the calibration steps) are handed
+    their stack, the object with runs inside it, which a Run is not."""
+    for a in getattr(node, "args", ()) or ():
+        if hasattr(a, "contents") and getattr(a, "stable_hash", None):
+            return str(a.stable_hash)
+    return None
+
+
+# The tags every snapshot node carries: for each kind, the ids of the objects
+# whose ancestor closure reaches the node. The read-time slices in
+# `web_server/backend/compute_graphs.py` prune on them, and the serve layer
+# strips them before the frontend sees a node.
+SLICE_TAGS: dict[str, Callable[[Node], str | None]] = {
+    "filters": _filter_of,
+    "targets": _target_of,
+    "stacks": _stack_of,
+}
+
+
+def _membership(vg: VisualGraph, key_of: Callable[[Node], str | None]) -> dict[VisualNode, set[str]]:
+    """Per VisualNode, the keys whose ancestor closure reaches that node:
+    `key_of(node)` names the key a node carries itself (a filter, a target,
+    a stack), and every node upstream of a carrier belongs to that key too.
+    An empty set means no carrier lies downstream of the node."""
+    sinks_by_key: dict[str, list[VisualNode]] = {}
     for vn in vg:
-        f = _filter_of(vn.canonical)
-        if f is not None:
-            sinks_by_filter.setdefault(f, []).append(vn)
+        k = key_of(vn.canonical)
+        if k is not None:
+            sinks_by_key.setdefault(k, []).append(vn)
     membership: dict[VisualNode, set[str]] = {vn: set() for vn in vg}
-    for filter_key, sinks in sinks_by_filter.items():
+    for key, sinks in sinks_by_key.items():
         seen: set = set()
         stack = list(sinks)
         while stack:
@@ -236,7 +269,7 @@ def _filter_membership(vg: VisualGraph) -> dict[VisualNode, set[str]]:
             if vn in seen:
                 continue
             seen.add(vn)
-            membership.setdefault(vn, set()).add(filter_key)
+            membership.setdefault(vn, set()).add(key)
             for dep in vg.get(vn, []):
                 stack.append(dep)
     return membership
@@ -288,7 +321,7 @@ def gather_state_from_visual(
     state field comes from the canonical Node's runtime result."""
     if subgraphs_by_parent is None:
         subgraphs_by_parent = {}
-    filters_by_vn = _filter_membership(vg)
+    tags = {tag: _membership(vg, key_of) for tag, key_of in SLICE_TAGS.items()}
     # Bake each node's UNCONDITIONAL expected output path (deterministic,
     # NOT existence-gated like `imageUrl`) so the serve layer can `os.path.
     # exists` it per node — this is what lets completed prior-run nodes
@@ -304,7 +337,7 @@ def gather_state_from_visual(
         entry: dict[str, Any] = {
             "displayName": vn.op_name,
             "state": _state_string(rt, node),
-            "filters": sorted(filters_by_vn.get(vn, ())),
+            **{tag: sorted(by_vn.get(vn, ())) for tag, by_vn in tags.items()},
             "options": {
                 "imageUrl": f"/api/open_image/{_resolved_filename(rt, node, output_dir)}",
             },
@@ -327,8 +360,8 @@ def gather_state_from_visual(
         meta[vn.visual_id] = entry
 
     # Synthetic group entries: for every distinct prefix of every
-    # VisualNode's scope, one collapsible group entry. State and
-    # filters aggregate across all members reachable through this
+    # VisualNode's scope, one collapsible group entry. State and the
+    # slice tags aggregate across all members reachable through this
     # prefix.
     by_prefix: dict[tuple, list[VisualNode]] = defaultdict(list)
     for vn in vg:
@@ -352,9 +385,10 @@ def gather_state_from_visual(
         if gid in meta:
             continue
         states = [_state_string(rt, m.canonical) for m in members]
-        group_filters: set = set()
+        group_tags: dict[str, set] = {tag: set() for tag in tags}
         for m in members:
-            group_filters |= filters_by_vn.get(m, set())
+            for tag, by_vn in tags.items():
+                group_tags[tag] |= by_vn.get(m, set())
         # groupMeta contains DIRECT children: VisualNode entries at
         # exactly this prefix, plus nested synthetic-group entries
         # one segment deeper.
@@ -370,7 +404,7 @@ def gather_state_from_visual(
         meta[gid] = {
             "displayName": prefix[-1][0],
             "state": _aggregate_state(states),
-            "filters": sorted(group_filters),
+            **{tag: sorted(v) for tag, v in group_tags.items()},
             "hasControlNode": True,
             "groupMeta": group_meta,
         }

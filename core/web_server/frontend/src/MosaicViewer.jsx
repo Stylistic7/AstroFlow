@@ -31,6 +31,7 @@ import WorkflowGraph from "./WorkflowGraph.jsx";
 import ConcernsBadge from "./ConcernsBadge.jsx";
 import darkTheme from "./theme.js";
 import { useFinishes, useValidFinish } from "./useVersions.js";
+import { buildApiUrl } from "./urls.js";
 
 
 export default function MosaicViewer() {
@@ -235,7 +236,7 @@ export default function MosaicViewer() {
 					<WorkflowGraph
 						theme={darkTheme}
 						url={
-							`/api/workflow_graph/${objectType}/${objectId}`
+							buildApiUrl("/api/workflow_graph", hierarchy, null)
 							+ `/${encodeURIComponent(pipeline)}`
 							+ (role ? `/${encodeURIComponent(role)}` : "")
 						}

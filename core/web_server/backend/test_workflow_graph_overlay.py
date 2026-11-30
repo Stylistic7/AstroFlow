@@ -158,12 +158,12 @@ def test_every_hierarchy_level_strips_server_fields(tmp_path, monkeypatch):
     monkeypatch.setattr(compute_graphs, "_resolve_ref", lambda ref: ref)
     for level, oid in (("target", "t1"), ("stack", "s1")):
         ctx.outcomes["workflow_graphs"] = {(level, oid, "P"): snap}
-        out = compute_graphs._workflow_graph(level, oid, "P")
+        out = compute_graphs._workflow_graph([(level, oid)], "P")
         assert set(out) == {"skeleton", "state"} and out["state"]
         for meta in out["state"].values():
             assert "filters" not in meta and "expectedPath" not in (meta.get("options") or {})
         assert out["state"]["done@root"]["state"] == "SUCCEEDED", "durable overlay must have run"
-    assert compute_graphs._workflow_graph("target", "t1", None) == compute_graphs._EMPTY_WORKFLOW_GRAPH
+    assert compute_graphs._workflow_graph([("target", "t1")], None) == compute_graphs._EMPTY_WORKFLOW_GRAPH
 
 
 def test_filter_segment_slices_the_target_and_stack_routes(tmp_path, monkeypatch):
@@ -178,11 +178,56 @@ def test_filter_segment_slices_the_target_and_stack_routes(tmp_path, monkeypatch
     monkeypatch.setattr(compute_graphs, "_resolve_ref", lambda ref: ref)
     for level, oid in (("target", "t1"), ("stack", "s1")):
         ctx.outcomes["workflow_graphs"] = {(level, oid, "P"): snap}
-        out = compute_graphs._workflow_graph(level, oid, "P", "H")
+        out = compute_graphs._workflow_graph([(level, oid)], "P", "H")
         assert "done@root" in out["state"] and "skipped@root" in out["state"]
         assert "failed@root" not in out["state"], "an S-only node is not in the H slice"
         assert out["state"]["done@root"]["state"] == "SUCCEEDED", "durable overlay must have run"
         assert all("filters" not in m for m in out["state"].values())
     ctx.outcomes["workflow_graphs"] = {("target", "t1", "P"): snap}
-    whole = compute_graphs._workflow_graph("target", "t1", "P")
+    whole = compute_graphs._workflow_graph([("target", "t1")], "P")
     assert "failed@root" in whole["state"], "no filter segment means the whole graph"
+
+
+def test_a_deeper_object_gets_its_own_slice_of_the_cart_items_graph(tmp_path, monkeypatch):
+    """A target or stack page asks for its cart item's graph with its own
+    place in the hierarchy: only the nodes tagged with that object survive.
+    The untagged ones, which feed no target or stack (the mosaic-wide merge
+    among them), are left out, unlike a filter slice, where untagged means
+    shared. A filter then cuts the object's slice again."""
+    snap, ctx = _build(tmp_path, monkeypatch)
+    st = snap["state"]
+    st["done@root"].update(targets=["t1"], stacks=["s1"], filters=["H"])        # s1's own op
+    st["failed@root"].update(targets=["t1"], stacks=["s2"], filters=["S"])      # t1's other stack
+    st["skipped@root"].update(targets=["t2"], stacks=["s3"], filters=["H"])     # another panel
+    st["neverrun@root"].update(targets=[], stacks=[], filters=[])              # the mosaic merge
+    monkeypatch.setattr(compute_graphs, "_resolve_ref", lambda ref: ref)
+    ctx.outcomes["workflow_graphs"] = {("mosaic", "m1", "P"): snap}
+
+    whole = compute_graphs._workflow_graph([("mosaic", "m1")], "P")
+    assert set(whole["state"]) >= {"done@root", "failed@root", "skipped@root", "neverrun@root"}
+
+    target = compute_graphs._workflow_graph([("mosaic", "m1"), ("target", "t1")], "P")
+    assert set(target["state"]) & {"done@root", "failed@root", "skipped@root", "neverrun@root"} \
+        == {"done@root", "failed@root"}
+
+    stack = compute_graphs._workflow_graph([("mosaic", "m1"), ("target", "t1"), ("stack", "s1")], "P")
+    assert set(stack["state"]) & {"done@root", "failed@root", "skipped@root", "neverrun@root"} == {"done@root"}
+    assert stack["state"]["done@root"]["state"] == "SUCCEEDED", "durable overlay must have run"
+    assert all(k not in m for m in stack["state"].values() for k in ("filters", "targets", "stacks"))
+
+    target_h = compute_graphs._workflow_graph([("mosaic", "m1"), ("target", "t1")], "P", "H")
+    assert set(target_h["state"]) & {"done@root", "failed@root"} == {"done@root"}
+
+    assert compute_graphs._workflow_graph([("mosaic", "m2"), ("target", "t1")], "P") \
+        == compute_graphs._EMPTY_WORKFLOW_GRAPH, "no snapshot for the cart item at the head"
+
+
+def test_graph_path_reads_the_page_hierarchy_then_pipeline_then_filter():
+    parse = compute_graphs._parse_graph_path
+    assert parse("mosaic/m/P") == ([("mosaic", "m")], "P", None)
+    assert parse("mosaic/m/P/H") == ([("mosaic", "m")], "P", "H")
+    assert parse("mosaic/m/target/t/stack/s/P") == ([("mosaic", "m"), ("target", "t"), ("stack", "s")], "P", None)
+    assert parse("target/t/stack/s/P/O") == ([("target", "t"), ("stack", "s")], "P", "O")
+    assert parse("mosaic/m") is None, "no pipeline"
+    assert parse("mosaic/m/P/H/extra") is None
+    assert parse("planet/x/P") is None
