@@ -62,18 +62,18 @@ def test_targets_and_stacks_tag_their_own_ops_and_everything_upstream():
     vg = to_visual_graph({int1: [cal1], ch1: [int1], int2: [cal2], ch2: [int2], merge: [ch1, ch2]})
     vn = {v.canonical: v for v in vg}
 
-    stacks = _membership(vg, SLICE_TAGS["stacks"])
+    stacks = _membership(vg, "stacks")
     assert stacks[vn[cal1]] == {"s1"} and stacks[vn[int1]] == {"s1"}
     assert stacks[vn[cal2]] == {"s2"}
     assert stacks[vn[ch1]] == set(), "a channel merge is downstream of its stack, not part of it"
     assert stacks[vn[merge]] == set()
 
-    targets = _membership(vg, SLICE_TAGS["targets"])
+    targets = _membership(vg, "targets")
     assert targets[vn[cal1]] == {"t1"} and targets[vn[int1]] == {"t1"} and targets[vn[ch1]] == {"t1"}
     assert targets[vn[ch2]] == {"t2"}
     assert targets[vn[merge]] == set(), "a mosaic is not a target; its merge belongs to no panel"
 
-    filters = _membership(vg, SLICE_TAGS["filters"])
+    filters = _membership(vg, "filters")
     assert filters[vn[merge]] == {"H"} and filters[vn[cal1]] == {"H"}
 
 
@@ -83,7 +83,7 @@ def test_a_shared_ancestor_belongs_to_every_object_downstream_of_it():
     int1, int2 = _node(integrate, s1), _node(integrate, s2)
     vg = to_visual_graph({int1: [shared], int2: [shared]})
     vn = {v.canonical: v for v in vg}
-    stacks = _membership(vg, SLICE_TAGS["stacks"])
+    stacks = _membership(vg, "stacks")
     assert stacks[vn[shared]] == {"s1", "s2"}
     assert stacks[vn[int1]] == {"s1"} and stacks[vn[int2]] == {"s2"}
 
@@ -112,7 +112,52 @@ def test_a_fan_in_does_not_hand_one_panel_the_other_panels_chains():
     p1, p2 = _node(place, m, t1, "H"), _node(place, m, t2, "H")
     vg = to_visual_graph({vb: [g1, g2], p1: [vb], p2: [vb]})
     vn = {v.canonical: v for v in vg}
-    targets = _membership(vg, SLICE_TAGS["targets"])
+    targets = _membership(vg, "targets")
     assert targets[vn[p1]] == {"t1"} and targets[vn[g1]] == {"t1"}
-    assert targets[vn[vb]] == {"t1", "t2"}, "the viewbox feeds both placements"
-    assert targets[vn[g2]] == {"t2"}, "t1's walk crossed the viewbox but stopped at t2's geometry"
+    assert targets[vn[vb]] == {"t1", "t2"}, "the viewbox is an input of both placements"
+    assert targets[vn[g2]] == {"t2"}, "t1's walk showed the viewbox but did not follow it"
+
+
+def sky_flat(*solved):
+    return solved
+
+
+def solve(master):
+    return master
+
+
+def post_calibrate(stack, solved):
+    return stack
+
+
+def flat_gain(stack, flat):
+    return stack
+
+
+def test_a_shared_input_built_from_other_stacks_is_shown_but_not_followed():
+    """A night-sky flat is built from other stacks' solved masters and read by
+    many stacks' gain fits. A stack's slice holds the flat, as the input it
+    is, and nothing of the stacks the flat was built from; nor does the
+    target's slice, whose stacks they are not."""
+    s1, s2, s3 = _Stack("s1", "H"), _Stack("s2", "H"), _Stack("s3", "H")
+    t1 = _Target("t1", ("s1",))
+    int2, int3 = _node(integrate, s2, None), _node(integrate, s3, None)
+    sol2, sol3 = _node(solve, "m2"), _node(solve, "m3")
+    cal2 = _node(post_calibrate, s2, None)
+    flat = _node(sky_flat)
+    gain1, gain2 = _node(flat_gain, s1, None), _node(flat_gain, s2, None)
+    int1 = _node(integrate, s1, None)
+    ch1 = _node(merge_channel, t1, "H", None)
+    vg = to_visual_graph({
+        sol2: [int2], sol3: [int3], cal2: [sol2], flat: [sol2, sol3],
+        gain1: [flat], gain2: [flat], int1: [gain1], ch1: [int1],
+    })
+    vn = {v.canonical: v for v in vg}
+    stacks = _membership(vg, "stacks")
+    assert stacks[vn[flat]] == {"s1", "s2"}, "the flat is an input of both gain fits, followed by neither"
+    assert stacks[vn[int2]] == {"s2"} and stacks[vn[int3]] == {"s3"}
+    assert "s1" not in stacks[vn[sol2]] and "s1" not in stacks[vn[int2]], "s1's walk stopped at the flat"
+    assert stacks[vn[sol2]] == {"s2"}, "s2's solved master is read by s2's own calibration"
+    targets = _membership(vg, "targets")
+    assert targets[vn[gain1]] == {"t1"} and targets[vn[flat]] == {"t1"}
+    assert targets[vn[sol2]] == set() and targets[vn[int2]] == set(), "other stacks' work is no panel's"

@@ -250,33 +250,99 @@ SLICE_TAGS: dict[str, Callable[[Node], str | None]] = {
 }
 
 
-def _membership(vg: VisualGraph, key_of: Callable[[Node], str | None]) -> dict[VisualNode, set[str]]:
-    """Per VisualNode, the keys whose work the node is part of: `key_of(node)`
-    names the key a node carries itself (a filter, a target, a stack), and
-    the walk upstream from each carrier tags what feeds it. The walk does
-    not enter a node that carries another key of the same kind: that node
-    and what feeds it are the other key's own work, however the graph joins
-    them later. A mosaic's viewbox, say, is fed by every panel's geometry,
-    so without the boundary one panel's placement would claim all the
-    others' chains. An empty set means no carrier lies downstream."""
-    own: dict[VisualNode, str | None] = {vn: key_of(vn.canonical) for vn in vg}
-    sinks_by_key: dict[str, list[VisualNode]] = {}
-    for vn, k in own.items():
-        if k is not None:
-            sinks_by_key.setdefault(k, []).append(vn)
+# Which kinds of carrier decide whether a node is one key's own work: a
+# target's work is its own ops and its stacks'; a stack's is its own ops
+# under the targets it belongs to; a filter's is anything of that filter.
+_OWN_KINDS = {"filters": ("filters",), "targets": ("targets", "stacks"), "stacks": ("stacks", "targets")}
+
+
+def _carriers(node: Node) -> frozenset[tuple[str, str]]:
+    """The `(kind, key)` pairs a node carries in its own literal args."""
+    return frozenset((kind, k) for kind, key_of in SLICE_TAGS.items()
+                     if (k := key_of(node)) is not None)
+
+
+def _owners(vg: VisualGraph, carriers: dict) -> dict[VisualNode, frozenset]:
+    """Per node, the nearest carriers downstream of it: its own, or else the
+    first met on each path down. They say whose work a node is: one object's
+    when only that object's ops read it, shared when many objects' do (a
+    night-sky flat read by every stack's gain fit, a mosaic's viewbox read
+    by every panel's placement)."""
+    children: dict[VisualNode, list[VisualNode]] = {vn: [] for vn in vg}
+    for vn, deps in vg.items():
+        for dep in deps:
+            children.setdefault(dep, []).append(vn)
+    memo: dict[VisualNode, frozenset] = {}
+    for start in vg:
+        stack = [(start, False)]
+        while stack:
+            vn, children_done = stack.pop()
+            if vn in memo:
+                continue
+            if carriers[vn]:
+                memo[vn] = carriers[vn]
+            elif children_done:
+                memo[vn] = frozenset().union(*(memo[c] for c in children[vn]))
+            else:
+                stack.append((vn, True))
+                stack.extend((c, False) for c in children[vn] if c not in memo)
+    return memo
+
+
+def _own_work(kind: str, carriers: dict) -> dict[str, frozenset]:
+    """Per key of `kind`, the carriers that count as its own work: itself,
+    and for a target its stacks, for a stack the targets it belongs to."""
+    stacks_of: dict[str, set[str]] = {}
+    for vn in carriers:
+        for a in getattr(vn.canonical, "args", ()) or ():
+            if hasattr(a, "stack_ids") and not callable(getattr(a, "panel_numbers", None)):
+                stacks_of.setdefault(str(a.id), set()).update(str(s) for s in a.stack_ids)
+    own: dict[str, set] = {}
+    for cs in carriers.values():
+        for k, key in cs:
+            if k == kind:
+                own.setdefault(key, {(kind, key)})
+    if kind == "targets":
+        for key, o in own.items():
+            o.update(("stacks", s) for s in stacks_of.get(key, ()))
+    if kind == "stacks":
+        for key, o in own.items():
+            o.update(("targets", t) for t, ss in stacks_of.items() if key in ss)
+    return {key: frozenset(o) for key, o in own.items()}
+
+
+def _membership(vg: VisualGraph, kind: str) -> dict[VisualNode, set[str]]:
+    """Per VisualNode, the keys of `kind` whose work the node is part of. A
+    walk upstream from each key's carriers (the nodes naming it in their
+    literal args) follows every node that only the key's own ops read, so a
+    stack's slice is its chain back to its inputs and a panel's its stacks'
+    chains and its own channel work. A node other objects' ops read too (a
+    mosaic's viewbox, fed by every panel; a night-sky flat, built from many
+    stacks) is tagged as the input it is but not followed, so nothing of
+    the other objects' work comes along. An empty set means no carrier lies
+    downstream of the node."""
+    carriers = {vn: _carriers(vn.canonical) for vn in vg}
+    owners = _owners(vg, carriers)
+    kinds = _OWN_KINDS[kind]
     membership: dict[VisualNode, set[str]] = {vn: set() for vn in vg}
-    for key, sinks in sinks_by_key.items():
+    for key, own in _own_work(kind, carriers).items():
         seen: set = set()
-        stack = list(sinks)
+        stack = [vn for vn in vg if (kind, key) in carriers[vn]]
         while stack:
             vn = stack.pop()
             if vn in seen:
                 continue
             seen.add(vn)
-            membership.setdefault(vn, set()).add(key)
+            membership[vn].add(key)
             for dep in vg.get(vn, []):
-                if own.get(dep) in (None, key):
+                if dep in seen:
+                    continue
+                read_by = {c for c in owners[dep] if c[0] in kinds}
+                if (kind, key) in carriers[dep] or read_by <= own:
                     stack.append(dep)
+                else:                      # an input others read too: shown, not followed
+                    seen.add(dep)
+                    membership[dep].add(key)
     return membership
 
 
@@ -326,7 +392,7 @@ def gather_state_from_visual(
     state field comes from the canonical Node's runtime result."""
     if subgraphs_by_parent is None:
         subgraphs_by_parent = {}
-    tags = {tag: _membership(vg, key_of) for tag, key_of in SLICE_TAGS.items()}
+    tags = {tag: _membership(vg, tag) for tag in SLICE_TAGS}
     # Bake each node's UNCONDITIONAL expected output path (deterministic,
     # NOT existence-gated like `imageUrl`) so the serve layer can `os.path.
     # exists` it per node — this is what lets completed prior-run nodes
