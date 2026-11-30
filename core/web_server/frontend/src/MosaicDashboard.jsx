@@ -15,7 +15,6 @@ import { Box, Paper, Typography, Divider, Button } from "@mui/material";
 import DeleteSweepIcon from "@mui/icons-material/DeleteSweep";
 
 import AstroFlowContext from "./AstroFlowContext.jsx";
-import SharingMenu from './SharingMenu.jsx';
 import DiscardResultsDialog from "./DiscardResultsDialog.jsx";
 import { buildUrl, buildApiUrl } from "./urls.js";
 import { useFinishes } from "./useVersions.js";
@@ -235,7 +234,6 @@ export default function MosaicDashboard() {
                 <Typography variant="h5">
                     {mosaic.name || `Mosaic ${mosaic_id.slice(0, 8)}`}
                 </Typography>
-                <SharingMenu objectType="mosaic" objectId={mosaic_id} />
                 <ContributorsLine mosaic={mosaic} />
             </Box>
 

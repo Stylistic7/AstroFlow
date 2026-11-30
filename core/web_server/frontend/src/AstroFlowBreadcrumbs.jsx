@@ -21,6 +21,8 @@ import Chevron from './Chevron.jsx';
 import QuarantineToggle from './QuarantineToggle.jsx';
 import ShoppingCartMenu from './ShoppingCartMenu.jsx';
 import SuggestionBadge from './suggestions/SuggestionBadge.jsx';
+import MosaicMembershipToggle from './MosaicMembershipToggle.jsx';
+import SharingMenu from './SharingMenu.jsx';
 import { useFinishes } from './useVersions.js';
 import { filterLabel } from './filters.js';
 
@@ -220,20 +222,20 @@ export default function AstroFlowBreadcrumbs() {
     };
 
     // Determine the deepest (most specific) object for the quarantine toggle.
-    let quarantineObjectType = null;
-    let quarantineObjectId = null;
+    let pageObjectType = null;
+    let pageObjectId = null;
     if (params.calibration_stack_id && calStack) {
-        quarantineObjectType = "stack";
-        quarantineObjectId = params.calibration_stack_id;
+        pageObjectType = "stack";
+        pageObjectId = params.calibration_stack_id;
     } else if (params.stack_id && stack) {
-        quarantineObjectType = "stack";
-        quarantineObjectId = params.stack_id;
+        pageObjectType = "stack";
+        pageObjectId = params.stack_id;
     } else if (params.target_id && target) {
-        quarantineObjectType = "target";
-        quarantineObjectId = params.target_id;
+        pageObjectType = "target";
+        pageObjectId = params.target_id;
     } else if (params.mosaic_id && mosaic) {
-        quarantineObjectType = "mosaic";
-        quarantineObjectId = params.mosaic_id;
+        pageObjectType = "mosaic";
+        pageObjectId = params.mosaic_id;
     }
 
     return (
@@ -373,21 +375,17 @@ export default function AstroFlowBreadcrumbs() {
                     />
                 )}
             </Breadcrumbs>
-            {quarantineObjectType && (<>
-                <ShoppingCartMenu
-                    objectType={quarantineObjectType}
-                    objectId={quarantineObjectId}
-                />
-                <QuarantineToggle
-                    objectType={quarantineObjectType}
-                    objectId={quarantineObjectId}
-                />
-                {(quarantineObjectType === "target" || quarantineObjectType === "mosaic") && (
-                    <SuggestionBadge
-                        objectType={quarantineObjectType}
-                        objectId={quarantineObjectId}
-                    />
-                )}
+            {/* The page's object's actions, once, on this row: every page
+                about a stack, target or mosaic gets the same set, and no
+                page body repeats them. */}
+            {pageObjectType && (<>
+                <ShoppingCartMenu objectType={pageObjectType} objectId={pageObjectId} />
+                <QuarantineToggle objectType={pageObjectType} objectId={pageObjectId} />
+                {pageObjectType === "target" && <MosaicMembershipToggle targetId={pageObjectId} />}
+                {pageObjectType !== "stack" && (<>
+                    <SharingMenu objectType={pageObjectType} objectId={pageObjectId} />
+                    <SuggestionBadge objectType={pageObjectType} objectId={pageObjectId} />
+                </>)}
             </>)}
         </Box>
     );
