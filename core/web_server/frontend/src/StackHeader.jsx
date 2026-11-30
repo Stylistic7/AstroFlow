@@ -64,13 +64,10 @@ const StackHeader = ({
       }}
     >
       <Box sx={{ display: 'flex', alignItems: 'center' }}>
-        {/* Aligned columns that reflow with the width: each pair stays whole
-            and lands in a column, so a narrow window makes more rows, never
-            ragged ones. The grid takes the width the badges leave. */}
-        <Box sx={{
-          flex: 1, minWidth: 0, display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(15em, 1fr))', columnGap: 2, rowGap: 0.5,
-        }}>
+        {/* A dense run of facts: each label-value pair stays whole, a fixed
+            gap separates neighbours, and the run wraps into as many rows as
+            the width the badges leave asks for. */}
+        <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexWrap: 'wrap', columnGap: 3, rowGap: 0.5 }}>
           {catalogDesignations && <MetadataItem label="Catalog" value={catalogDesignations} />}
           {(stack_type === 'stack') && <MetadataItem label="RA" value={ra_to_hms(stack.center[0])} />}
           {(stack_type === 'stack') && <MetadataItem label="Dec" value={dec_to_dms(stack.center[1])} />}
