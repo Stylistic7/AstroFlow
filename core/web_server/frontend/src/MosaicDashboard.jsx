@@ -109,6 +109,7 @@ export function PipelineSection({ objectType, objectId, pipeline, hierarchy, mas
         <Box sx={{ mb: 5 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
                 <Typography variant="h6" sx={{ color: 'primary.main' }}>
+                    <Box component="span" sx={{ color: 'text.secondary', mr: 1 }}>Pipeline:</Box>
                     {pipeline.name}
                 </Typography>
                 <Box sx={{ flexGrow: 1 }} />
