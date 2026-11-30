@@ -63,35 +63,38 @@ const StackHeader = ({
         opacity: isQuarantined(stack_type, stack_id) ? 0.5 : 1,
       }}
     >
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Box>
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 4, rowGap: 1 }}>
-            {catalogDesignations && <MetadataItem label="Catalog" value={catalogDesignations} />}
-            {(stack_type === 'stack') && <MetadataItem label="RA" value={ra_to_hms(stack.center[0])} />}
-            {(stack_type === 'stack') && <MetadataItem label="Dec" value={dec_to_dms(stack.center[1])} />}
-            {(stack_type === 'stack') && stack.focal_length && <MetadataItem label="Focal length" value={`${Math.round(stack.focal_length)} mm`} />}
-            {(stack_type === 'stack') && <MetadataItem label="Scale" value={`${stack.image_scale.toFixed(3)}"/px`} />}
-            {(stack_type === 'stack') && <MetadataItem label="Angle" value={`${(stack.rotation_angle * (180.0 / Math.PI)).toFixed(1)}°`} />}
-            <MetadataItem label="Camera" value={stack.camera} />
-            {stack.camera_id_short && (
-              <MetadataItem
-                label="Camera ID"
-                value={stack.camera_id_short}
-                title={stack.camera_id_hash}
-              />
-            )}
-            {(stack_type === 'stack') && <MetadataItem label="Filter" value={stack.filter} />}
-            {(stack_type === 'calibration_stack') && <MetadataItem label="Exposure" value={format_duration(stack.exposure)} />}
-            <MetadataItem label="Integration" value={format_duration(stack.integration)} />
-            <MetadataItem label="Temp" value={`${stack.mean_temperature.toFixed(1)}°C`} />
-            {report?.pipeline && <MetadataItem label="Software" value={report.pipeline} />}
-            {report?.frames_combined != null && <MetadataItem label="Frames combined" value={report.frame_exposure_seconds ? `${report.frames_combined} × ${format_duration(report.frame_exposure_seconds)}` : `${report.frames_combined}`} />}
-            {report?.noise_estimate != null && <MetadataItem label="Noise" value={report.noise_estimate.toExponential(2)} />}
-            {report?.output_width && report?.output_height && <MetadataItem label="Output size" value={`${report.output_width} × ${report.output_height} px`} />}
-            {report?.date_obs && report?.date_end && <MetadataItem label="Window" value={`${report.date_obs.slice(0, 10)} – ${report.date_end.slice(0, 10)}`} />}
-          </Box>
+      <Box sx={{ display: 'flex', alignItems: 'center' }}>
+        {/* Aligned columns that reflow with the width: each pair stays whole
+            and lands in a column, so a narrow window makes more rows, never
+            ragged ones. The grid takes the width the badges leave. */}
+        <Box sx={{
+          flex: 1, minWidth: 0, display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fill, minmax(15em, 1fr))', columnGap: 2, rowGap: 0.5,
+        }}>
+          {catalogDesignations && <MetadataItem label="Catalog" value={catalogDesignations} />}
+          {(stack_type === 'stack') && <MetadataItem label="RA" value={ra_to_hms(stack.center[0])} />}
+          {(stack_type === 'stack') && <MetadataItem label="Dec" value={dec_to_dms(stack.center[1])} />}
+          {(stack_type === 'stack') && stack.focal_length && <MetadataItem label="Focal length" value={`${Math.round(stack.focal_length)} mm`} />}
+          {(stack_type === 'stack') && <MetadataItem label="Scale" value={`${stack.image_scale.toFixed(3)}"/px`} />}
+          {(stack_type === 'stack') && <MetadataItem label="Angle" value={`${(stack.rotation_angle * (180.0 / Math.PI)).toFixed(1)}°`} />}
+          <MetadataItem label="Camera" value={stack.camera} />
+          {stack.camera_id_short && (
+            <MetadataItem
+              label="Camera ID"
+              value={stack.camera_id_short}
+              title={stack.camera_id_hash}
+            />
+          )}
+          {(stack_type === 'stack') && <MetadataItem label="Filter" value={stack.filter} />}
+          {(stack_type === 'calibration_stack') && <MetadataItem label="Exposure" value={format_duration(stack.exposure)} />}
+          <MetadataItem label="Integration" value={format_duration(stack.integration)} />
+          <MetadataItem label="Temp" value={`${stack.mean_temperature.toFixed(1)}°C`} />
+          {report?.pipeline && <MetadataItem label="Software" value={report.pipeline} />}
+          {report?.frames_combined != null && <MetadataItem label="Frames combined" value={report.frame_exposure_seconds ? `${report.frames_combined} × ${format_duration(report.frame_exposure_seconds)}` : `${report.frames_combined}`} />}
+          {report?.noise_estimate != null && <MetadataItem label="Noise" value={report.noise_estimate.toExponential(2)} />}
+          {report?.output_width && report?.output_height && <MetadataItem label="Output size" value={`${report.output_width} × ${report.output_height} px`} />}
+          {report?.date_obs && report?.date_end && <MetadataItem label="Window" value={`${report.date_obs.slice(0, 10)} – ${report.date_end.slice(0, 10)}`} />}
         </Box>
-        <Box sx={{ flexGrow: 1 }} />
         {stack_type === 'stack' && (
           <DecisionBadge objectType="stack" objectId={stack_id} />
         )}

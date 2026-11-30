@@ -462,8 +462,8 @@ export default function PrimarySearchAppBar() {
   );
 
   return (
-    <Box sx={{ flexGrow: 1 }}>
-      <AppBar position="fixed">
+    <Box>
+      <AppBar position="static">
         <Toolbar>
           <LeftDrawer />
           <img src="/static/images/astroflow_logo_white.png" style={{ height: 30 }} />
