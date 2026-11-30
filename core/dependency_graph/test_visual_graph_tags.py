@@ -86,3 +86,33 @@ def test_a_shared_ancestor_belongs_to_every_object_downstream_of_it():
     stacks = _membership(vg, SLICE_TAGS["stacks"])
     assert stacks[vn[shared]] == {"s1", "s2"}
     assert stacks[vn[int1]] == {"s1"} and stacks[vn[int2]] == {"s2"}
+
+
+def viewbox(*geometries):
+    return geometries
+
+
+def geometry(target, filter):
+    return target
+
+
+def place(mosaic, target, filter, viewbox):
+    return target
+
+
+def test_a_fan_in_does_not_hand_one_panel_the_other_panels_chains():
+    """The mosaic's viewbox is fed by every panel's geometry, and every panel's
+    placement reads the viewbox. The walk up from one panel's placement may
+    cross the viewbox, which carries no target, but must stop at the other
+    panels' geometry: a node that carries another target is that target's."""
+    t1, t2 = _Target("t1", ("s1",)), _Target("t2", ("s2",))
+    m = _Mosaic("m", ("t1", "t2"))
+    g1, g2 = _node(geometry, t1, "H"), _node(geometry, t2, "H")
+    vb = _node(viewbox)
+    p1, p2 = _node(place, m, t1, "H"), _node(place, m, t2, "H")
+    vg = to_visual_graph({vb: [g1, g2], p1: [vb], p2: [vb]})
+    vn = {v.canonical: v for v in vg}
+    targets = _membership(vg, SLICE_TAGS["targets"])
+    assert targets[vn[p1]] == {"t1"} and targets[vn[g1]] == {"t1"}
+    assert targets[vn[vb]] == {"t1", "t2"}, "the viewbox feeds both placements"
+    assert targets[vn[g2]] == {"t2"}, "t1's walk crossed the viewbox but stopped at t2's geometry"

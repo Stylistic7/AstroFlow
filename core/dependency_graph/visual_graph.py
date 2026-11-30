@@ -251,13 +251,17 @@ SLICE_TAGS: dict[str, Callable[[Node], str | None]] = {
 
 
 def _membership(vg: VisualGraph, key_of: Callable[[Node], str | None]) -> dict[VisualNode, set[str]]:
-    """Per VisualNode, the keys whose ancestor closure reaches that node:
-    `key_of(node)` names the key a node carries itself (a filter, a target,
-    a stack), and every node upstream of a carrier belongs to that key too.
-    An empty set means no carrier lies downstream of the node."""
+    """Per VisualNode, the keys whose work the node is part of: `key_of(node)`
+    names the key a node carries itself (a filter, a target, a stack), and
+    the walk upstream from each carrier tags what feeds it. The walk does
+    not enter a node that carries another key of the same kind: that node
+    and what feeds it are the other key's own work, however the graph joins
+    them later. A mosaic's viewbox, say, is fed by every panel's geometry,
+    so without the boundary one panel's placement would claim all the
+    others' chains. An empty set means no carrier lies downstream."""
+    own: dict[VisualNode, str | None] = {vn: key_of(vn.canonical) for vn in vg}
     sinks_by_key: dict[str, list[VisualNode]] = {}
-    for vn in vg:
-        k = key_of(vn.canonical)
+    for vn, k in own.items():
         if k is not None:
             sinks_by_key.setdefault(k, []).append(vn)
     membership: dict[VisualNode, set[str]] = {vn: set() for vn in vg}
@@ -271,7 +275,8 @@ def _membership(vg: VisualGraph, key_of: Callable[[Node], str | None]) -> dict[V
             seen.add(vn)
             membership.setdefault(vn, set()).add(key)
             for dep in vg.get(vn, []):
-                stack.append(dep)
+                if own.get(dep) in (None, key):
+                    stack.append(dep)
     return membership
 
 
