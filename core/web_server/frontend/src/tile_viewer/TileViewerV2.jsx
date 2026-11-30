@@ -420,28 +420,29 @@ export default function TileViewerV2({
     viewportRef.current = viewport;
 
     function navigateForPoly(poly, e) {
+        const go = (url) => (e.metaKey || e.ctrlKey ? window.open(url, '_blank') : navigate(url));
         const dest = params.mosaic_id
             ? [{ type: 'mosaic', id: params.mosaic_id }]
             : [];
-        // A single-channel finish drills into the target's stack of the
-        // SAME role; a composite lands on the target page.
         const role = meta?.role;
         if (poly.type === 'stack' && poly.target_id) {
             dest.push({ type: 'target', id: poly.target_id });
             dest.push({ type: 'stack', id: poly.stable_hash });
-        } else if (poly.type === 'target' && role && targets?.[poly.stable_hash]) {
+        } else if (poly.type === 'target') {
             dest.push({ type: 'target', id: poly.stable_hash });
-            const target = targets[poly.stable_hash];
-            const stackId = target.stack_ids?.find((s) => stacks?.[s]?.role === role);
-            if (stackId) dest.push({ type: 'stack', id: stackId });
+            // A single-channel finish drills into the target's stack of the
+            // SAME role and keeps the view: the same pipeline's same channel,
+            // one level down. A composite has no one stack to go to, and
+            // neither has a channel the panel was never shot in: those land
+            // on the target's own page, with no view carried along.
+            const stackId = role && targets?.[poly.stable_hash]?.stack_ids
+                ?.find((s) => stacks?.[s]?.role === role);
+            if (!stackId) return go(buildUrl({ hierarchy: dest }));
+            dest.push({ type: 'stack', id: stackId });
         } else {
             dest.push({ type: poly.type, id: poly.stable_hash });
         }
-        // The view rides along; the destination page swaps in its own
-        // pipeline's first finish when it doesn't list this one.
-        const url = buildUrl({ hierarchy: dest, view });
-        if (e.metaKey || e.ctrlKey) window.open(url, '_blank');
-        else navigate(url);
+        go(buildUrl({ hierarchy: dest, view }));
     }
 
     // Push the over-zoom toggle into the viewport state. If the user
