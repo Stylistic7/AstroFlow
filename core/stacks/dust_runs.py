@@ -90,6 +90,17 @@ class DustEpochs:
             return None
         return self.model_of_run[max(set(runs), key=runs.count)]
 
+    def models_of_runs(self, stack, carried: set[str]) -> dict[str, str]:
+        """Run hash -> the hash of its epoch's model, for the runs whose model
+        is among `carried` (the models the stack received as inputs, so in
+        its key); a run whose epoch the stack does not carry is left out."""
+        out = {}
+        for run_hash, run in stack.contents.items():
+            model = self.model_for(run.frames)
+            if model is not None and model.content_hash in carried:
+                out[run_hash] = model.content_hash
+        return out
+
 
 # ------------------------------------------------------------------ rigs
 @dataclass(frozen=True)

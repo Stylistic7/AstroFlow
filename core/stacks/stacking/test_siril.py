@@ -140,3 +140,24 @@ def test_a_single_frame_run_is_calibrated_alone():
     script = _calibration_script(_Stack({"r": run}), {"d1": dark}, tmp)
     assert f"calibrate_single r0_00001.fit -dark={tmp}/r0_dark.fit -prefix=pp_" in script
     assert "link" not in script and (tmp / "proc" / "r0_00001.fit").resolve() == (tmp / "only.fit").resolve()
+
+
+def test_a_run_in_a_mote_epoch_calibrates_with_its_flat_variant():
+    """`model_of_run` names the dust-mote model a run's epoch has; that run
+    takes the flat variant `"<flat id>:<model hash>"` (the scaled flat times
+    the model's shadows, `with_scaled_flats`) and every other run the plain
+    scaled flat."""
+    tmp = Path(tempfile.mkdtemp(prefix="sirtest"))
+    (tmp / "proc").mkdir()
+    lights = tmp / "lights"; lights.mkdir()
+    library = tmp / "lib"; library.mkdir()
+    dark, flat, variant = _fits(library / "dark.fits"), _fits(library / "flat.fits"), _fits(library / "flat_m1.fits")
+    deps = {"dark": StackIdDependency("d1"), "flat": StackIdDependency("f1")}
+    run0 = _Run({str(k): _Meta(_fits(lights / f"a{k}.fit")) for k in range(2)}, dict(deps))
+    run1 = _Run({str(k): _Meta(_fits(lights / f"b{k}.fit")) for k in range(2)}, dict(deps))
+    script = _calibration_script(_Stack({"r0": run0, "r1": run1}),
+                                 {"d1": dark, "f1": flat, "f1:m1": variant}, tmp, {"r0": "m1"})
+    assert f"calibrate r0 -dark={tmp}/r0_dark.fit -flat={tmp}/r0_flat.fit -prefix=pp_" in script
+    assert f"calibrate r1 -dark={tmp}/r1_dark.fit -flat={tmp}/r1_flat.fit -prefix=pp_" in script
+    assert (tmp / "r0_flat.fit").resolve() == variant.resolve()      # the epoch's variant
+    assert (tmp / "r1_flat.fit").resolve() == flat.resolve()         # the plain scaled flat

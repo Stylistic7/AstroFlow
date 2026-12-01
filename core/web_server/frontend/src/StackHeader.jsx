@@ -91,6 +91,18 @@ const StackHeader = ({
           {report?.noise_estimate != null && <MetadataItem label="Noise" value={report.noise_estimate.toExponential(2)} />}
           {report?.output_width && report?.output_height && <MetadataItem label="Output size" value={`${report.output_width} × ${report.output_height} px`} />}
           {report?.date_obs && report?.date_end && <MetadataItem label="Window" value={`${report.date_obs.slice(0, 10)} – ${report.date_end.slice(0, 10)}`} />}
+          {/* The dust record the master carries (products/audit.py): the runs
+              whose flat had the epoch's mote shadows folded in. The sidecar's
+              "dust" section says why each other run got none. */}
+          {report?.dust_runs != null && (
+            <MetadataItem
+              label="Dust motes"
+              value={report.dust_models ? `${report.dust_runs} runs corrected` : 'not corrected'}
+              title={report.dust_models
+                ? `${report.dust_models} mote model${report.dust_models === 1 ? '' : 's'} folded into the night-sky flat`
+                : 'no mote model among the stacking inputs; the master\'s sidecar says why per run'}
+            />
+          )}
         </Box>
         {stack_type === 'stack' && (
           <DecisionBadge objectType="stack" objectId={stack_id} />

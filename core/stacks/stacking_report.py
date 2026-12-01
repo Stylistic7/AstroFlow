@@ -19,6 +19,7 @@ from typing import Optional
 
 from file_io.generic import read_header
 from file_io.xisf_file_io import read_xisf_total_exposure_time
+from products.audit import MODELS_CARD, RUNS_CARD
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,13 @@ class StackingReport:
     # Output pixel dimensions of the master (post-crop, post-register).
     output_width: Optional[int]
     output_height: Optional[int]
+
+    # The dust-mote record the publish wrap stamps (`products.audit`): how
+    # many mote models the stacker carried, and the runs calibrated with one
+    # over the runs in the stack ("3/4"). None on a master made before the
+    # record existed.
+    dust_models: Optional[int] = None
+    dust_runs: Optional[str] = None
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -119,4 +127,6 @@ def read_stacking_report(master_path: Path | str) -> StackingReport:
         date_end=str(header["DATE-END"]) if header.get("DATE-END") else None,
         output_width=_safe_int(header.get("NAXIS1")),
         output_height=_safe_int(header.get("NAXIS2")),
+        dust_models=_safe_int(header.get(MODELS_CARD)),
+        dust_runs=str(header[RUNS_CARD]) if header.get(RUNS_CARD) else None,
     )

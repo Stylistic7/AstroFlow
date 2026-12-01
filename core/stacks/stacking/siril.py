@@ -150,13 +150,7 @@ def _models_of_runs(stack: BaseStack, config: ProcessingConfig, models: list) ->
     Only models that arrived as arguments count (they are in the key); a run
     whose epoch the stack does not carry is calibrated without motes."""
     table = config.get_dust_epochs()
-    carried = {m.content_hash for m in models}
-    out = {}
-    for run_hash, run in stack.contents.items():
-        model = table.model_for(run.frames) if table is not None else None
-        if model is not None and model.content_hash in carried:
-            out[run_hash] = model.content_hash
-    return out
+    return table.models_of_runs(stack, {m.content_hash for m in models}) if table is not None else {}
 
 
 def _frame_of(path: Path, run) -> "ImageMetadata | None":

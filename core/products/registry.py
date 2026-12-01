@@ -287,10 +287,13 @@ def _publish(out: Path, final: Path, result, call_hash: str, image_type,
     not (`_make_tile_pyramid` logs and swallows its own failures)."""
     from file_io.sidecar import update_sidecar
     from mosaics.canvas_stamp import SECTION as CANVAS, canvas_for_call
+    from products.audit import SECTION as DUST_SECTION, dust_cards
     from previews.create_tile_pyramid import pyramid_path_for
     payload = out
+    audit = _dust_audit(args)
+    cards = {**dust_cards(audit), **result.header} if audit else result.header
     try:
-        _stamp_header(out, call_hash, image_type, args, result.header, stamp)
+        _stamp_header(out, call_hash, image_type, args, cards, stamp)
         if makes_tiff and _pyramid_is_the_payload(out):
             # THE PYRAMID IS THE PAYLOAD (2026-08-17): a pyramidal TIFF's page 0
             # is bit-identical to the planar master, so storing both wasted
@@ -303,6 +306,8 @@ def _publish(out: Path, final: Path, result, call_hash: str, image_type,
             _make_tile_pyramid(out, dest=pyramid_path_for(final))
     finally:
         sections = dict(result.sections)
+        if audit:
+            sections[DUST_SECTION] = audit
         canvas = canvas_for_call(args, kwargs)
         if canvas is not None:
             sections[CANVAS] = canvas
@@ -316,6 +321,17 @@ def _publish(out: Path, final: Path, result, call_hash: str, image_type,
             root["astroflow"].update(sections)
         update_sidecar(final, _record)
         os.replace(payload, final)
+
+
+def _dust_audit(args: tuple) -> "dict | None":
+    """The light master's dust record (`products.audit`), or None: a record
+    that cannot be made is logged, never allowed to lose the master."""
+    from products.audit import dust_audit
+    try:
+        return dust_audit(args)
+    except Exception as e:                       # noqa: BLE001 — the master is the product
+        log.warning("Dust record not written", error=repr(e))
+        return None
 
 
 def _primary_stable_hash(args: tuple) -> "str | None":

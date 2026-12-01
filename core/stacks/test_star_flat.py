@@ -477,3 +477,29 @@ def test_a_group_with_no_photometry_builds_a_flat_of_ones(tmp_path):
     assert q["good"] is False and q["n_subs"] == 0 and "no member sub" in q["reason"]
     img = np.asarray(read_image(tmp_path / "flat.xisf"), np.float64).squeeze()
     assert img.shape == (H, W) and np.allclose(img, np.median(img))   # featureless
+
+
+def test_a_mote_model_adds_a_flat_variant_carrying_its_shadows(tmp_path):
+    """`with_scaled_flats` writes, beside the scaled flat, one variant per
+    dust-mote model — the scaled flat times the model's shadow map, filed
+    under `"<flat id>:<model hash>"` and stamped DUSTMDL — for the runs of
+    that epoch (`stacks.stacking.siril._calibration_script`). The plain
+    scaled flat stays mote-free for every other run."""
+    from stacks.dust_epochs import Mote, MoteModel
+    from stacks.star_flat import FlatGain
+    from stacks.star_flat_gain import with_scaled_flats
+    from stacks.starflat import write_master_flat
+    h, w = 400, 600
+    flat_id = "f" * 16
+    flat_path = tmp_path / "flat.xisf"
+    write_master_flat(np.ones((h, w), np.float32), flat_path, {"IMAGETYP": "Master Flat", "STBLHASH": flat_id})
+    model = MoteModel.of([Mote(300.0, 200.0, 48.0, (0.2, 0.2, 0.1, 0.05, 0.0))], epoch="rig/O:1", final=True, error=0.0)
+    scratch = tmp_path / "scratch"; scratch.mkdir()
+    by_id = with_scaled_flats({flat_id: flat_path}, [FlatGain(k=1.0, flat_id=flat_id, fit_json="{}")], scratch, [model])
+    plain, variant = by_id[flat_id], by_id[f"{flat_id}:{model.content_hash}"]
+    assert variant != plain and variant.parent == scratch
+    assert str(read_header(variant)["DUSTMDL"]) == model.content_hash and "DUSTMDL" not in read_header(plain)
+    p, v = np.asarray(read_image(plain)).squeeze(), np.asarray(read_image(variant)).squeeze()
+    p, v = p / np.median(p), v / np.median(v)          # the writer's level; a mote does not move the median
+    assert abs(p[200, 300] - 1.0) < 1e-6 and abs(v[200, 300] - 0.8) < 0.02    # the mote's core shadow
+    assert abs(v[200, 400] - 1.0) < 1e-6 and abs(v[100, 300] - 1.0) < 1e-6    # nothing beyond its extent
