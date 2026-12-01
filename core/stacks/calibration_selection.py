@@ -188,11 +188,12 @@ def calibrate(
     Returns the masters for `stack`'s OWN dependencies (sorted id order)
     — the exact set `_run_wbpp_stacking` will match by STBLHASH — with a
     `FlatGain` after each star / night-sky flat (it names its flat by
-    STBLHASH; the stacker scales that flat in its own scratch), then the
-    distinct dust-mote models of the stack's runs (`stacks/dust_epochs.py`)
-    when a night-sky flat is in play (`carries_motes`): the stacker multiplies each run's
-    model into its scaled flat. Only models WITH motes travel, so a stack in
-    a mote-free epoch, or on a real flat, keeps the key it had. `integrate`
+    STBLHASH; the stacker scales that flat in its own scratch), then, when a
+    night-sky flat is in play (`carries_motes`), one dust-mote model per run
+    whose epoch has motes: the epoch's motes with their shadows read off that
+    run's own subs at full resolution (`stacks/dust_refine.py`); the stacker
+    multiplies each run's model into its scaled flat. A stack in a mote-free
+    epoch, or on a real flat, keeps the key it had. `integrate`
     builds the bias, dark and flat masters: a pipeline passes its own
     stacker so its masters never involve another one."""
     steps, top_ids = calibration_plan(stack, config)
@@ -211,9 +212,12 @@ def calibrate(
             out.append(gain)
     table = config.get_dust_epochs()
     if table is not None and carries_motes([cal_stacks[i] for i in top_ids]):
-        models = {m.content_hash: m for run in stack.contents.values()
-                  if (m := table.model_for(run.frames)) is not None and m.motes}
-        out += [models[k] for k in sorted(models)]
+        from stacks.dust_refine import refine_run_motes
+        for run_hash in sorted(stack.contents, key=str):       # the order folds into the key
+            run = stack.contents[run_hash]
+            model = table.model_for(run.frames)
+            if model is not None and model.motes:
+                out.append(refine_run_motes(run, model))
     return out
 
 

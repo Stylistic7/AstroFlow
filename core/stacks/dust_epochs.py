@@ -61,11 +61,14 @@ TRAILING = 10            # a landing is also sought on the newest pointings alon
 @dataclass(frozen=True)
 class Mote:
     """One mote: centre and extent in full-res px, and its shadow as the dip
-    (1 - S) per STEP blocks of radius from the centre, 0 beyond the extent."""
+    (1 - S) per `step` px of radius from the centre, 0 beyond the extent.
+    The fold's motes are read off block maps, STEP blocks per sample; a
+    run's refined motes (`stacks.dust_refine`) are read at 1 px."""
     x: float
     y: float
     extent: float
     profile: tuple[float, ...]
+    step: float = 4.0
 
     @property
     def depth(self) -> float:
@@ -75,7 +78,7 @@ class Mote:
         """Half-depth radius, px — the disc a run is scored over."""
         half = self.depth / 2
         i = next((i for i, p in enumerate(self.profile) if p < half), len(self.profile))
-        return max(i * STEP, 1.0) * block
+        return max(i * self.step, float(block))
 
 
 @dataclass(frozen=True)
@@ -88,15 +91,16 @@ class MoteModel:
     final: bool = False
     error: float | None = None
     content_hash: str = ""
+    run: str = ""            # the run whose subs refined these profiles (`stacks.dust_refine`); "" = the epoch's own
 
     @classmethod
-    def of(cls, motes, *, epoch: str = "", final: bool = False, error: float | None = None) -> "MoteModel":
+    def of(cls, motes, *, epoch: str = "", final: bool = False, error: float | None = None, run: str = "") -> "MoteModel":
         motes = tuple(sorted(motes, key=lambda m: (m.y, m.x)))
-        return cls(motes, epoch, final, error, hash_list([astuple(m) for m in motes]) if motes else "none")
+        return cls(motes, epoch, final, error, hash_list([astuple(m) for m in motes]) if motes else "none", run)
 
     def summary(self) -> dict:
-        return {"epoch": self.epoch, "final": self.final, "error": self.error, "hash": self.content_hash,
-                "motes": [{"x": m.x, "y": m.y, "extent": m.extent, "depth": round(m.depth, 4)} for m in self.motes]}
+        return {"epoch": self.epoch, "final": self.final, "error": self.error, "hash": self.content_hash, "run": self.run,
+                "motes": [{"x": m.x, "y": m.y, "extent": m.extent, "depth": round(m.depth, 4), "step": m.step} for m in self.motes]}
 
 
 @dataclass
@@ -172,7 +176,8 @@ def _quantized(cx: float, cy: float, ext: float, prof: np.ndarray, block: int) -
     return Mote(x=round(cx * block / POS_QUANTUM) * POS_QUANTUM,
                 y=round(cy * block / POS_QUANTUM) * POS_QUANTUM,
                 extent=float(max(1, round(ext)) * block),
-                profile=tuple(float(round(v / QUANTUM) * QUANTUM) for v in p))
+                profile=tuple(float(round(v / QUANTUM) * QUANTUM) for v in p),
+                step=STEP * block)
 
 
 def _split_error(odd: np.ndarray, even: np.ndarray, mote: Mote, block: int) -> float:
@@ -427,7 +432,7 @@ def render_motes(model: MoteModel, shape: tuple[int, int], block: int) -> np.nda
         if y1 <= y0 or x1 <= x0:
             continue
         yy, xx = np.mgrid[y0:y1, x0:x1]
-        d = np.sqrt((xx - m.x) ** 2 + (yy - m.y) ** 2) / (STEP * block)
+        d = np.sqrt((xx - m.x) ** 2 + (yy - m.y) ** 2) / m.step
         p = np.interp(d, np.arange(len(m.profile)), m.profile, right=0.0)
         out[y0:y1, x0:x1] *= np.maximum(1.0 - p, MIN_SHADOW).astype(np.float32)
     return out

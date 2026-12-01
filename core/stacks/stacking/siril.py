@@ -146,11 +146,11 @@ def _calibration_script(stack: BaseStack, cal_by_id: dict[str, Path], tmp: Path,
 
 
 def _models_of_runs(stack: BaseStack, config: ProcessingConfig, models: list) -> dict[str, str]:
-    """Run hash -> the hash of the carried dust-mote model its epoch has.
-    Only models that arrived as arguments count (they are in the key); a run
-    whose epoch the stack does not carry is calibrated without motes."""
-    table = config.get_dust_epochs()
-    return table.models_of_runs(stack, {m.content_hash for m in models}) if table is not None else {}
+    """Run hash -> the hash of the mote model refined for that run among
+    the stack's inputs (`stacks.dust_runs.models_of_runs`): the flat variant
+    it is calibrated with. A run none was made for takes the flat as scaled."""
+    from stacks.dust_runs import models_of_runs
+    return models_of_runs(stack, models)
 
 
 def _frame_of(path: Path, run) -> "ImageMetadata | None":

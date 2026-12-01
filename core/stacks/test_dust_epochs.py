@@ -185,3 +185,13 @@ def test_absent_at_two_pointings_ends_the_epoch_at_the_first():
     epochs = fold("sys", runs, BLOCK)
     assert [e.start for e in epochs] == [0, 6]
     assert _at(epochs[1].model, 600, 400) is None and _at(epochs[1].model, 1300, 900) is not None
+
+
+def test_a_refined_profile_renders_at_its_own_step():
+    """A run's refined mote samples its dip per pixel (`stacks.dust_refine`):
+    the rendered shadow follows those samples, not the fold's 4 px grid."""
+    prof = tuple(0.2 if r < 10 else 0.2 * (20 - r) / 10 for r in range(21))
+    fine = MoteModel.of((Mote(100.0, 80.0, 20.0, prof, step=1.0),))
+    M = render_motes(fine, (160, 200), BLOCK)
+    assert abs(float(M[80, 100]) - 0.8) < 1e-6 and abs(float(M[80, 115]) - 0.9) < 1e-6 and float(M[80, 125]) == 1.0
+    assert fine.motes[0].radius(BLOCK) == 16.0            # the half-depth radius in px: the first sample under 0.1

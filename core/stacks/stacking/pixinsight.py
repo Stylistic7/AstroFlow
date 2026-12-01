@@ -299,13 +299,16 @@ def _run_wbpp_stacking(
         log.debug("Using temporary directory", tmp_dir=tmp_dir)
         # A star / night-sky flat comes with this stack's gain: its scaled
         # copy lives in the scratch and goes with it.
-        cal_master_by_id = with_scaled_flats(cal_master_by_id, gains, tmp_dir, models[:1] if len(models) == 1 else ())
-        if len(models) == 1:
-            # WBPP attaches one flat per filter group by keyword, so one
-            # epoch's mote map is applied whole; a stack spanning epochs
-            # is calibrated without motes (Siril calibrates run by run).
+        # WBPP attaches one flat per filter group by keyword, so one mote
+        # map is applied whole: the first run's, when every run saw the same
+        # epoch's dust (their refined shadows differ only at the edge); a
+        # stack spanning epochs is calibrated without motes (Siril
+        # calibrates run by run).
+        chosen = models[:1] if len({m.epoch for m in models}) == 1 else []
+        cal_master_by_id = with_scaled_flats(cal_master_by_id, gains, tmp_dir, chosen)
+        if chosen:
             for g in gains:
-                cal_master_by_id[g.flat_id] = cal_master_by_id[f"{g.flat_id}:{models[0].content_hash}"]
+                cal_master_by_id[g.flat_id] = cal_master_by_id[f"{g.flat_id}:{chosen[0].content_hash}"]
         elif models:
             from concerns import warn
             warn("Dust motes not corrected: the stack spans several dust epochs",

@@ -90,16 +90,15 @@ class DustEpochs:
             return None
         return self.model_of_run[max(set(runs), key=runs.count)]
 
-    def models_of_runs(self, stack, carried: set[str]) -> dict[str, str]:
-        """Run hash -> the hash of its epoch's model, for the runs whose model
-        is among `carried` (the models the stack received as inputs, so in
-        its key); a run whose epoch the stack does not carry is left out."""
-        out = {}
-        for run_hash, run in stack.contents.items():
-            model = self.model_for(run.frames)
-            if model is not None and model.content_hash in carried:
-                out[run_hash] = model.content_hash
-        return out
+
+
+def models_of_runs(stack, models) -> dict[str, str]:
+    """Run hash -> the hash of the mote model refined for that run
+    (`stacks.dust_refine.refine_run_motes`, `MoteModel.run`), from the models
+    the stack received as inputs (so in its key); a run none was made for is
+    left out and takes the flat as scaled."""
+    by_run = {m.run: m.content_hash for m in models if m.run}
+    return {run_hash: by_run[run.content_hash] for run_hash, run in stack.contents.items() if run.content_hash in by_run}
 
 
 # ------------------------------------------------------------------ rigs
@@ -232,7 +231,7 @@ def dust_epochs(system: str, rig: Rig, filt: str, runs: tuple, *maps: ImageMetad
     run_maps = [RunMap(run=r.content_hash, date=_utc(r.oldest_date), centre=tuple(float(c) for c in r.center),
                        n_subs=len(r.frames), map=np.asarray(read_image(Path(m.filename)), np.float32).squeeze())
                 for r, m in zip(runs, maps)]
-    epochs = fold(system, run_maps, BLOCK)
+    epochs = fold(system, run_maps, block=BLOCK)      # re-keyed 2026-12-01: Mote gained `step`, MoteModel `run`
     model_of_run = {runs[i].content_hash: e.model for e in epochs for i in e.runs}
     run_of_frame = {fr: r.content_hash for r in runs for fr in r.frames}
     report = _report(system, rig, filt, runs, epochs)

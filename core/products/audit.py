@@ -1,6 +1,7 @@
 """The dust-mote record a light master carries, for the audit: the mote
-models its producer was handed (`stacks.calibration_selection.calibrate`) and
-the model each run resolved to, or why a run got none. The publish wrap
+models its producer was handed (`stacks.calibration_selection.calibrate`:
+one per run, the epoch's motes with that run's own shadows) and the model
+each run was calibrated with, or why a run got none. The publish wrap
 (`products.registry.makes_image_wrap`) writes it from the producer's
 ARGUMENTS, so the stackers' bodies and their cache keys stay as they are:
 the sidecar section lists everything, two header cards give the glance."""
@@ -21,7 +22,7 @@ def dust_audit(args: tuple) -> dict | None:
     if stack is None or config is None:
         return None
     models = [a for a in args if isinstance(a, MoteModel)]
-    carried = {m.content_hash for m in models}
+    refined = {m.run: m for m in models if m.run}
     table = config.get_dust_epochs()
     cal_stacks = config.get_calibration_stacks() or {}
     runs = {}
@@ -33,11 +34,12 @@ def dust_audit(args: tuple) -> dict | None:
         else:
             flat_kind = "external" if dep is not None else None
         model = table.model_for(run.frames) if table is not None else None
+        mine = refined.get(run.content_hash)
         entry = {"flat": flat_id, "flat_kind": flat_kind, "model": None}
         # Only a night-sky flat has a variant with the shadows folded in
         # (`with_scaled_flats`); a run on any other flat takes it as is.
-        if flat_kind == "sky" and model is not None and model.motes and model.content_hash in carried:
-            entry["model"] = model.content_hash
+        if flat_kind == "sky" and mine is not None and mine.motes:
+            entry["model"] = mine.content_hash
         else:
             entry["why"] = _why(flat_kind, model)
         runs[str(run_hash)] = entry
@@ -58,7 +60,7 @@ def _why(flat_kind, model) -> str:
         return "the run has no dust map"
     if not model.motes:
         return "the epoch has no motes"
-    return "the model is not among the stack's inputs (a star flat in its plan)"
+    return "no model refined for the run among the stack's inputs (a star flat in its plan)"
 
 
 def dust_cards(audit: dict) -> dict:
