@@ -22,6 +22,7 @@ from stacks.run import Run
 log = structlog.get_logger()
 
 MAX_SUBS = 48        # subs read per run, evenly spaced over the night: their median reads a 1 px annulus to ~0.1 % of the sky
+MIN_SUBS = 4         # fewer cannot median their stars out or read a core to half a percent: the epoch's shadow stays
 MARGIN = 2.5         # the cutout reaches this many extents from the centre ...
 MIN_HALF = 160       # ... and at least this many px, so the sky beyond the shadow is well sampled
 FAR = 1.3            # the sky reference is the smooth of what lies beyond this many extents
@@ -114,10 +115,14 @@ def refine_motes(frames: list, model: MoteModel, run: str = "", max_subs: int = 
     """`model`'s motes with their shadows read off `frames` — `(path,
     header)` pairs of one run's subs, pedestal removed as the maps do — at
     full resolution: the run's own model. A mote keeps the epoch's shadow
-    when the run cannot read it: a dip under MIN_DEPTH or off the epoch's by
-    more than a factor of two (noise, not dust), a shadow that never ends
-    inside the cutout, or a centre too close to the frame's edge."""
+    when the run cannot read it: fewer than MIN_SUBS subs, a dip under
+    MIN_DEPTH or off the epoch's by more than a factor of two (noise, not
+    dust), a shadow that never ends inside the cutout, or a centre too close
+    to the frame's edge."""
     frames = sorted(frames, key=lambda f: str(f[0]))
+    if len(frames) < MIN_SUBS:
+        log.info("dust motes kept: too few subs to refine", run=run[:8], subs=len(frames))
+        return MoteModel.of(model.motes, epoch=model.epoch, final=model.final, error=model.error, run=run)
     if len(frames) > max_subs:
         frames = [frames[i] for i in np.round(np.linspace(0, len(frames) - 1, max_subs)).astype(int)]
     first = frames[0][1]

@@ -75,3 +75,12 @@ def test_a_mote_that_cannot_be_read_keeps_the_epochs_shadow(tmp_path):
     model = MoteModel.of((faint, edge), epoch="rig/O:1")
     refined = refine_motes(frames, model, run="run-2")
     assert refined.motes == model.motes and refined.run == "run-2"
+
+
+def test_too_few_subs_keep_the_epochs_shadow(tmp_path):
+    """One, two or three subs cannot median their stars out or read a core
+    to half a percent: the run takes the epoch's shadows unchanged."""
+    frames = _subs(tmp_path, n=3)
+    coarse = _coarse_model()
+    refined = refine_motes(frames, coarse, run="run-3")
+    assert refined.motes == coarse.motes and refined.run == "run-3" and refined.epoch == coarse.epoch
