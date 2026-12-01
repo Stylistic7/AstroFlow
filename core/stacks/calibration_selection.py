@@ -212,12 +212,12 @@ def calibrate(
             out.append(gain)
     table = config.get_dust_epochs()
     if table is not None and carries_motes([cal_stacks[i] for i in top_ids]):
-        from stacks.dust_refine import refine_run_motes
+        from stacks.dust_refine import EDGE, MAX_SUBS, MIN_SUBS, STAR_SIGMA, refine_run_motes
         for run_hash in sorted(stack.contents, key=str):       # the order folds into the key
             run = stack.contents[run_hash]
             model = table.model_for(run.frames)
             if model is not None and model.motes:
-                out.append(refine_run_motes(run, model))
+                out.append(refine_run_motes(run, model, MIN_SUBS, MAX_SUBS, STAR_SIGMA, EDGE))
     return out
 
 

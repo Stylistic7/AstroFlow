@@ -95,3 +95,12 @@ def test_too_few_subs_keep_the_epochs_shadow(tmp_path):
     coarse = _coarse_model()
     refined = refine_motes(frames, coarse, run="run-3")
     assert refined.motes == coarse.motes and refined.run == "run-3" and refined.epoch == coarse.epoch
+
+
+def test_the_thresholds_are_arguments_of_the_node():
+    """A changed gate or rule must move the node's key, and only its
+    arguments do: `calibrate` passes the module's constants in."""
+    import inspect
+    from stacks.dust_refine import refine_run_motes
+    params = list(inspect.signature(refine_run_motes).parameters)
+    assert params == ["run", "model", "min_subs", "max_subs", "star_sigma", "edge"]
