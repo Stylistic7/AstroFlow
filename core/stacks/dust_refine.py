@@ -15,8 +15,8 @@ from astropy.io import fits
 from scipy import ndimage
 
 from decorators import node
-from stacks.dust_epochs import MIN_DEPTH, QUANTUM, Mote, MoteModel
-from stacks.dust_runs import PEDESTAL_PER_OFFSET
+from stacks.dust_epochs import MIN_DEPTH, QUANTUM, TOLERANCE, Mote, MoteModel
+from stacks.dust_runs import BLOCK, PEDESTAL_PER_OFFSET
 from stacks.run import Run
 
 log = structlog.get_logger()
@@ -30,6 +30,18 @@ POS_QUANTUM = 0.25   # px: a refined centre is rounded to this, an extent to 1 p
 SETTLE = 8           # px of radius over which the dip must stay under 2 % of the core for the shadow to have ended
 STAR_SIGMA = 4.0     # a pixel this many noise sigmas above the sky reference is a star: masked. A ratio, as the
                      # block maps use, would clip the bright half of a sub's 6 % per-pixel noise and bias the median
+EDGE = 0.25          # a shadow's edge spans about this fraction of its extent
+
+
+def worth_refining(m: Mote) -> bool:
+    """Whether the fold's block sampling can miss `m`'s edge by more than
+    TOLERANCE: a block across an edge of depth / (EDGE x extent) per pixel.
+    A sharp mote (19 % over 48 px) misses by 12 % and must be read per run;
+    a soft one (1 % over 300 px) by 0.1 %, and there the pooled epoch
+    profile, from every night, beats a single run's noisy read of a
+    low-contrast shadow (first pass, 2026-12-01: soft motes refined to 0.7-1.6x
+    the epoch's depth)."""
+    return m.extent > 0 and m.depth * BLOCK / (EDGE * m.extent) >= TOLERANCE
 
 
 def _cutout(path, y0: int, y1: int, x0: int, x1: int) -> np.ndarray:
@@ -114,11 +126,11 @@ def radial(s: np.ndarray, cx: float, cy: float, extent: float) -> tuple[np.ndarr
 def refine_motes(frames: list, model: MoteModel, run: str = "", max_subs: int = MAX_SUBS) -> MoteModel:
     """`model`'s motes with their shadows read off `frames` — `(path,
     header)` pairs of one run's subs, pedestal removed as the maps do — at
-    full resolution: the run's own model. A mote keeps the epoch's shadow
-    when the run cannot read it: fewer than MIN_SUBS subs, a dip under
-    MIN_DEPTH or off the epoch's by more than a factor of two (noise, not
-    dust), a shadow that never ends inside the cutout, or a centre too close
-    to the frame's edge."""
+    full resolution: the run's own model. A soft mote keeps the epoch's
+    shadow (`worth_refining`), and so does one the run cannot read: fewer
+    than MIN_SUBS subs, a dip under MIN_DEPTH or off the epoch's by more than
+    a factor of two (noise, not dust), a shadow that never ends inside the
+    cutout, or a centre too close to the frame's edge."""
     frames = sorted(frames, key=lambda f: str(f[0]))
     if len(frames) < MIN_SUBS:
         log.info("dust motes kept: too few subs to refine", run=run[:8], subs=len(frames))
@@ -129,6 +141,10 @@ def refine_motes(frames: list, model: MoteModel, run: str = "", max_subs: int = 
     height, width = int(first["NAXIS2"]), int(first["NAXIS1"])
     motes, record = [], []
     for m in model.motes:
+        if not worth_refining(m):
+            motes.append(m)
+            record.append({"x": m.x, "y": m.y, "epoch_depth": round(m.depth, 4), "extent": m.extent, "kept_epoch": True, "soft": True})
+            continue
         half = int(max(MARGIN * m.extent, MIN_HALF))
         x0, x1 = max(0, int(m.x) - half), min(width, int(m.x) + half)
         y0, y1 = max(0, int(m.y) - half), min(height, int(m.y) + half)

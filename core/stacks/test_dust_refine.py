@@ -77,6 +77,17 @@ def test_a_mote_that_cannot_be_read_keeps_the_epochs_shadow(tmp_path):
     assert refined.motes == model.motes and refined.run == "run-2"
 
 
+def test_a_soft_mote_keeps_the_epochs_shadow():
+    """The fold's block sampling cannot miss a gentle edge by more than
+    TOLERANCE, and the pooled epoch profile beats one run's noisy read of a
+    low-contrast shadow: a soft mote is left alone, a sharp one is read."""
+    from stacks.dust_refine import worth_refining
+    assert worth_refining(Mote(100.0, 100.0, 48.0, (0.19, 0.19, 0.1)))         # 19 % over 48 px
+    assert worth_refining(Mote(100.0, 100.0, 120.0, (0.024, 0.024, 0.01)))     # 2.4 % over 120 px, just
+    assert not worth_refining(Mote(100.0, 100.0, 160.0, (0.005, 0.005, 0.002)))  # the S filter's 0.5 % over 160 px
+    assert not worth_refining(Mote(100.0, 100.0, 300.0, (0.017, 0.017, 0.01)))   # 1.7 % over 300 px
+
+
 def test_too_few_subs_keep_the_epochs_shadow(tmp_path):
     """One, two or three subs cannot median their stars out or read a core
     to half a percent: the run takes the epoch's shadows unchanged."""
