@@ -142,8 +142,9 @@ def test_identify_camera_fingerprints_gives_each_body_one_id(test_context):
         if m.header.get("IMAGETYP", "").lower() == "light"
     })
 
+    from clustering import camera_ids
     fp = build_fingerprint_map(
-        light_metadata, defects, fingerprint_min_anchor_size=3,
+        light_metadata, defects, fingerprint_min_anchor_size=3, named_by=camera_ids,
     )
 
     by_prefix = {"bodyA": [], "bodyB": []}

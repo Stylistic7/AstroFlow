@@ -36,9 +36,15 @@ def build_fingerprint_map(
     fingerprint_min_anchor_size: int,
     fingerprint_o_min: int = clustering.fingerprint._DEFAULT_O_MIN,
     fingerprint_consensus_merge_min: int = clustering.fingerprint._DEFAULT_CONSENSUS_MERGE_MIN,
+    *,
+    named_by,
 ) -> FingerprintMap:
     """Assign each light frame a camera id, in three
-    passes of decreasing confidence so we don't discard usable subs:
+    passes of decreasing confidence so we don't discard usable subs.
+    `named_by(members, metadata)` names each cluster (`clustering.camera_ids`);
+    the node passes it so the naming rule is in the node's own, hashed body:
+    a rule changed in this helper alone leaves a running app serving the old
+    map (2026-12-02, the day after 2026-10-22's `fingerprint_o_min` lesson).
 
     1. **Defect clustering** (`cluster_by_fingerprint`): frames with >=
        `min_defect` hot pixels cluster by defect-set overlap; each confident
@@ -149,7 +155,7 @@ def build_fingerprint_map(
     for h, consensus in fp.items():
         if consensus == clustering.SHAPE_ONLY_IDENTITY:
             members.setdefault((consensus, sensor_of[h]), []).append(h)
-    ids = clustering.camera_ids(members, metadata)
+    ids = named_by(members, metadata)
     return FingerprintMap({
         h: ids[(consensus, sensor_of[h]) if consensus == clustering.SHAPE_ONLY_IDENTITY else consensus]
         for h, consensus in fp.items()
@@ -184,7 +190,7 @@ def identify_camera_fingerprints(
     """
     fp = build_fingerprint_map(
         metadata_ref.get(), defects_ref.get(), fingerprint_min_anchor_size, fingerprint_o_min,
-        fingerprint_consensus_merge_min,
+        fingerprint_consensus_merge_min, named_by=clustering.camera_ids,
     )
     # This node is the defect table's only reader in a pass: free its plasma
     # copy now rather than when newer objects push it out of the actor's
