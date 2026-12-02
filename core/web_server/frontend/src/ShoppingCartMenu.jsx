@@ -12,12 +12,18 @@ import {
 import ShoppingCartIcon from '@mui/icons-material/ShoppingCart';
 import ShoppingCartOutlinedIcon from '@mui/icons-material/ShoppingCartOutlined';
 import AstroFlowContext from './AstroFlowContext.jsx';
-import { usePipelines } from './useVersions.js';
+import { usePipelines, useSkies } from './useVersions.js';
+import { SKY_PIPELINE } from './sky/AllSkyPage.jsx';
 
 
 export default function ShoppingCartMenu({ objectType, objectId }) {
   const { shoppingCart } = useContext(AstroFlowContext);
-  const pipelines = usePipelines();
+  const registered = usePipelines();
+  const skies = useSkies(shoppingCart);
+  // The All-Sky Image is one entry for every filter's sky: adding it carts
+  // each sky the library has, removing it uncarts them all.
+  const isSky = objectType === "sky";
+  const pipelines = isSky ? registered.filter((p) => p.name === SKY_PIPELINE) : registered;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const anchorRef = useRef(null);
@@ -25,7 +31,7 @@ export default function ShoppingCartMenu({ objectType, objectId }) {
   const cart = shoppingCart || [];
   const queuedPipelines = new Set(
     cart
-      .filter(([t, id]) => t === objectType && id === objectId)
+      .filter(([t, id]) => t === objectType && (isSky || id === objectId))
       .map(([, , pipe]) => pipe),
   );
   const anyQueued = queuedPipelines.size > 0;
@@ -35,10 +41,11 @@ export default function ShoppingCartMenu({ objectType, objectId }) {
     setBusy(true);
     try {
       const isQueued = queuedPipelines.has(pipelineName);
-      await fetch(
-        `/api/shopping_cart/${objectType}/${objectId}/${encodeURIComponent(pipelineName)}`,
+      const ids = isSky ? skies.filter((s) => s.exists).map((s) => s.id) : [objectId];
+      await Promise.all(ids.map((id) => fetch(
+        `/api/shopping_cart/${objectType}/${id}/${encodeURIComponent(pipelineName)}`,
         { method: isQueued ? 'DELETE' : 'POST' },
-      );
+      )));
     } finally {
       setBusy(false);
     }

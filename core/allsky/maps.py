@@ -176,14 +176,34 @@ def map_mtime(path: Path) -> float:
     return mtime
 
 
+SKY_NAME = re.compile(r"AstroFlow-([LHSORGB])")   # the All-Sky Image's maps, one per filter
+
+
+def sky_manifest(filter: str) -> Path:
+    """The current manifest of the filter's All-Sky Image: the "Sky" tap the
+    cart item's trace filed for it (catalog.queries.product_taps), or
+    FileNotFoundError when the sky is not carted or not yet published."""
+    from catalog.queries import product_taps
+    for tap in product_taps("sky", f"sky-{filter}", "All-Sky Image"):
+        if tap["display"] == "Sky" and Path(tap["path"]).is_file():
+            return Path(tap["path"])
+    raise FileNotFoundError(f"no published All-Sky Image for {filter}")
+
+
 def load_map(name: str) -> SkyMap:
     """The map, built on first use and again when its file or its tree changes."""
-    path = map_path(name)
+    sky = SKY_NAME.fullmatch(name)
+    path = sky_manifest(sky.group(1)) if sky else map_path(name)
     mtime = map_mtime(path)
     with _lock:
         m = _cache.get(name)
         if m is None or m.mtime != mtime:
-            if path.suffix == ".hips":
+            if sky:
+                from allsky.hips import _measured
+                from allsky.manifest import ManifestMap
+                source = ManifestMap(path)
+                m = _measured(name, path, mtime, source.properties, source, str(path))
+            elif path.suffix == ".hips":
                 from allsky.hips import load_hips
                 m = load_hips(name, path, mtime)
             else:

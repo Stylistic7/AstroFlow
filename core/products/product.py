@@ -32,7 +32,8 @@ def object_class(object_type: str) -> "type | None":
     from stacks.composite_stack import Stack
     from targets.types import Target
     from mosaics.types import Mosaic
-    return {"stack": Stack, "target": Target, "mosaic": Mosaic}.get(object_type)
+    from allsky.sky import Sky
+    return {"stack": Stack, "target": Target, "mosaic": Mosaic, "sky": Sky}.get(object_type)
 
 
 def url_type_of(entity) -> str:
@@ -44,8 +45,9 @@ def url_type_of(entity) -> str:
     from stacks.composite_stack import CalibrationStack, Stack
     from targets.types import Target
     from mosaics.types import Mosaic
+    from allsky.sky import Sky
     words = {Stack: "stack", CalibrationStack: "calibration_stack",
-             Target: "target", Mosaic: "mosaic"}
+             Target: "target", Mosaic: "mosaic", Sky: "sky"}
     for cls in type(entity).__mro__:
         if cls in words:
             return words[cls]
@@ -59,7 +61,7 @@ def resolve_entity(object_type: str, object_id: str):
     if object_type == "calibration_stack":
         return (context.calibration_stacks or {}).get(object_id)
     table = {"stack": context.stacks, "target": context.targets,
-             "mosaic": context.mosaics}.get(object_type)
+             "mosaic": context.mosaics, "sky": context.skies}.get(object_type)
     ref = (table or {}).get(object_id)
     return ref.get() if ref is not None else None
 

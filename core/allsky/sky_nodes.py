@@ -1,0 +1,133 @@
+"""The All-Sky Image's nodes: sky offsets per master, one region at a time,
+then the filter's manifest.
+
+Every argument is positional (a node called in a trace takes no keywords),
+the `Sky` comes first so products and concerns file under it, and the
+parameter named `filter` is what routes the deliverable. A master that
+could not be made arrives as None and is left out; a region no master lands
+on is None too, a fact of its inputs the cache keeps like any other.
+"""
+from __future__ import annotations
+
+import dataclasses
+from pathlib import Path
+
+import numpy as np
+import structlog
+
+from allsky import reduce as rd
+from allsky import regions as rg
+from allsky.sky import Sky
+from decorators import node
+from file_io.sidecar import get_section
+from file_io.types import FitsFilePath, Produced
+from metadata.classes import ImageMetadata
+from stacks.post_processing.background_pedestal import DEFAULT_PEDESTAL
+
+log = structlog.get_logger()
+
+SECTION = "sky"             # the manifest's sidecar section
+REGION_SECTION = "sky_region"
+
+
+def open_master(meta: ImageMetadata) -> rd.Master | None:
+    """The reducer's view of a post-processed master, or None when it has no
+    usable noise. A master whose sidecar measured no PSF (a star-removed
+    shared master) is taken as Nyquist-sampled: FWHM = 2 pixels. The pedestal
+    every post-processed master carries at DEFAULT_PEDESTAL is its initial
+    offset, so the sky's zero sits near zero flux."""
+    path = Path(meta.filename)
+    try:
+        m = rd.open_master(path)
+    except ValueError:
+        probe = rd.open_master(path, psf_fwhm=1.0)
+        m = dataclasses.replace(probe, fwhm_arcsec=2.0 * probe.pixel_arcsec)
+    if not (np.isfinite(m.sigma) and m.sigma > 0):
+        return None
+    return dataclasses.replace(m, offset=DEFAULT_PEDESTAL * m.scale)
+
+
+@node(num_cpus=1, auto_memory=True)
+def measure_master_pairs(sky: Sky, master: ImageMetadata | None, *neighbours: ImageMetadata | None) -> dict:
+    """This master's sky difference against each neighbour it overlaps, keyed
+    `"<a>|<b>"` by content hash, and its own noise: what the filter's offset
+    solve adds up. The recipe hands each pair to one of its two masters, so
+    no pair is measured twice."""
+    if master is None:
+        return {"pairs": {}, "sigma": {}}
+    a = open_master(master)
+    if a is None:
+        return {"pairs": {}, "sigma": {}}
+    pairs = {}
+    for other in neighbours:
+        if other is None:
+            continue
+        b = open_master(other)
+        if b is None:
+            continue
+        d, n = rd.pair_difference(a, b)
+        if d is not None:
+            pairs[f"{master.content_hash}|{other.content_hash}"] = [d, n]
+    return {"pairs": pairs, "sigma": {master.content_hash: a.sigma}}
+
+
+@node
+def solve_sky_offsets(sky: Sky, filter: str, *measured: dict) -> dict:
+    """One additive offset per master (by content hash) from every measured
+    pair, the reducer's solve: a reference per connected group pinned at zero,
+    quantised to a twentieth of each master's noise."""
+    pairs_by_key: dict[str, list] = {}
+    sigma: dict[str, float] = {}
+    for m in measured:
+        pairs_by_key.update(m["pairs"])
+        sigma.update(m["sigma"])
+    ids = sorted(sigma)
+    index = {cid: i for i, cid in enumerate(ids)}
+    pairs = []
+    for key, (d, n) in pairs_by_key.items():
+        a, b = key.split("|")
+        if a in index and b in index:
+            pairs.append((index[a], index[b], d, n))
+    if not ids:
+        return {}
+    offsets = rd.solve_offsets(ids, [sigma[i] for i in ids], pairs)
+    log.info("sky offsets solved", filter=filter, masters=len(ids), pairs=len(pairs))
+    return {cid: float(o) for cid, o in zip(ids, offsets)}
+
+
+@node(num_cpus=2, auto_memory=True, scheduling_strategy="SPREAD")
+def coadd_region(sky: Sky, filter: str, region: int, order: int, offsets: dict,
+                 *masters: ImageMetadata | None, out: FitsFilePath) -> Produced | None:
+    """Every tile of one region the masters reaching it cover, by proper
+    coaddition, with the region's pyramid, in one FITS; None when none lands."""
+    opened = []
+    for meta in masters:
+        if meta is None:
+            continue
+        m = open_master(meta)
+        if m is None:
+            continue
+        opened.append(dataclasses.replace(m, offset=m.offset + offsets.get(meta.content_hash, 0.0)))
+    if not opened:
+        return None
+    tiles, psf = rg.coadd_region_tiles(region, order, opened)
+    if not tiles:
+        return None
+    rg.write_region(out, region, order, tiles, psf, cards={"FILTER": filter, "SKY": sky.stable_hash})
+    return Produced(out, sections={REGION_SECTION: {
+        "filter": filter, "region": region, "order": order, "tiles": len(tiles),
+        "masters": [{"id": meta.content_hash, "fwhm_arcsec": m.fwhm_arcsec, "weight": m.weight(),
+                     "offset": m.offset}
+                    for meta, m in zip([x for x in masters if x is not None], opened)],
+    }})
+
+
+@node(final=True, display="Sky")
+def publish_sky(sky: Sky, filter: str, *regions: ImageMetadata | None, out: FitsFilePath) -> Produced:
+    """The filter's manifest over every region that landed (`allsky.manifest`):
+    the product the viewer and the HiPS facade read."""
+    from allsky.manifest import write_manifest
+    summary = write_manifest(out, filter, sky.stable_hash,
+                             [(Path(m.filename), m.content_hash) for m in regions if m is not None])
+    log.info("sky published", filter=filter, regions=summary["regions"], masters=len(summary["masters"]))
+    return Produced(out, sections={SECTION: summary})

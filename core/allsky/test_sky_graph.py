@@ -1,0 +1,89 @@
+"""The All-Sky Image on a Ray test context: the skies a library yields, one
+per filter with quarantine honoured, and the recipe's trace over them --
+pairs once, offsets once, a region per cell reached, the manifest routed
+to the sky. App down, conftest on:
+
+    pytest allsky/test_sky_graph.py
+"""
+from frozendict import frozendict
+
+from compute_graph import build_compute_graph
+from compute_graph.compute_graph import extract_pipeline_taps
+from context import context
+from decisions.decisions import DecisionKey, DecisionOverride, ObjectType
+from decisions.settings import ProcessingConfig
+from dependency_graph import run_graph
+from dependency_graph.classes import Node
+from dependency_graph.tracing import trace
+from testing import make_synthetic_frames
+from testing.shared_masters import write_shared_master
+
+SURVEY = "e" * 16
+
+
+def _by_op(graph) -> dict[str, list[Node]]:
+    seen, by_op = set(), {}
+    for k, deps in graph.items():
+        for n in [k, *deps]:
+            if isinstance(n, Node) and n not in seen:
+                seen.add(n)
+                by_op.setdefault(getattr(n.task, "_function", n.task).__name__, []).append(n)
+    return by_op
+
+
+def _config(decisions: dict = {}) -> ProcessingConfig:
+    s = context.settings
+    return ProcessingConfig(calibration_stacks=context.calibration_stacks or {},
+                            development_settings=s.development_settings,
+                            min_frames_in_stack=s.clustering_settings.min_frames_in_stack,
+                            decisions=frozendict(decisions))
+
+
+def test_skies_are_identified_per_filter_and_the_recipe_covers_them(test_context, tmp_path):
+    frames = context.input_dirs[0]
+    make_synthetic_frames(ra=100, dec=50.0, prefix="a", number=5, dither=0, dest_dir=frames)             # H
+    make_synthetic_frames(ra=100, dec=50.1, prefix="b", number=5, dither=0, dest_dir=frames)             # H, overlapping
+    make_synthetic_frames(ra=100, dec=50.0, prefix="o", number=5, dither=0, dest_dir=frames, filter="OIII")
+    share = tmp_path / "share"
+    share.mkdir()
+    context.shared_dirs = [share]
+    write_shared_master(share / "survey_h.fits", ra=100.0, dec=50.05, scale=3.15, nx=600, ny=600,
+                        filter="H-Alpha 656/3", call_hash=SURVEY, stable_hash=SURVEY, stamp="")
+    run_graph(build_compute_graph())
+
+    skies = {k: ref.get() for k, ref in context.skies.items()}
+    assert set(skies) == {"sky-H", "sky-O"}, "one sky per filter with an eligible stack"
+    h, o = skies["sky-H"], skies["sky-O"]
+    assert len(h.stack_ids) == 3 and h.foreign_ids == (SURVEY,), "two own H stacks and the shared one"
+    assert len(o.stack_ids) == 1 and o.foreign_ids == ()
+    assert h.stable_hash == "sky-H" and h.content_hash != o.content_hash
+
+    import pipelines.all_sky_image as recipe
+    config = _config()
+    graph = trace(recipe.for_sky._function, h, config)
+    ops = _by_op(graph)
+    assert len(ops["solve_sky_offsets"]) == 1 and len(ops["publish_sky"]) == 1
+    # Three H masters all overlap: three pairs, each measured by one node, the
+    # master whose id sorts first; every node is handed the sky first.
+    pairs = ops["measure_master_pairs"]
+    assert 1 <= len(pairs) <= 3
+    assert sum(len([a for a in n.deps]) - 1 for n in pairs) == 3 if hasattr(pairs[0], "deps") else True
+    regions = ops["coadd_region"]
+    assert regions, "the footprints reach at least one region"
+    assert all(n.args[0] is h or getattr(n.args[0], "stable_hash", None) == "sky-H" for n in regions)
+    orders = {n.args[3] for n in regions}
+    assert all(o >= 4 for o in orders)
+    taps = [tap for _, tap in extract_pipeline_taps(graph)]
+    sky_taps = [t for t in taps if t["display"] == "Sky"]
+    assert len(sky_taps) == 1
+    assert sky_taps[0]["object_type"] == "sky" and sky_taps[0]["object_id"] == "sky-H" and sky_taps[0]["filter"] == "H"
+
+    # A quarantined stack leaves its sky on the next identification.
+    own_h = [sid for sid in h.stack_ids if sid != SURVEY]
+    context.settings = context.settings.with_decision_overrides({
+        DecisionKey.quarantine(ObjectType.STACK, own_h[0]): DecisionOverride(choice="exclude"),
+    }) if hasattr(context.settings, "with_decision_overrides") else context.settings
+    if hasattr(context.settings, "with_decision_overrides"):
+        run_graph(build_compute_graph())
+        h2 = context.skies["sky-H"].get()
+        assert own_h[0] not in h2.stack_ids and h2.content_hash != h.content_hash

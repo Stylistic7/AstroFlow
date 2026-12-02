@@ -94,3 +94,24 @@ export function usePipelines() {
 
     return pipelines;
 }
+
+
+/** The All-Sky Image per filter (`/api/sky`): whether its sky exists in the
+ * library, is carted, is published, and the map name the viewer shows.
+ * Polled, since a sky publishes while the page is open. */
+export function useSkies(refreshKey) {
+    const [skies, setSkies] = useState([]);
+
+    useEffect(() => {
+        let cancelled = false;
+        const load = () => fetch("/api/sky")
+            .then((res) => (res.ok ? res.json() : null))
+            .then((d) => { if (!cancelled && d) setSkies(d.skies || []); })
+            .catch((e) => console.warn(e));
+        load();
+        const timer = setInterval(load, 30000);
+        return () => { cancelled = true; clearInterval(timer); };
+    }, [refreshKey]);
+
+    return skies;
+}

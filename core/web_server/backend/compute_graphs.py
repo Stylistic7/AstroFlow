@@ -23,7 +23,7 @@ def compute_graph_status():
 # a target or stack page shows the part of its cart item's graph that
 # pertains to it, cut from the whole on read.
 _OBJECT_TAG = {"target": "targets", "stack": "stacks", "calibration_stack": "stacks"}
-_HIERARCHY_TYPES = ("mosaic", "target", "stack", "calibration_stack")
+_HIERARCHY_TYPES = ("mosaic", "target", "stack", "calibration_stack", "sky")
 
 
 def _workflow_graph(hierarchy: list[tuple[str, str]], pipeline_name, filter=None,

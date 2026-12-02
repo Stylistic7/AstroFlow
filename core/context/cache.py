@@ -149,6 +149,7 @@ _DURABLE_STR_KEYS = frozenset(
         "stacks",
         "targets",
         "mosaics",
+        "skies",
         "calibration_stacks",
         "settings",
         "input_dirs",

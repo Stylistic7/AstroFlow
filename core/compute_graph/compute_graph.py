@@ -16,6 +16,7 @@ from calibration import (
 )
 from previews.stack_thumbnails import scatter_stack_thumbnails
 from mosaics.identification import identify_mosaics, standalone_targets
+from allsky.sky import SkiesDict, identify_skies, store_skies
 from mosaics.neighbours import mosaic_neighbours, store_mosaic_neighbours
 from stacks.compute_graph import (
     prepare_stack_for_ui,
@@ -419,6 +420,10 @@ def scatter_spatial_groups(
     mosaics_task = (identify_mosaics, standalone_targets(decision_overrides))
     graph[mosaics_task] = {gather_targets_task}
     graph[store_mosaics] = {mosaics_task}
+    # The All-Sky Image's objects, one per filter (allsky/sky.py).
+    skies_task = (identify_skies, clustering_settings.min_frames_in_stack, decision_overrides)
+    graph[skies_task] = {gather_stacks_task}
+    graph[store_skies] = {skies_task}
     # The targets overlapping each mosaic from outside it, any train
     # (mosaics/neighbours.py): what a pipeline that coadds across trains
     # takes its extra panels from. ORDERED: (mosaics, targets, stacks).
@@ -431,7 +436,7 @@ def scatter_spatial_groups(
     # gather_objects is the sole terminal node — its result (Objects) flows
     # to downstream graph builders via the chain.
     graph[gather_objects] = {
-        store_stacks, store_targets, store_mosaics, store_mosaic_neighbours, store_calibration_stacks,
+        store_stacks, store_targets, store_mosaics, store_skies, store_mosaic_neighbours, store_calibration_stacks,
         store_ui_stacks, store_ui_targets, store_ui_mosaics, store_ui_calibration_stacks,
         store_dust_epochs, store_site_models,
     }
@@ -505,6 +510,7 @@ def gather_objects() -> Objects:
         stacks=context.stacks or StacksDict(),
         targets=context.targets or TargetsDict(),
         mosaics=context.mosaics or MosaicsDict({}),
+        skies=context.skies or SkiesDict(),
         calibration_stacks=context.calibration_stacks or CalibrationStacksDict({}),
         dust_epochs=context.dust_epochs or DustEpochs.empty(),
         site_models=context.site_models or SiteModels.empty(),
@@ -1037,7 +1043,7 @@ def build_main_processing_graph(
     # canonical `object_class` (the cart and routes use strings; @pipeline
     # decorators key on the actual class).
     from products.product import object_class
-    objects_by_type = {"stack": stacks, "target": targets, "mosaic": mosaics}
+    objects_by_type = {"stack": stacks, "target": targets, "mosaic": mosaics, "sky": objects.skies}
 
     # Calibration stacks are SHARED infrastructure: `calibration_plan` runs
     # `resolve_calibration` on cal stacks themselves (a flat resolving its

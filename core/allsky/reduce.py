@@ -369,6 +369,23 @@ def overlap_grid(centre: np.ndarray, half_deg: float) -> np.ndarray:
     return _vec(lon, lat)[None, :, :]
 
 
+def pair_difference(a: Master, b: Master) -> tuple[float | None, int]:
+    """Master a minus master b over their shared sky: the sigma-clipped median
+    of the difference on a grid about the midpoint (surface brightness), and
+    the points it rests on; None when they share too few."""
+    mid = np.asarray(a.centre) + np.asarray(b.centre)
+    v = overlap_grid(mid / np.linalg.norm(mid), min(a.radius_deg, b.radius_deg) * 1.05)
+    va, vb = sample_master(a, v), sample_master(b, v)
+    both = np.isfinite(va) & np.isfinite(vb)
+    n = int(both.sum())
+    if n < MIN_OVERLAP_POINTS:
+        return None, n
+    diff = va[both] - vb[both]
+    med = np.median(diff)
+    mad = 1.4826 * np.median(np.abs(diff - med))
+    return float(np.median(diff[np.abs(diff - med) <= REJECT_SIGMA * max(mad, 1e-30)])), n
+
+
 def measure_pairs(masters: list[Master], ids: list[str], known: dict[str, list]) -> tuple[list[tuple], dict[str, list]]:
     """`(i, j, d_ij, n)` for every overlapping pair, d_ij the sigma-clipped
     median of master i minus master j over their shared sky (surface
@@ -381,35 +398,21 @@ def measure_pairs(masters: list[Master], ids: list[str], known: dict[str, list])
         for j in (np.nonzero(sep < a.radius_deg + np.array([m.radius_deg for m in masters[i + 1:]]))[0] + i + 1):
             b = masters[j]
             key = f"{ids[i]}|{ids[j]}"
-            if key in known:
-                d, n = known[key]
-            else:
-                mid = centres[i] + centres[j]
-                v = overlap_grid(mid / np.linalg.norm(mid), min(a.radius_deg, b.radius_deg) * 1.05)
-                va, vb = sample_master(a, v), sample_master(b, v)
-                both = np.isfinite(va) & np.isfinite(vb)
-                n = int(both.sum())
-                if n < MIN_OVERLAP_POINTS:
-                    d = None
-                else:
-                    diff = va[both] - vb[both]
-                    med = np.median(diff)
-                    mad = 1.4826 * np.median(np.abs(diff - med))
-                    d = float(np.median(diff[np.abs(diff - med) <= REJECT_SIGMA * max(mad, 1e-30)]))
+            d, n = known[key] if key in known else pair_difference(a, b)
             record[key] = [d, n]
             if d is not None:
                 pairs.append((i, int(j), d, n))
     return pairs, record
 
 
-def solve_offsets(masters: list[Master], ids: list[str], pairs: list[tuple]) -> np.ndarray:
+def solve_offsets(ids: list[str], sigmas: list[float], pairs: list[tuple]) -> np.ndarray:
     """One offset per master from the pairs: within each connected group the
     master with the smallest id is the reference at zero (the same one every
     run, so the gauge holds); a master in no pair stays at zero. Offsets are
     quantised to a twentieth of the master's noise so a hair's change does
     not re-reduce its tiles."""
     from mosaics.merging.level_solve import solve_level_offsets
-    parent = list(range(len(masters)))
+    parent = list(range(len(ids)))
 
     def root(i):
         while parent[i] != i:
@@ -420,12 +423,12 @@ def solve_offsets(masters: list[Master], ids: list[str], pairs: list[tuple]) -> 
     for i, j, *_ in pairs:
         parent[root(i)] = root(j)
     reference: dict[int, int] = {}
-    for i in range(len(masters)):
+    for i in range(len(ids)):
         r = root(i)
         if r not in reference or ids[i] < ids[reference[r]]:
             reference[r] = i
-    offsets = solve_level_offsets(len(masters), pairs, {i: 0.0 for i in reference.values()})
-    quantum = np.array([0.05 * m.sigma for m in masters])
+    offsets = solve_level_offsets(len(ids), pairs, {i: 0.0 for i in reference.values()})
+    quantum = 0.05 * np.asarray(sigmas)
     return np.round(offsets / quantum) * quantum
 
 
@@ -613,7 +616,7 @@ def reduce_folder(masters_dir: Path, out: Path, *, pattern: str = "*.fits", orde
         grid = [GRID_POINTS, MIN_OVERLAP_POINTS]
         known = prev.get("pairs", {}) if prev.get("pairs_grid") == grid else {}
         pairs, record = measure_pairs(masters, ids, known)
-        offsets = solve_offsets(masters, ids, pairs)
+        offsets = solve_offsets(ids, [m.sigma for m in masters], pairs)
         masters = [replace(m, offset=float(o)) for m, o in zip(masters, offsets)]
         log(f"{len(pairs)} overlapping pairs ({sum(k not in known for k in record)} new), "
             f"offsets span {offsets.max() - offsets.min():.3g} ({(offsets.max() - offsets.min()) / np.median([m.sigma for m in masters]):.0f} σ), "

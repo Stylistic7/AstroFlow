@@ -8,6 +8,7 @@ from stacks.dust_runs import DustEpochs
 from light_pollution.model import SiteModels
 from targets.types import TargetsDict
 from mosaics.types import MosaicsDict
+from allsky.sky import SkiesDict
 
 
 @beartype
@@ -18,6 +19,7 @@ class Objects:
     targets: TargetsDict
     mosaics: MosaicsDict
     calibration_stacks: CalibrationStacksDict
+    skies: SkiesDict = field(default_factory=SkiesDict)
     dust_epochs: DustEpochs = field(default_factory=DustEpochs.empty)
     site_models: SiteModels = field(default_factory=SiteModels.empty)
 

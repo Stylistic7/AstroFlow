@@ -3,7 +3,10 @@
  * canvas — the tile viewer's finish, its seeding and its HDR controls, over
  * a sphere instead of a flat image. Route: /sky/:name[?finish=H]; the map is
  * ~/AstroFlow/healpix/<name>.fits or <name>.hips (allsky/maps.py), streamed
- * as tiles (tile_loader.js) and always shown in Galactic coordinates.
+ * as tiles (tile_loader.js) and always shown in Galactic coordinates. The
+ * All-Sky Image page (sky/AllSkyPage.jsx) mounts it inside the app layout
+ * with the map named by a prop, `embedded`: it fills its parent and the
+ * breadcrumb bar names the map.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
@@ -33,8 +36,9 @@ function initialViewOf(search) {
 }
 
 
-export default function HealpixViewer() {
-    const { name } = useParams();
+export default function HealpixViewer({ name: mapName, embedded = false }) {
+    const params = useParams();
+    const name = mapName ?? params.name;
     const [search, setSearch] = useSearchParams();
     const finishName = search.get('finish') || 'H';
     const [initialView] = useState(() => initialViewOf(search));
@@ -153,11 +157,11 @@ export default function HealpixViewer() {
         ? `${meta.name} — ${meta.tiles ? 'HiPS' : 'map'}, nside ${meta.nside}, ${meta.frame} cells${meta.unit ? `, ${meta.unit}` : ''}`
         : name;
     return (
-        <Box sx={{ display: 'flex', flexDirection: 'column', width: '100vw', height: '100vh',
-                   backgroundColor: '#000', color: '#fff' }}>
+        <Box sx={{ display: 'flex', flexDirection: 'column', width: embedded ? '100%' : '100vw',
+                   height: embedded ? '100%' : '100vh', minHeight: 0, backgroundColor: '#000', color: '#fff' }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, px: 2, py: 0.75,
                        borderBottom: '1px solid rgba(255,255,255,0.12)', flexWrap: 'wrap' }}>
-                <Typography variant="subtitle2">{label}</Typography>
+                {!embedded && <Typography variant="subtitle2">{label}</Typography>}
                 {meta?.finishes && (
                     <Select
                         size="small" value={finishName} variant="standard"

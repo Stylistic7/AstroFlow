@@ -42,6 +42,7 @@ _TYPE_TAG = {
     "Stack": "stack",
     "Target": "target",
     "Mosaic": "mosaic",
+    "Sky": "sky",
 }
 
 

@@ -78,6 +78,8 @@ def filters_for(object_type: str, object_id: str) -> list[str]:
     entity = resolve_entity(object_type, object_id)
     if entity is None:
         return []
+    if object_type == "sky":
+        return [entity.filter]
     if object_type == "mosaic":
         return _mosaic_filters(entity)
     if object_type == "target":

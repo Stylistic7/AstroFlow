@@ -23,7 +23,8 @@ import ShoppingCartMenu from './ShoppingCartMenu.jsx';
 import SuggestionBadge from './suggestions/SuggestionBadge.jsx';
 import MosaicMembershipToggle from './MosaicMembershipToggle.jsx';
 import SharingMenu from './SharingMenu.jsx';
-import { useFinishes } from './useVersions.js';
+import { useFinishes, useSkies } from './useVersions.js';
+import { SKY_PIPELINE, skyPath } from './sky/AllSkyPage.jsx';
 import { filterLabel } from './filters.js';
 
 function capitalizeFirst(str) {
@@ -113,6 +114,11 @@ export default function AstroFlowBreadcrumbs() {
     const theme = useTheme();
 
     const { pipeline, finish } = params;
+    // The All-Sky Image page: /sky/library/<pipeline>/<filter>. Its object is
+    // the filter's sky, its pills are the filters, and the Starmap pill
+    // switches between it and the Starmap.
+    const onSky = location.pathname.startsWith("/sky/library");
+    const skies = useSkies(computeGraphStatus);
 
     const mosaic = mosaics[params.mosaic_id];
     const target = targets[params.target_id];
@@ -175,7 +181,7 @@ export default function AstroFlowBreadcrumbs() {
     }
 
     const finishesData = useFinishes(
-        viewerObjectType, viewerObjectId, computeGraphStatus,
+        onSky ? null : viewerObjectType, viewerObjectId, computeGraphStatus,
     ) || { pipelines: [] };  // null until the first fetch lands
     // The pipeline pill offers what this OBJECT has: the pipelines whose
     // trace produced a finish for it (the same list the finish pill and the
@@ -194,9 +200,12 @@ export default function AstroFlowBreadcrumbs() {
     const siblingRoles = viewerObjectType === "stack" && target
         ? target.stack_ids.map((sid) => stacks[sid]?.role).filter(Boolean)
         : [];
-    const finishOptions = [...new Set([...finishNames, ...siblingRoles])];
-    const finishExists = (f) =>
-        currentFinishes.find((x) => x.name === f)?.status !== 'absent';
+    const finishOptions = onSky
+        ? skies.filter((s) => s.exists).map((s) => s.filter)
+        : [...new Set([...finishNames, ...siblingRoles])];
+    const finishExists = (f) => (onSky
+        ? !!skies.find((s) => s.filter === f)?.published
+        : currentFinishes.find((x) => x.name === f)?.status !== 'absent');
 
     // Keep the current finish IF the new pipeline lists it; else land on
     // that pipeline's first (preferred) finish, so a pipeline switch never
@@ -209,6 +218,10 @@ export default function AstroFlowBreadcrumbs() {
         navigate(`${viewerPathPrefix}/${encodeURIComponent(nextPipeline)}/${encodeURIComponent(f)}`);
     };
     const goToFinish = (f) => {
+        if (onSky) {
+            navigate(skyPath(f));
+            return;
+        }
         if (finishNames.includes(f)) {
             navigate(`${viewerPathPrefix}/${encodeURIComponent(pipeline)}/${encodeURIComponent(f)}`);
             return;
@@ -236,7 +249,18 @@ export default function AstroFlowBreadcrumbs() {
     } else if (params.mosaic_id && mosaic) {
         pageObjectType = "mosaic";
         pageObjectId = params.mosaic_id;
+    } else if (onSky && finish) {
+        pageObjectType = "sky";
+        pageObjectId = `sky-${finish}`;
     }
+
+    // The Starmap pill: the constellation-and-Gaia Starmap or the All-Sky
+    // Image, which is offered once a filter's sky exists and opens on the
+    // first published one.
+    const skyFirst = skies.find((s) => s.published) || skies.find((s) => s.carted) || skies.find((s) => s.exists);
+    const views = ["Starmap", SKY_PIPELINE];
+    const viewExists = (v) => v === "Starmap" || !!skyFirst;
+    const goToView = (v) => navigate(v === "Starmap" ? "/" : skyPath(skyFirst ? skyFirst.filter : "H"));
 
     return (
         <Box sx={{
@@ -249,22 +273,15 @@ export default function AstroFlowBreadcrumbs() {
                 padding: "12px",
                 flex: 1,
             }}>
-                <Link
-                    href="/"
-                    underline="hover"
-                    sx={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        color: fontColor,
-                        marginLeft: '0.5em',
-                        marginRight: '0.5em',
-                    }}
-                    style={{ pointerEvents: "auto" }}
-                    color="inherit"
-                >
-                    <PanoramaHorizontalIcon sx={{ marginRight: '0.5em' }} />
-                    Starmap
-                </Link>
+                <PillCrumb
+                    icon={<PanoramaHorizontalIcon sx={{ marginRight: '0.5em' }} />}
+                    options={views}
+                    active={onSky ? SKY_PIPELINE : "Starmap"}
+                    exists={viewExists}
+                    onPick={goToView}
+                    fontColor={fontColor}
+                    activeColor={onSky || location.pathname === "/" ? theme.palette.text.primary : fontColor}
+                />
                 {params.items && <Link
                     href={location.pathname}
                     underline="hover"
@@ -351,7 +368,7 @@ export default function AstroFlowBreadcrumbs() {
                 {pipeline && (
                     <PillCrumb
                         icon={<AccountTreeIcon sx={{ marginRight: '0.5em' }} />}
-                        options={implementations}
+                        options={onSky ? [SKY_PIPELINE] : implementations}
                         active={pipeline}
                         exists={() => true}
                         onPick={goToPipeline}
@@ -380,11 +397,13 @@ export default function AstroFlowBreadcrumbs() {
                 page body repeats them. */}
             {pageObjectType && (<>
                 <ShoppingCartMenu objectType={pageObjectType} objectId={pageObjectId} />
-                <QuarantineToggle objectType={pageObjectType} objectId={pageObjectId} />
-                {pageObjectType === "target" && <MosaicMembershipToggle targetId={pageObjectId} />}
-                {pageObjectType !== "stack" && (<>
-                    <SharingMenu objectType={pageObjectType} objectId={pageObjectId} />
-                    <SuggestionBadge objectType={pageObjectType} objectId={pageObjectId} />
+                {pageObjectType !== "sky" && (<>
+                    <QuarantineToggle objectType={pageObjectType} objectId={pageObjectId} />
+                    {pageObjectType === "target" && <MosaicMembershipToggle targetId={pageObjectId} />}
+                    {pageObjectType !== "stack" && (<>
+                        <SharingMenu objectType={pageObjectType} objectId={pageObjectId} />
+                        <SuggestionBadge objectType={pageObjectType} objectId={pageObjectId} />
+                    </>)}
                 </>)}
             </>)}
         </Box>

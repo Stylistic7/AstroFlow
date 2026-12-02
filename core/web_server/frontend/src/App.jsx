@@ -19,6 +19,7 @@ import ProgressComponent from './ProgressComponent.jsx';
 import WorkflowGraph from './WorkflowGraph.jsx';
 import TileViewerV2 from './tile_viewer/TileViewerV2.jsx';
 import HealpixViewer from './sky/HealpixViewer.jsx';
+import AllSkyPage, { SkyRedirect } from './sky/AllSkyPage.jsx';
 import StackViewer from './StackViewer.jsx';
 import MosaicViewer from './MosaicViewer.jsx';
 import MosaicDashboard from './MosaicDashboard.jsx';
@@ -486,6 +487,10 @@ function App() {
                   <Box sx={{ width: '100vw', height: '100vh' }}>
                     <TileViewerV2 />
                   </Box>
+                } />
+                <Route path="/sky/library" element={<AppLayout><SkyRedirect /></AppLayout>} />
+                <Route path="/sky/library/:pipeline/:finish" element={
+                  <AppLayout><AllSkyPage /></AppLayout>
                 } />
                 <Route path="/sky/:name" element={<HealpixViewer />} />
 <Route path="/pipelines" element={

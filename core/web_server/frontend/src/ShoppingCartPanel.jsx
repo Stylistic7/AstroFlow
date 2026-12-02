@@ -18,6 +18,7 @@ import { Delete, Star, StarBorder } from "@mui/icons-material";
 import ShoppingCartIcon from "@mui/icons-material/ShoppingCart";
 import ShoppingCartOutlinedIcon from "@mui/icons-material/ShoppingCartOutlined";
 import AstroFlowContext from "./AstroFlowContext.jsx";
+import { skyPath } from './sky/AllSkyPage.jsx';
 import DropdownChip from "./DropdownChip.jsx";
 
 
@@ -76,10 +77,12 @@ export default function ShoppingCartPanel() {
   const cart = shoppingCart || [];
 
   const getName = (type, id) => {
+    if (type === "sky") return `All-Sky Image ${id.slice(4)}`;
     const sources = { stack: stacks, target: targets, mosaic: mosaics };
     const obj = sources[type]?.[id];
     return obj?.name || id.slice(0, 8);
   };
+  const pageOf = (type, id) => (type === "sky" ? skyPath(id.slice(4)) : `/${type}/${id}`);
 
   const cartItems = cart.map(([type, id, pipeline]) => ({
     type, id, pipeline, name: getName(type, id),
@@ -175,7 +178,7 @@ export default function ShoppingCartPanel() {
                   <MenuItem
                     key={`cart:${g.type}:${g.id}`}
                     sx={{ display: "flex", flexDirection: "column", alignItems: "flex-start", py: 1 }}
-                    onClick={() => { close(); navigate(`/${g.type}/${g.id}`); }}
+                    onClick={() => { close(); navigate(pageOf(g.type, g.id)); }}
                   >
                     <Box sx={{ display: "flex", alignItems: "center", width: "100%", justifyContent: "space-between" }}>
                       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
