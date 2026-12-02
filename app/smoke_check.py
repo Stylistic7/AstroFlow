@@ -71,29 +71,31 @@ def main(base, sha):
         graph = get(f"{base}/api/workflow_graph/{kind}/{ident}/{urllib.parse.quote(pipeline)}",
                     timeout=300)
         states = graph.get("state") or {}
+        succ, members, holder = edges(graph.get("skeleton") or [])
         by_state = {}
         for nid, v in states.items():
             by_state.setdefault(v["state"], set()).add(nid)
         counts = {s: len(ids) for s, ids in by_state.items()}
         failed = by_state.get("FAILED", set())
-        stopped = {states[nid]["displayName"] for nid in failed}
-        tools_wanted = {TOOL_OPS.get(op) for op in stopped}
+        ops = failed - set(members)   # the nodes themselves; a group fails with a member
+        stopped = {states[nid]["displayName"] for nid in ops}
+        wanted = {TOOL_OPS.get(op) for op in stopped}
+        reached = behind(ops, succ, members, holder)
         unexplained = (set(counts) - DONE - {"FAILED", "NO_STATE_RUNTIME"}
-                       or tools_wanted - missing
-                       or by_state.get("NO_STATE_RUNTIME", set()) - behind(graph.get("skeleton") or [], failed))
+                       or wanted - missing
+                       or {g for g in failed - ops if not members[g] & (ops | reached)}
+                       or by_state.get("NO_STATE_RUNTIME", set()) - reached)
         if not states or unexplained:
             sys.exit(f"FAIL: {kind} {ident} {pipeline}: {counts}, failed {sorted(stopped)}, "
                      f"tools missing {sorted(missing)}")
-        note = (f"; without {', '.join(sorted(tools_wanted))} the pass stops at "
-                f"{', '.join(sorted(stopped))}, with {counts.get('NO_STATE_RUNTIME', 0)} nodes behind them"
-                if failed else "")
+        note = (f"; without {', '.join(sorted(wanted))} the pass stops at {', '.join(sorted(stopped))}, "
+                f"with {counts.get('NO_STATE_RUNTIME', 0)} nodes behind" if ops else "")
         print(f"ok  {kind} {ident[:8]} {pipeline}: {counts}{note}")
 
 
-def behind(skeleton, failed):
-    """The ids reachable from `failed` along the skeleton's `next` edges: a
-    group's successors follow its members, and a group reached as a successor
-    stands for its members."""
+def edges(skeleton):
+    """The skeleton's `next` edges as successors per id, the members of each
+    group, and each member's group."""
     succ, members, holder = {}, {}, {}
 
     def visit(entries, group):
@@ -107,6 +109,12 @@ def behind(skeleton, failed):
             visit(nxt, group)
             visit(e.get("definition") or [], nid)
     visit(skeleton, None)
+    return succ, members, holder
+
+
+def behind(failed, succ, members, holder):
+    """The ids reachable from `failed`: a group's successors follow its
+    members, and a group reached as a successor stands for its members."""
     seen, todo = set(), list(failed)
     while todo:
         nid = todo.pop()
