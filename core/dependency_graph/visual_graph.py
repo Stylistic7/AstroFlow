@@ -222,9 +222,10 @@ def _filter_of(node: Node) -> str | None:
 def _target_of(node: Node) -> str | None:
     """The target a node's literal args carry, by id: the per-panel ops
     (channel merge, placement, a target's colour tail) are handed their
-    Target. A Mosaic also lists targets but is not one."""
+    Target. By type: a Mosaic and a Sky list stacks too, and are not one."""
+    from targets.types import Target
     for a in getattr(node, "args", ()) or ():
-        if hasattr(a, "stack_ids") and not callable(getattr(a, "panel_numbers", None)):
+        if isinstance(a, Target):
             return str(a.id)
     return None
 

@@ -78,6 +78,15 @@ def test_skies_are_identified_per_filter_and_the_recipe_covers_them(test_context
     assert len(sky_taps) == 1
     assert sky_taps[0]["object_type"] == "sky" and sky_taps[0]["object_id"] == "sky-H" and sky_taps[0]["filter"] == "H"
 
+    # The workflow graph's slicing takes a Sky for what it is: the first
+    # carted sky stopped the pass when the slicer took it for a Target and
+    # asked for a target's id (2026-12-02). The test cluster has no Siril
+    # slot, so the trace is rendered the way the running graph renders it.
+    from dependency_graph.graph_runtime import GraphRuntime
+    from dependency_graph.workflow_graph_adapter import to_workflow_graph
+    rendered = to_workflow_graph(GraphRuntime(graph))
+    assert rendered["state"], "the sky's trace renders as a workflow graph"
+
     # A quarantined stack leaves its sky on the next identification.
     own_h = [sid for sid in h.stack_ids if sid != SURVEY]
     context.settings = context.settings.with_decision_overrides({

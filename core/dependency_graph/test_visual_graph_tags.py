@@ -17,10 +17,13 @@ class _Stack:
     contents: tuple = ()
 
 
-@dataclass(frozen=True)
-class _Target:
-    id: str
-    stack_ids: tuple
+def _Target(id: str, stack_ids: tuple):
+    """A Target by type alone -- what the slicer asks -- with the fields it
+    and the node hashing read."""
+    from targets.types import Target
+    t = object.__new__(Target)
+    t.__dict__.update(stable_hash=id, content_hash=id, stack_ids=stack_ids)
+    return t
 
 
 @dataclass(frozen=True)

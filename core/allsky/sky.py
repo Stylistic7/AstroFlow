@@ -59,6 +59,11 @@ class Sky(ContentHashed, ChronologyAttributes[str]):
             foreign_ids=tuple(sorted(s.stable_hash for s in stacks if isinstance(s, ForeignStack))),
         )
 
+    @property
+    def id(self) -> str:
+        """Display alias for `stable_hash`, as a Target's and a Mosaic's."""
+        return self.stable_hash
+
     def __hash__(self):
         return hash_list_int([self.content_hash])
 
