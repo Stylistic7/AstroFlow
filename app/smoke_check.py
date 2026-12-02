@@ -14,6 +14,10 @@ import urllib.request
 
 BUNDLED = ("solve-field", "vips", "graxpert")
 DONE = {"SUCCEEDED", "SKIPPED", "RECLAIMED"}
+# The ops that call a tool the user installs. On a machine whose tools check
+# reports the tool missing they fail and the nodes behind them never run; the
+# check expects exactly that there, and nothing else.
+TOOL_OPS = {"bxt_channel": "rc-astro", "sxt_channel": "rc-astro"}
 
 
 def get(url, method="GET", timeout=60):
@@ -62,17 +66,58 @@ def main(base, sha):
         time.sleep(60)
         return remaining() == 0
     wait("the graph going idle", idle, 3600, every=20)
+    missing = {name for node in tools for name, t in node["tools"].items() if not t["ok"]}
     for kind, ident, pipeline in cart:
-        states = get(f"{base}/api/workflow_graph/{kind}/{ident}/{urllib.parse.quote(pipeline)}",
-                     timeout=300).get("state") or {}
-        counts = {}
-        for v in states.values():
-            s = v.get("state") if isinstance(v, dict) else v
-            counts[s] = counts.get(s, 0) + 1
-        if not states or set(counts) - DONE:
-            sys.exit(f"FAIL: {kind} {ident} {pipeline}: {counts}")
-        print(f"ok  {kind} {ident[:8]} {pipeline}: {counts}")
+        graph = get(f"{base}/api/workflow_graph/{kind}/{ident}/{urllib.parse.quote(pipeline)}",
+                    timeout=300)
+        states = graph.get("state") or {}
+        by_state = {}
+        for nid, v in states.items():
+            by_state.setdefault(v["state"], set()).add(nid)
+        counts = {s: len(ids) for s, ids in by_state.items()}
+        failed = by_state.get("FAILED", set())
+        stopped = {states[nid]["displayName"] for nid in failed}
+        tools_wanted = {TOOL_OPS.get(op) for op in stopped}
+        unexplained = (set(counts) - DONE - {"FAILED", "NO_STATE_RUNTIME"}
+                       or tools_wanted - missing
+                       or by_state.get("NO_STATE_RUNTIME", set()) - behind(graph.get("skeleton") or [], failed))
+        if not states or unexplained:
+            sys.exit(f"FAIL: {kind} {ident} {pipeline}: {counts}, failed {sorted(stopped)}, "
+                     f"tools missing {sorted(missing)}")
+        note = (f"; without {', '.join(sorted(tools_wanted))} the pass stops at "
+                f"{', '.join(sorted(stopped))}, with {counts.get('NO_STATE_RUNTIME', 0)} nodes behind them"
+                if failed else "")
+        print(f"ok  {kind} {ident[:8]} {pipeline}: {counts}{note}")
 
+
+def behind(skeleton, failed):
+    """The ids reachable from `failed` along the skeleton's `next` edges: a
+    group's successors follow its members, and a group reached as a successor
+    stands for its members."""
+    succ, members, holder = {}, {}, {}
+
+    def visit(entries, group):
+        for e in entries:
+            nid = e["id"]
+            if group:
+                members.setdefault(group, set()).add(nid)
+                holder[nid] = group
+            nxt = e.get("next") or []
+            succ.setdefault(nid, set()).update(n["id"] for n in nxt)
+            visit(nxt, group)
+            visit(e.get("definition") or [], nid)
+    visit(skeleton, None)
+    seen, todo = set(), list(failed)
+    while todo:
+        nid = todo.pop()
+        if nid in seen:
+            continue
+        seen.add(nid)
+        todo.extend(succ.get(nid, ()))
+        todo.extend(members.get(nid, ()))
+        if nid in holder:
+            todo.extend(succ.get(holder[nid], ()))
+    return seen - set(failed)
 
 if __name__ == "__main__":
     main(sys.argv[1].rstrip("/"), sys.argv[2])

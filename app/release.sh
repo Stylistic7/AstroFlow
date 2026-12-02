@@ -17,7 +17,9 @@
 # astroflow-clean; ~/.ssh/astroflow_vm in all three. Both test VMs keep
 # a small library and a cart, so each smoke check runs a real pass: six RC71
 # e308 Pane 17 H frames in ~/Pictures/AstroFlow/Raw, and target 4c593d16 on
-# "OSS Stack + OSS Mosaic" in the cart (no Siril, which users install). Also the Windows
+# "OSS Stack + OSS Mosaic" in the cart. Neither VM has Siril or RC Astro, which
+# users install, so the pass stops at the RC Astro ops and the check expects
+# that (app/smoke_check.py TOOL_OPS). Also the Windows
 # inputs in ~/Projects/AstroFlow-build-inputs; Homebrew's astrometry-net and vips at
 # app/homebrew.lock's versions. About 4.5 h (the Windows build is most of it:
 # Inno Setup compiles under emulation), 40 GB of disk and much of the RAM:

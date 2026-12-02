@@ -8,9 +8,9 @@ order, given the moon, the weather and what the library already holds.
 
 It runs on your own computer, as a local web app, and reaches for the best tool for each job
 rather than reimplementing it: Siril for stacking, astrometry.net for plate solving, GraXpert
-for background extraction, and, if you have them, PixInsight and the RC Astro tools. Every
-product is addressed by the content it was made from, so nothing is computed twice and a
-change upstream rebuilds exactly what depends on it.
+for background extraction, the RC Astro tools for deconvolution and star separation, and
+PixInsight if you have it. Every product is addressed by the content it was made from, so
+nothing is computed twice and a change upstream rebuilds exactly what depends on it.
 
 The longer aim is a full-sky, amateur-driven survey at half an arcsecond per pixel, assembled
 from thousands of telescopes. The pieces built for one person's library are the same pieces
@@ -36,9 +36,10 @@ their publishers, and the Gaia XP catalogue the photometry uses from the project
 each file checked against the sha256 in `core/refdata/manifest.txt`; GraXpert fetches its own
 model. A machine that already keeps the index files or the catalogue elsewhere names them with
 `ASTROFLOW_INDEX_DIR` and `ASTROFLOW_GAIA_CATALOG`, and fetches nothing. You install
-[Siril](https://siril.org) 1.4 yourself, and optionally [PixInsight](https://pixinsight.com)
-and the [RC Astro](https://www.rc-astro.com) tools; the app's Third-Party Tools page shows what
-it found, what each one is for, and how much of the reference data is in place.
+[Siril](https://siril.org) 1.4 and the [RC Astro](https://www.rc-astro.com) tools (2.6.11 or
+newer) yourself, and optionally [PixInsight](https://pixinsight.com); without RC Astro a pipeline
+stops at deconvolution and star separation. The app's Third-Party Tools page shows what it
+found, what each one is for, and how much of the reference data is in place.
 
 On first launch the app opens at `http://localhost:8000`. The Folders page is where you name
 the folder your capture software writes to and the folder the products go to; the rest
