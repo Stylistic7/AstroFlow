@@ -55,6 +55,13 @@ def main(base, sha):
     cart = get(f"{base}/api/shopping_cart")
     if not cart:
         sys.exit("FAIL: the cart is empty, so no pipeline would run: give the VM a library and a cart")
+    # A cart item naming a pipeline this release does not have runs nothing,
+    # while the graph page still serves the snapshot an earlier release stored
+    # for it, which would pass for a run.
+    pipelines = {p["name"] for p in get(f"{base}/api/pipelines")["pipelines"]}
+    for kind, ident, pipeline in cart:
+        if pipeline not in pipelines:
+            sys.exit(f"FAIL: the cart's {kind} {ident[:8]} names a pipeline this release lacks: {pipeline}")
 
     def remaining():   # None until the first pass reports
         totals = get(f"{base}/api/compute_graph/status").get("_totals")
