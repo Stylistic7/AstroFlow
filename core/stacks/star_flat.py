@@ -48,7 +48,7 @@ from hashing import hash_list, hash_list_int
 from metadata.classes import FrameHash, ImageMetadata, MetadataDict
 from metadata.image_types import is_light_frame, is_master
 from metadata.star_photometry import SCHEMA as PHOTOMETRY_SCHEMA
-from stacks.composite_stack import CalibrationStack, CalibrationStacksDict, Stack, _camera_id_hash_from
+from stacks.composite_stack import CalibrationStack, CalibrationStacksDict, Stack
 from stacks.run import RunsDict
 from stacks.star_flat_gain import (
     GAIN_BAND_PX, GAIN_LIMITS, GAIN_MAX_SUBS, GAIN_METHOD, GAIN_SCALE, FlatGain, fit_gain,
@@ -189,9 +189,9 @@ def _group_content_hash(frames) -> str:
 
 def star_flat_candidates(metadata: MetadataDict, fingerprints: dict) -> StarFlatCandidates:
     """One candidate per (camera identity, focal length, filter) with at
-    least MIN_SUBS plate-solved lights. Camera identity is the defect-
-    fingerprint hash (sensor geometry alone when a frame has no consensus),
-    never INSTRUME — the same rule as every other stack."""
+    least MIN_SUBS plate-solved lights. Camera identity is the defect
+    cluster's id (sensor geometry alone when a frame has none), never
+    INSTRUME — the same rule as every other stack."""
     groups: dict[tuple, list] = {}
     for h, m in metadata.items():
         header = m.header
@@ -207,7 +207,7 @@ def star_flat_candidates(metadata: MetadataDict, fingerprints: dict) -> StarFlat
             continue
         if focal <= 0:
             continue        # bad metadata; also keeps _focal_clusters' log() defined
-        cam = _camera_id_hash_from(m, fingerprints.get(FrameHash(h), ())) or f"{m.width_pixels}x{m.height_pixels}"
+        cam = fingerprints.get(FrameHash(h)) or f"{m.width_pixels}x{m.height_pixels}"
         groups.setdefault((cam, filt), []).append((focal, FrameHash(h)))
 
     candidates = StarFlatCandidates()

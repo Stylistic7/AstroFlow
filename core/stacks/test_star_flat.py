@@ -121,8 +121,9 @@ def test_candidates_group_by_camera_focal_and_filter_and_skip_unusable():
 def test_candidates_split_by_camera_fingerprint():
     lib = MetadataDict()
     lib.update(_library(30)); lib.update(_library(30, start=100))
-    fingerprints = ({FrameHash(f"c{i:04d}"): (1, 2, 3) for i in range(30)}
-                    | {FrameHash(f"c{i:04d}"): (7, 8, 9) for i in range(100, 130)})
+    # The map names each body by its oldest frame (clustering.fingerprint).
+    fingerprints = ({FrameHash(f"c{i:04d}"): "c0000" for i in range(30)}
+                    | {FrameHash(f"c{i:04d}"): "c0100" for i in range(100, 130)})
     cands = star_flat_candidates(lib, fingerprints)
     assert len(cands) == 2 and {v.camera_id_hash is not None for v in cands.values()} == {True}
     assert len(star_flat_candidates(lib, {})) == 1               # no fingerprints: one sensor bucket

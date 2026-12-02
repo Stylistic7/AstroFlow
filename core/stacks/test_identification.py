@@ -114,12 +114,11 @@ def test_two_stacks_different_image_sizes(test_context):
     assert stack.image_scale == 1.0
 
 
-def test_identify_camera_fingerprints_builds_map_keyed_by_consensus(test_context):
+def test_identify_camera_fingerprints_gives_each_body_one_id(test_context):
     """`identify_camera_fingerprints` returns a FingerprintMap where
-    same-camera frames share the same consensus tuple and different-
-    camera frames have different consensus tuples. Built ONCE globally,
-    not per spatial group — that's why it can attribute a camera
-    spread across many pointings."""
+    same-camera frames share one camera id and different-camera frames
+    have different ids. Built ONCE globally, not per spatial group —
+    that's why it can attribute a camera spread across many pointings."""
     from stacks.identification import build_fingerprint_map
 
     make_synthetic_frames(
@@ -153,13 +152,15 @@ def test_identify_camera_fingerprints_builds_map_keyed_by_consensus(test_context
             if prefix in str(m.filename):
                 by_prefix[prefix].append(h)
 
-    a_consensuses = {fp.get(h) for h in by_prefix["bodyA"]}
-    b_consensuses = {fp.get(h) for h in by_prefix["bodyB"]}
-    # All A frames share one consensus; all B frames share another.
-    assert len(a_consensuses) == 1 and None not in a_consensuses
-    assert len(b_consensuses) == 1 and None not in b_consensuses
-    # A and B have DIFFERENT consensuses (different bodies).
-    assert a_consensuses != b_consensuses
+    a_ids = {fp.get(h) for h in by_prefix["bodyA"]}
+    b_ids = {fp.get(h) for h in by_prefix["bodyB"]}
+    # All A frames share one id; all B frames share another.
+    assert len(a_ids) == 1 and None not in a_ids
+    assert len(b_ids) == 1 and None not in b_ids
+    # A and B have DIFFERENT ids (different bodies), and each id names one
+    # of the body's own frames (its oldest clustered one: `camera_ids`).
+    assert a_ids != b_ids
+    assert a_ids <= set(by_prefix["bodyA"]) and b_ids <= set(by_prefix["bodyB"])
 
 
 def test_two_bodies_separated_by_fingerprint_alone(test_context):

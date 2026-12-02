@@ -21,34 +21,6 @@ from cache.content_hashed import ContentHashed
 from cache.context_ref import ContextRef
 
 
-def _camera_id_hash_from(
-    imaging: "ImagingAttributes", consensus: tuple[int, ...]
-) -> str | None:
-    """Stable hash binding camera identity to (sensor shape, defect consensus).
-    None if consensus is empty (no fingerprint → no known camera).
-
-    Derived from PIXELS ONLY. `INSTRUME` is deliberately absent: it is free
-    text the capture software chooses, it is not unique to a body (every
-    ASI2600MM Duo ships the same string), and it can change under the user
-    mid-session — on 2026-02-16 one camera renamed itself from
-    "ASI Camera (1)" to "ZWO ASI2600MM Duo" when its driver reconnected, which
-    split one physical sensor into two identities and cost four Starbase light
-    stacks their flat masters. A defect consensus is a property of the silicon
-    and survives a driver's opinion of itself.
-
-    Sensor shape stays in the hash for two reasons, and it is not a header
-    string: consensus entries are flat pixel INDICES, which only mean anything
-    relative to a known array shape, and shape separates two sensors that
-    improbably agree on a consensus tuple.
-    """
-    if not consensus:
-        return None
-    return hash_list([
-        (imaging.height_pixels, imaging.width_pixels),
-        consensus,
-    ])
-
-
 @beartype
 @dataclass(frozen=True)
 class BaseStack(
@@ -59,9 +31,10 @@ class BaseStack(
 ):
     """Common base for all stacks (light and calibration). Contains Runs."""
     contents: RunsDict
-    # Hash of the canonical defect-fingerprint consensus for this Stack's
-    # camera. None for bias-only calibration stacks (no defect signal) and
-    # for any other stack whose frames lack a confident camera identity.
+    # The camera's id: the content hash of the oldest frame its defect
+    # cluster holds (`clustering.fingerprint.FingerprintMap`). None for
+    # bias-only calibration stacks (no defect signal) and for any other stack
+    # whose frames lack a confident camera identity.
     camera_id_hash: str | None = None
 
     def all_frames(self) -> list[FrameHash]:
@@ -99,7 +72,7 @@ class Stack(BaseStack, AstrometricAttributes):
         frames: Sequence[FrameHash],
         metadata: MetadataDict,
         max_run_gap,
-        camera_consensus: tuple[int, ...] = (),
+        camera_id: str | None = None,
     ) -> Optional["Stack"]:
         metadata_list = [i for h, i in metadata.items() if h in frames]
 
@@ -155,9 +128,6 @@ class Stack(BaseStack, AstrometricAttributes):
 
         content_hash = hash_list(sorted(r.content_hash for r in contents.values()))
 
-        camera_id_hash = _camera_id_hash_from(
-            imaging_attributes, camera_consensus
-        )
         attributes: dict[str, Any] = (
             asdict(chronology_attributes)
             | asdict(imaging_attributes)
@@ -166,7 +136,7 @@ class Stack(BaseStack, AstrometricAttributes):
                 "content_hash": content_hash,
                 "contents": contents,
                 "state": frozendict(),
-                "camera_id_hash": camera_id_hash,
+                "camera_id_hash": camera_id,
             }
         )
 
@@ -231,9 +201,8 @@ class CalibrationStack(BaseStack):
     def from_run(
         cls,
         run: BaseRun,
-        camera_consensus: tuple[int, ...] = (),
+        camera_id: str | None = None,
     ) -> "CalibrationStack":
-        camera_id_hash = _camera_id_hash_from(run, camera_consensus)
         return cls(
             content_hash=run.content_hash,
             image_type=run.image_type,
@@ -249,7 +218,7 @@ class CalibrationStack(BaseStack):
             newest_date=run.newest_date,
             state=frozendict(),
             contents=RunsDict({run.stable_hash: run}),
-            camera_id_hash=camera_id_hash,
+            camera_id_hash=camera_id,
         )
 
     def __hash__(self):

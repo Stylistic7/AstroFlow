@@ -10,6 +10,7 @@ from .fingerprint import (
     build_overlap,
     initial_clusters,
     anchor_reassign,
+    camera_ids,
     consensus_pixels_for_cluster,
     cluster_by_fingerprint,
     attribute_by_consensus,

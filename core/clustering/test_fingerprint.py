@@ -407,3 +407,26 @@ def test_attribute_by_locality_folder_beats_ambiguous_header():
         sensor_consensuses={_SENSOR_A: [_CONS_A, _CONS_B]},
     )
     assert out == {_h("x"): _CONS_B}
+
+
+def test_camera_id_is_the_oldest_members_hash_and_stays_put():
+    """A camera is named by the oldest frame its cluster holds, the rule
+    every stable hash follows, so frames joining later leave the id alone.
+    Ties on the date break on the hash."""
+    from types import SimpleNamespace
+    from clustering.fingerprint import camera_ids
+
+    def frame(date):
+        return SimpleNamespace(header={"DATE-OBS": date})
+    metadata = {
+        "f_new": frame("2026-12-02T03:00:00"), "f_old": frame("2023-05-14T05:00:00"),
+        "f_mid": frame("2024-01-07T07:33:29"), "f_tie": frame("2023-05-14T05:00:00"),
+        "g_only": frame("2026-07-25T04:00:00"),
+    }
+    body_a, body_b = (1, 2, 3), (7, 8, 9)
+    before = camera_ids({body_a: ["f_mid", "f_old"], body_b: ["g_only"]}, metadata)
+    assert before == {body_a: "f_old", body_b: "g_only"}
+    after = camera_ids({body_a: ["f_mid", "f_old", "f_new"], body_b: ["g_only"]}, metadata)
+    assert after == before, "a new night's frames must not rename the body"
+    tied = camera_ids({body_a: ["f_tie", "f_old"]}, metadata)
+    assert tied == {body_a: "f_old"}, "the same date breaks on the hash, so the choice is deterministic"

@@ -29,15 +29,15 @@ def _group_by_camera(
     fingerprint_map,
 ) -> tuple[
     dict[tuple, set[FrameHash]],
-    dict[tuple, tuple[int, ...]],
+    dict[tuple, str | None],
 ]:
     """Group calibration frames by physical camera identity.
 
-    The key is `(sensor_key, consensus_tuple)` — geometry plus defect
-    fingerprint, no header strings. Frames in `fingerprint_map` use the
-    consensus from that map (built globally upstream for light frames).
+    The key is `(sensor_key, camera_id)` — geometry plus the defect
+    cluster's id, no header strings. Frames in `fingerprint_map` use the id
+    from that map (built globally upstream for light frames).
     Calibration-only frames — biases, low-defect flats — fall back to
-    `(sensor_key, ())`; the empty consensus tells downstream
+    `(sensor_key, None)`; the missing id tells downstream
     `CalibrationStack.from_run` to leave `camera_id_hash=None`.
 
     `INSTRUME` used to lead this key. Dropping it strictly reduces false
@@ -48,16 +48,16 @@ def _group_by_camera(
 
     Returns:
         frames_for_camera: camera_key -> set of frame hashes
-        consensus_for_camera: camera_key -> consensus tuple
+        id_for_camera: camera_key -> camera id, None without a fingerprint
     """
     frames_for_camera: dict[tuple, set[FrameHash]] = {}
-    consensus_for_camera: dict[tuple, tuple[int, ...]] = {}
+    id_for_camera: dict[tuple, str | None] = {}
     for h, m in metadata.items():
-        consensus = fingerprint_map.get(FrameHash(h), ())
-        key = (sensor_key(m.header), consensus)
+        camera_id = fingerprint_map.get(FrameHash(h))
+        key = (sensor_key(m.header), camera_id)
         frames_for_camera.setdefault(key, set()).add(FrameHash(h))
-        consensus_for_camera[key] = consensus
-    return frames_for_camera, consensus_for_camera
+        id_for_camera[key] = camera_id
+    return frames_for_camera, id_for_camera
 
 
 @node
@@ -135,13 +135,13 @@ def identify_calibration_stacks(
         frames_for_dir.setdefault(
             os.path.dirname(m.filename), set()
         ).add(FrameHash(h))
-    # `camera_key` here is the synthetic tuple `(sensor_key, consensus_tuple)`
-    # where `consensus_tuple` is empty for biases / low-defect frames that
+    # `camera_key` here is the synthetic tuple `(sensor_key, camera_id)`
+    # where `camera_id` is None for biases / low-defect frames that
     # cannot be fingerprinted. Frames sharing the same camera_key are from
     # the same physical sensor (or from the same sensor GEOMETRY if no
     # fingerprint is available — biases need session-affinity attribution
     # to choose between same-model bodies, deferred).
-    frames_for_camera, consensus_for_camera = _group_by_camera(
+    frames_for_camera, id_for_camera = _group_by_camera(
         metadata, fingerprint_map
     )
     frames_for_exposure = group_by_header(metadata.values(), "EXPOSURE", 0.0)
@@ -149,24 +149,24 @@ def identify_calibration_stacks(
 
     def new_stack(
         frames: list[FrameHash],
-        camera_consensus: tuple[int, ...],
+        camera_id: str | None,
     ) -> CalibrationStack:
         # Only this run's frames, not the whole non-master library: that was
         # pickled into every calibration run task and hashed into its key.
         run = ray.get(calibration_run_from_frames.remote(
             frames, MetadataDict({h: metadata[h] for h in sorted(frames)})))
         assert run.image_type in ["bias", "dark", "flat"]
-        return CalibrationStack.from_run(run, camera_consensus=camera_consensus)
+        return CalibrationStack.from_run(run, camera_id=camera_id)
 
     stacks = CalibrationStacksDict()
 
-    def add_stack(frames: list[FrameHash], consensus: tuple[int, ...]) -> None:
+    def add_stack(frames: list[FrameHash], camera_id: str | None) -> None:
         # One malformed run — e.g. a flat sequence captured with per-frame
         # auto-exposure drift (unsupported, decision 2026-09-05) — must not
         # block calibration identification for every other camera and
         # filter: the ice-flat O run did exactly that for a full day.
         try:
-            stack = new_stack(frames, consensus)
+            stack = new_stack(frames, camera_id)
         except Exception as e:
             log.error(
                 "Skipping unstackable calibration run",
@@ -180,12 +180,12 @@ def identify_calibration_stacks(
     for camera_key, dir_frames in itertools.product(
         frames_for_camera, frames_for_dir.values()
     ):
-        consensus = consensus_for_camera[camera_key]
+        camera_id = id_for_camera[camera_key]
         bias_frames = frames_for_image_type.get(
             "bias", set()
         ) & frames_for_camera.get(camera_key, set()) & dir_frames
         for run in get_runs(bias_frames):
-            add_stack(run, consensus)
+            add_stack(run, camera_id)
 
         for exposure in frames_for_exposure:
             dark_frames = (
@@ -195,7 +195,7 @@ def identify_calibration_stacks(
                 & dir_frames
             )
             for run in get_runs(dark_frames):
-                add_stack(run, consensus)
+                add_stack(run, camera_id)
 
         # Flats group by EXPOSURE too, exactly like darks: a filter shot
         # twice at different metered exposures (aborted-then-reshot sky
@@ -217,7 +217,7 @@ def identify_calibration_stacks(
                     & dir_frames
                 )
                 for run in get_runs(flat_frames):
-                    add_stack(run, consensus)
+                    add_stack(run, camera_id)
 
     log.info("Calibration stacks identified", keys=list(stacks.keys()))
     return stacks

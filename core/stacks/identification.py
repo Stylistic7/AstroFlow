@@ -37,7 +37,7 @@ def build_fingerprint_map(
     fingerprint_o_min: int = clustering.fingerprint._DEFAULT_O_MIN,
     fingerprint_consensus_merge_min: int = clustering.fingerprint._DEFAULT_CONSENSUS_MERGE_MIN,
 ) -> FingerprintMap:
-    """Assign each light frame a camera identity (consensus tuple), in three
+    """Assign each light frame a camera id, in three
     passes of decreasing confidence so we don't discard usable subs:
 
     1. **Defect clustering** (`cluster_by_fingerprint`): frames with >=
@@ -77,7 +77,8 @@ def build_fingerprint_map(
             by_pre_group.setdefault(sensor_of[h], []).append(h)
 
     import gc
-    fp = FingerprintMap()
+    fp: dict[FrameHash, tuple[int, ...]] = {}
+    members: dict[tuple[int, ...], list[FrameHash]] = {}
     sensor_consensuses: dict[tuple, list[tuple[int, ...]]] = {}
     leftover: list[FrameHash] = []
     n_subset = 0
@@ -91,6 +92,7 @@ def build_fingerprint_map(
         ):
             if consensus:
                 consensuses.append(consensus)
+                members.setdefault(consensus, []).extend(cluster_frames)
                 for h in cluster_frames:
                     fp[h] = consensus
             else:
@@ -141,7 +143,17 @@ def build_fingerprint_map(
         by_locality=len(fallback),
         total=len(metadata),
     )
-    return fp
+    # Frames placed by shape alone (no fingerprinted body of that geometry)
+    # form one camera per sensor geometry, named like any other by its
+    # oldest frame.
+    for h, consensus in fp.items():
+        if consensus == clustering.SHAPE_ONLY_IDENTITY:
+            members.setdefault((consensus, sensor_of[h]), []).append(h)
+    ids = clustering.camera_ids(members, metadata)
+    return FingerprintMap({
+        h: ids[(consensus, sensor_of[h]) if consensus == clustering.SHAPE_ONLY_IDENTITY else consensus]
+        for h, consensus in fp.items()
+    })
 
 
 @node
@@ -234,7 +246,7 @@ def identify_stacks(
     @beartype
     def camera_clusters(
         frames: tuple[FrameHash, ...],
-    ) -> Iterator[tuple[tuple[FrameHash, ...], tuple[int, ...]]]:
+    ) -> Iterator[tuple[tuple[FrameHash, ...], str]]:
         # Two-level discrete clustering: first by sensor geometry (NAXIS,
         # XPIXSZ) — cheap and exact — then by camera fingerprint (looked
         # up from `fingerprint_map`, which was clustered once upfront).
@@ -257,8 +269,7 @@ def identify_stacks(
         for cluster in clustering.cluster_discrete(cameras):
             cluster_frames, keys = zip(*cluster)
             assert len(set(keys)) == 1
-            camera_consensus = keys[0][-1]
-            yield cluster_frames, camera_consensus
+            yield cluster_frames, keys[0][-1]
 
     @beartype
     def rotation_clusters(
@@ -308,7 +319,7 @@ def identify_stacks(
 
     new_stacks = StacksDict()
     for scale_frames in scale_clusters():
-        for camera_frames, camera_consensus in camera_clusters(scale_frames):
+        for camera_frames, camera_id in camera_clusters(scale_frames):
             for rotation_frames in rotation_clusters(camera_frames):
                 for filter_frames in filter_clusters(rotation_frames):
                     for exposure_frames in exposure_clusters(filter_frames):
@@ -325,7 +336,7 @@ def identify_stacks(
                                 exposure_frames,
                                 metadata=metadata,
                                 max_run_gap=max_run_gap,
-                                camera_consensus=camera_consensus,
+                                camera_id=camera_id,
                             )
                             if new_stack is not None:
                                 # In the node body on purpose: the key hashes only

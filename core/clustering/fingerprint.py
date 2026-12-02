@@ -75,8 +75,18 @@ from metadata.classes import DefectTable, FrameHash
 log = structlog.get_logger()
 
 
-class FingerprintMap(dict[FrameHash, tuple[int, ...]]):
-    """Frame-hash → canonical camera-consensus pixel tuple.
+class FingerprintMap(dict[FrameHash, str]):
+    """Frame-hash → camera id.
+
+    A camera's id is the content hash of the oldest frame its defect
+    cluster holds (`camera_ids`), the rule every stable hash follows: a run,
+    a stack and a target are all named by their oldest frame, and so is the
+    sensor that took it. Derived from pixels only. `INSTRUME` is free text
+    the capture software chooses, not unique to a body (every ASI2600MM Duo
+    ships the same string), and it changes under the user: on 2026-02-16 a
+    camera renamed itself from "ASI Camera (1)" to "ZWO ASI2600MM Duo" when
+    its driver reconnected, which split one sensor into two identities and
+    cost four Starbase light stacks their flat masters.
 
     Built once globally over ALL fingerprintable light frames so that
     same-camera frames spread across many pointings still aggregate into
@@ -93,6 +103,20 @@ class FingerprintMap(dict[FrameHash, tuple[int, ...]]):
 
     def __str__(self):
         return f"FingerprintMap({len(self)})"
+
+
+def camera_ids(members: dict, metadata) -> dict:
+    """One id per camera cluster (any key): the content hash of the oldest
+    frame the clustering placed in it, by DATE-OBS and then by hash. Named by a frame,
+    the id stays put as later frames join; a hash of the consensus pixels
+    moved every time the pool grew (one body was renamed three times in the
+    night of 2026-12-01 and every master of it re-keyed each time). Only
+    the clustered members name the camera, not the frames attributed to it
+    afterwards by subset or locality, whose attribution is the less certain."""
+    return {
+        consensus: min(frames, key=lambda h: (metadata[h].header["DATE-OBS"], h))
+        for consensus, frames in members.items()
+    }
 
 
 _DEFAULT_MIN_DEFECT = 100
