@@ -111,14 +111,11 @@ export default function ShoppingCartPanel() {
   const cartUrl = (type, id, pipeline) =>
     `/api/shopping_cart/${type}/${id}/${encodeURIComponent(pipeline)}`;
 
-  // Removing the All-Sky Image under a pipeline removes every filter's entry.
+  // The sky row's id is "sky": one request removes every filter's entry.
   const confirmRemoveCart = async () => {
     const item = removeCartTarget;
     setRemoveCartTarget(null);
-    const entries = item.type === "sky"
-      ? cart.filter(([t, , p]) => t === "sky" && p === item.pipeline).map(([t, id]) => [t, id])
-      : [[item.type, item.id]];
-    await Promise.all(entries.map(([t, id]) => fetch(cartUrl(t, id, item.pipeline), { method: "DELETE" })));
+    await fetch(cartUrl(item.type, item.id, item.pipeline), { method: "DELETE" });
   };
 
   // The star is priority, in the sky and in the cluster: the planner gives

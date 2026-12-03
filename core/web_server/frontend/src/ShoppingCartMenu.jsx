@@ -12,16 +12,15 @@ import {
 import ShoppingCartIcon from '@mui/icons-material/ShoppingCart';
 import ShoppingCartOutlinedIcon from '@mui/icons-material/ShoppingCartOutlined';
 import AstroFlowContext from './AstroFlowContext.jsx';
-import { usePipelines, useSkies } from './useVersions.js';
+import { usePipelines } from './useVersions.js';
 
 
 export default function ShoppingCartMenu({ objectType, objectId }) {
   const { shoppingCart } = useContext(AstroFlowContext);
   const pipelines = usePipelines();
-  const { skies } = useSkies(shoppingCart);
   // The All-Sky Image is one thing to the user and one entry per filter's
-  // sky in the cart: adding it under a pipeline carts each sky the library
-  // has, removing it uncarts them all.
+  // sky in the cart: `sky/sky/<pipeline>` carts or uncarts every sky the
+  // library has in one request (web_server/backend/app.py).
   const isSky = objectType === "sky";
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -40,11 +39,10 @@ export default function ShoppingCartMenu({ objectType, objectId }) {
     setBusy(true);
     try {
       const isQueued = queuedPipelines.has(pipelineName);
-      const ids = isSky ? skies.filter((s) => s.exists).map((s) => s.id) : [objectId];
-      await Promise.all(ids.map((id) => fetch(
-        `/api/shopping_cart/${objectType}/${id}/${encodeURIComponent(pipelineName)}`,
+      await fetch(
+        `/api/shopping_cart/${objectType}/${objectId}/${encodeURIComponent(pipelineName)}`,
         { method: isQueued ? 'DELETE' : 'POST' },
-      )));
+      );
     } finally {
       setBusy(false);
     }

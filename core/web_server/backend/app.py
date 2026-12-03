@@ -258,6 +258,17 @@ def get_finish_listing():
     return {"finishes": finish_listing()}
 
 
+def _cart_entries(object_type: str, object_id: str, pipeline_name: str) -> list[tuple]:
+    """The cart entries one request means. The All-Sky Image is one thing to
+    the user and one entry per filter's sky in the cart (`allsky.sky`), so
+    `sky/sky/<pipeline>` is every sky the library holds, under that pipeline,
+    in ONE request: seven requests at once lost entries to each other, each
+    writing the cart it had read (2026-12-02, three filters of seven)."""
+    if object_type == "sky" and object_id == "sky":
+        return [("sky", sid, pipeline_name) for sid in sorted(context.skies or {})]
+    return [(object_type, object_id, pipeline_name)]
+
+
 @app.route("/api/shopping_cart/<object_type>/<object_id>/<path:pipeline_name>", methods=["POST"])
 def add_to_shopping_cart(object_type, object_id, pipeline_name):
     """Add a cart entry. Pipeline name is the sole variant axis — what
@@ -271,10 +282,9 @@ def add_to_shopping_cart(object_type, object_id, pipeline_name):
     from web_server.backend.announcer import announce
     from state.actor import state as state_handle
     cart = list(context.shopping_cart or [])
-    entry = (object_type, object_id, pipeline_name)
-    if entry not in cart:
-        cart.append(entry)
-        context.shopping_cart = cart
+    added = [e for e in _cart_entries(object_type, object_id, pipeline_name) if e not in cart]
+    if added:
+        context.shopping_cart = cart + added
         state_handle.drain_and_restart()
     announce("reload_data")
     return Response(status=204)
@@ -287,10 +297,10 @@ def remove_from_shopping_cart(object_type, object_id, pipeline_name):
     from web_server.backend.announcer import announce
     from state.actor import state as state_handle
     cart = list(context.shopping_cart or [])
-    entry = (object_type, object_id, pipeline_name)
-    if entry in cart:
-        cart.remove(entry)
-        context.shopping_cart = cart
+    gone = set(_cart_entries(object_type, object_id, pipeline_name))
+    kept = [e for e in cart if tuple(e) not in gone]
+    if len(kept) != len(cart):
+        context.shopping_cart = kept
     state_handle.drain_and_restart()
     announce("reload_data")
     return Response(status=204)
