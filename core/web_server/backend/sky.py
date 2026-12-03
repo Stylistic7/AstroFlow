@@ -15,7 +15,8 @@ import re
 
 from flask import Blueprint, Response, abort, jsonify
 
-from allsky.maps import load_map, map_name, sky_manifest, sky_of_map, sky_pipelines, slugify
+from allsky.manifest import manifest_size
+from allsky.maps import load_map, map_mtime, map_name, sky_manifest, sky_of_map, sky_pipelines, slugify
 from allsky.sky import FILTERS
 from context import local_context as context
 from dependency_graph.members import unfinished_key
@@ -42,10 +43,10 @@ def skies():
                                  if s in members.get(sid, ())]}
             try:
                 path = sky_manifest(pipeline, f)
-                m = load_map(entry["name"])
-                entry.update(published=True, mtime=m.mtime, maxOrder=m.max_order,
-                             regions=len(m.tree.regions), path=str(path))
-            except (FileNotFoundError, ValueError):
+                max_order, regions = manifest_size(path)
+                entry.update(published=True, mtime=map_mtime(path), maxOrder=max_order,
+                             regions=regions, path=str(path))
+            except FileNotFoundError:
                 pass
             filters.append(entry)
         pipelines.append({"name": pipeline, "slug": slugify(pipeline),

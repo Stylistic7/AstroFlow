@@ -128,6 +128,21 @@ def test_the_viewer_reads_the_sky_as_a_map(client):
     assert not other["carted"] and not any(f["published"] for f in other["filters"])
 
 
+def test_the_sky_list_reads_the_manifest_header_and_never_builds_the_map(client, sky, monkeypatch):
+    # The list is polled every 30 s by every page; building the measured map
+    # samples two dozen finest tiles per published sky, 18 s a worker.
+    import web_server.backend.sky as backend
+    def never(name):
+        raise AssertionError(f"the sky list built the map {name}")
+    monkeypatch.setattr(backend, "load_map", never)
+    maps._cache.clear()
+    listing = client.get("/api/sky").get_json()
+    mine = next(p for p in listing["pipelines"] if p["name"] == PIPELINE)
+    h = next(f for f in mine["filters"] if f["filter"] == "H")
+    assert h["published"] and h["maxOrder"] == 6 and h["regions"] == len(ManifestMap(sky["manifest"]).regions)
+    assert h["mtime"] == pytest.approx(sky["manifest"].stat().st_mtime)
+
+
 def test_the_hips_facade_serves_a_standard_tree(client):
     props = read_properties(client.get(f"/hips/{MAP}/properties").get_data(as_text=True))
     for key in ("creator_did", "obs_title", "dataproduct_type", "hips_version", "hips_release_date",

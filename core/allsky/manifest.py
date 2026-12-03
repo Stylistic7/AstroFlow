@@ -110,6 +110,13 @@ def _strip(tiles: dict) -> np.ndarray:
 
 # --- reading
 
+def manifest_size(path: Path) -> tuple[int, int]:
+    """The finest tile order and the number of regions, from the primary
+    header alone: what a listing needs, without the map's measuring step."""
+    header = fits.getheader(path)
+    return int(header["TORDER"]), int(header["NREGION"])
+
+
 class ManifestMap:
     """The tile source over a manifest: `tile`, `existing`, `properties`, as
     `allsky.hips._measured` wants them. Region files are opened on demand;
