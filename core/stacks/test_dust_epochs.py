@@ -14,7 +14,7 @@ import numpy as np
 from scipy import ndimage
 
 from stacks.dust_epochs import (
-    TOLERANCE, Mote, MoteModel, RunMap, assign_pointings, fold, render_motes,
+    TOLERANCE, Mote, MoteModel, RunMap, assign_pointings, fit_model, fold, render_motes,
 )
 
 BLOCK = 8
@@ -54,6 +54,24 @@ def _steady(n, dust=DUST_A, pointings=None, start=0, day=None):
 
 def _at(model: MoteModel, x, y):
     return next((m for m in model.motes if abs(m.x - x) <= 2 * BLOCK and abs(m.y - y) <= 2 * BLOCK), None)
+
+
+def _truth(dust):
+    m = np.ones(SHAPE, np.float32)
+    for x, y, r, depth in dust:
+        m = m * _shadow(x, y, r, depth)
+    return m
+
+
+def _rendered(model: MoteModel):
+    full = render_motes(model, (SHAPE[0] * BLOCK, SHAPE[1] * BLOCK), BLOCK)
+    return full.reshape(SHAPE[0], BLOCK, SHAPE[1], BLOCK).mean(axis=(1, 3))
+
+
+def _pooled(runs):
+    maps = [r.map for r in runs]
+    med = lambda ms: np.median(np.stack(ms), axis=0).astype(np.float32)
+    return med(maps), med(maps[0::2]), med(maps[1::2])
 
 
 # ------------------------------------------------------------------ pointings
@@ -195,3 +213,18 @@ def test_a_refined_profile_renders_at_its_own_step():
     M = render_motes(fine, (160, 200), BLOCK)
     assert abs(float(M[80, 100]) - 0.8) < 1e-6 and abs(float(M[80, 115]) - 0.9) < 1e-6 and float(M[80, 125]) == 1.0
     assert fine.motes[0].radius(BLOCK) == 16.0            # the half-depth radius in px: the first sample under 0.1
+
+
+# ------------------------------------------------------------------ one shadow, several centres
+def test_two_centres_on_one_shadow_fit_the_dip_once():
+    """A survivor beside a detector hit, or a soft mote the sharp detector
+    reads as several peaks: each centre would claim the whole dip and the
+    rendered shadows multiply. Fitted on the dip the first leaves, the
+    second is nothing."""
+    dust = [(1000.0, 600.0, 60.0, 0.02)]
+    pooled, odd, even = _pooled(_steady(6, dust=dust))
+    narrow = (0.02, 0.02, 0.02, 0.0)                     # centroids this narrow stay where they are
+    stale = (Mote(1000.0, 600.0, 16.0, narrow), Mote(1000.0, 632.0, 16.0, narrow))
+    model = fit_model(pooled, odd, even, stale, BLOCK, "e")
+    assert len(model.motes) == 1, model.summary()
+    assert float((_truth(dust) - _rendered(model)).max()) < TOLERANCE   # never a shadow deeper than the dust

@@ -52,6 +52,7 @@ STEP = 0.5               # profile radius step, blocks (what `radial_profile` fi
 MIN_SHADOW = 0.5         # a rendered shadow never falls below this: dividing by it gains at most
                          # 2x; a mote darker than that is an occultation, not a correctable shadow
 MIN_SURVIVOR_DEPTH = 0.005
+SAME_MOTE = 3            # blocks: two centres this close are one mote (a detector hit on a survivor, a refit's centroid)
 MIN_DEPTH = 0.002        # the soft detector's floor: a 0.4 % shadow 580 px wide is a visible
                          # grid of dark discs in a stretched OIII mosaic (75a1, 2026-10-13)
 TRAILING = 10            # a landing is also sought on the newest pointings alone: a whole epoch's
@@ -197,19 +198,35 @@ def _split_error(odd: np.ndarray, even: np.ndarray, mote: Mote, block: int) -> f
     return float(np.sqrt(np.sum(w * (po[:k] - pe[:k]) ** 2) / w.sum()))
 
 
+def _shadow_b(mote: Mote, shape: tuple[int, int], block: int) -> np.ndarray:
+    """One mote's multiplicative shadow at block resolution: what
+    `render_motes` draws at full resolution, on the fold's maps."""
+    yy, xx = np.mgrid[: shape[0], : shape[1]]
+    d = np.hypot(xx * block - mote.x, yy * block - mote.y) / mote.step
+    p = np.interp(d, np.arange(len(mote.profile)), mote.profile, right=0.0)
+    return np.maximum(1.0 - p, MIN_SHADOW).astype(np.float32)
+
+
 def fit_model(pooled: np.ndarray, odd: np.ndarray | None, even: np.ndarray | None,
-              survivors: tuple[Mote, ...], block: int, epoch: str) -> MoteModel:
-    """The motes of `pooled` (the epoch's pointings, medianed): the
-    detector's candidates and the survivors, each fitted as a radial shadow
-    at its centroid. A candidate is admitted only when it is in both halves
-    and its split-half error is under half its depth — correcting is then
-    better than not correcting. The model's `error` is the worst split of
-    any candidate, admitted or not: a mote still too noisy holds the epoch
-    open."""
-    cands = [(m["x"] / block, m["y"] / block, max(m["radius_px"] / block, 2.0)) for m in find_motes(pooled, block)]
-    for s in survivors:
-        if not any(abs(s.x / block - x) < 3 and abs(s.y / block - y) < 3 for x, y, _ in cands):
-            cands.append((s.x / block, s.y / block, max(s.radius(block) / block, 2.0)))
+              survivors: tuple[Mote, ...], block: int, epoch: str, same: int = SAME_MOTE) -> MoteModel:
+    """The motes of `pooled` (the epoch's pointings, medianed): the survivors
+    and the detector's candidates, each fitted as a radial shadow at its
+    centroid ON THE DIP THE MOTES ADMITTED BEFORE IT LEAVE — the survivors
+    first, then the detector's hits, strongest first. Two centres on one
+    shadow (a soft mote the sharp detector reads as several peaks, a survivor
+    and a hit) would otherwise each claim the whole dip, and the rendered
+    shadows multiply: the 1233 mm's one 2 % mote was three in its model and
+    a 6 % correction, a bright disc 500 px across in every O master of
+    October and November 2026. A candidate is admitted only when it is in
+    both halves and its split-half error is under half its depth —
+    correcting is then better than not correcting. The model's `error` is
+    the worst split of any candidate, admitted or not: a mote still too
+    noisy holds the epoch open."""
+    def near(ax, ay, bx, by):
+        return abs(ax - bx) < same * block and abs(ay - by) < same * block
+    cands = [(s.x / block, s.y / block, max(s.radius(block) / block, 2.0)) for s in survivors]
+    cands += [(m["x"] / block, m["y"] / block, max(m["radius_px"] / block, 2.0)) for m in find_motes(pooled, block)
+              if not any(near(m["x"], m["y"], s.x, s.y) for s in survivors)]
     halves = odd is not None and even is not None
     if not halves:
         # one pointing: nothing new can be told from the sky, and the
@@ -217,22 +234,24 @@ def fit_model(pooled: np.ndarray, odd: np.ndarray | None, even: np.ndarray | Non
         # field — the model is exactly them, so nothing re-keys yet
         return MoteModel.of(survivors, epoch=epoch, error=None)
     dips = [_dip(h, block) for h in (odd, even)]
+    left = np.nan_to_num(pooled, nan=1.0).astype(np.float32)   # the map with the admitted shadows divided out
     admitted, errors = [], []
     for x, y, r0 in cands:
-        prof, ext, (cx, cy) = radial_profile(pooled, x, y, r0)
+        prof, ext, (cx, cy) = radial_profile(left, x, y, r0)
         mote = _quantized(cx, cy, ext, prof, block)
-        survivor = any(abs(s.x - mote.x) < 3 * block and abs(s.y - mote.y) < 3 * block for s in survivors)
+        survivor = any(near(s.x, s.y, mote.x, mote.y) for s in survivors)
         if mote.depth < (MIN_SURVIVOR_DEPTH if survivor else MIN_DEPTH):
             continue
         if any(presence(d, s, mote, block) < 0 for d, s in dips):
             continue
-        if any(abs(a.x - mote.x) < 3 * block and abs(a.y - mote.y) < 3 * block for a in admitted):
+        if any(near(a.x, a.y, mote.x, mote.y) for a in admitted):
             continue              # a detector hit and a survivor centroid onto the same mote
         err = _split_error(odd, even, mote, block)
         errors.append(err)        # a candidate still too noisy to admit also holds the epoch open
         if err >= mote.depth / 2:
             continue
         admitted.append(mote)
+        left = left / _shadow_b(mote, left.shape, block)
     return MoteModel.of(admitted, epoch=epoch, error=max(errors) if errors else 0.0)
 
 
@@ -283,11 +302,11 @@ def _landing_index(dips: list, members: list[int], mote: Mote, block: int) -> in
     return members[min(k, len(members) - 1)]
 
 
-def _near(a: Mote, b: Mote, block: int) -> bool:
-    return abs(a.x - b.x) < 3 * block and abs(a.y - b.y) < 3 * block
+def _near(a: Mote, b: Mote, block: int, same: int) -> bool:
+    return abs(a.x - b.x) < same * block and abs(a.y - b.y) < same * block
 
 
-def fold(system: str, runs: list[RunMap], block: int) -> list[Epoch]:
+def fold(system: str, runs: list[RunMap], block: int, same: int = SAME_MOTE) -> list[Epoch]:
     """The epochs of one rig and FILTER from its runs in date order, each
     with its model. Filters are independent (Stylistic7, 2026-10-13): a camera
     opened for one filter changes only that filter's dust, and a filter shot
@@ -323,7 +342,7 @@ def fold(system: str, runs: list[RunMap], block: int) -> list[Epoch]:
         assert cur is not None and pool is not None
         odd, even = pool.halves()
         before = cur.model
-        model = fit_model(pool.pooled(pool.order), odd, even, before.motes, block, before.epoch)
+        model = fit_model(pool.pooled(pool.order), odd, even, before.motes, block, before.epoch, same)
         if odd is not None and even is not None and model.error is not None and model.error < TOLERANCE:
             cur.final = True
             model = MoteModel.of(model.motes, epoch=model.epoch, final=True, error=model.error)
@@ -391,12 +410,12 @@ def fold(system: str, runs: list[RunMap], block: int) -> list[Epoch]:
             # a change still a minority of its pointings
             checked = len(pool.order)
             known = cur.model.motes
-            found = list(fit_model(pool.pooled(pool.order), *pool.halves(), known, block, cur.model.epoch).motes)
+            found = list(fit_model(pool.pooled(pool.order), *pool.halves(), known, block, cur.model.epoch, same).motes)
             tail = pool.order[-TRAILING:]
             if 2 <= len(tail) < len(pool.order):
                 found += fit_model(pool.pooled(tail), pool.pooled(tail[0::2]), pool.pooled(tail[1::2]),
-                                   known, block, cur.model.epoch).motes
-            new = [m for m in found if not any(_near(m, k, block) for k in known)]
+                                   known, block, cur.model.epoch, same).motes
+            new = [m for m in found if not any(_near(m, k, block, same) for k in known)]
             if new:
                 mote = new[0]
                 j = _landing_index(dips, cur.runs, mote, block)

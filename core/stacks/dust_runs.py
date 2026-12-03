@@ -48,7 +48,7 @@ from file_io.types import FitsFilePath, Produced
 from hashing import hash_list
 from metadata.classes import ImageMetadata
 from pix.tasks.filters import normalize_filter
-from stacks.dust_epochs import Epoch, MoteModel, RunMap, fold
+from stacks.dust_epochs import SAME_MOTE, Epoch, MoteModel, RunMap, fold
 from stacks.run import Run
 from stacks.star_flat import _focal_clusters
 
@@ -231,7 +231,7 @@ def dust_epochs(system: str, rig: Rig, filt: str, runs: tuple, *maps: ImageMetad
     run_maps = [RunMap(run=r.content_hash, date=_utc(r.oldest_date), centre=tuple(float(c) for c in r.center),
                        n_subs=len(r.frames), map=np.asarray(read_image(Path(m.filename)), np.float32).squeeze())
                 for r, m in zip(runs, maps)]
-    epochs = fold(system, run_maps, block=BLOCK)      # re-keyed 2026-12-01: Mote gained `step`, MoteModel `run`
+    epochs = fold(system, run_maps, block=BLOCK, same=SAME_MOTE)   # re-keyed 2026-12-03: candidates fit the dip the admitted motes leave
     model_of_run = {runs[i].content_hash: e.model for e in epochs for i in e.runs}
     run_of_frame = {fr: r.content_hash for r in runs for fr in r.frames}
     report = _report(system, rig, filt, runs, epochs)
