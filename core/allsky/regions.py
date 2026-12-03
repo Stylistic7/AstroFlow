@@ -18,6 +18,7 @@ the finest coarser tile, so regions of different orders sit side by side.
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -192,14 +193,73 @@ def region_header(path: Path) -> dict:
     return dict(fits.getheader(path))
 
 
+_BLOCK = 2880                                    # the FITS record: headers and data are padded to it
+_DTYPES = {8: ">u1", 16: ">i2", 32: ">i4", 64: ">i8", -32: ">f4", -64: ">f8"}
+_offsets: dict[tuple[str, int, int], dict[str, tuple[int, tuple[int, ...], int, float, float]]] = {}
+_offsets_lock = threading.Lock()
+
+
+def _card_value(card: str) -> str:
+    """The value of a card, a quoted string unquoted, a comment dropped."""
+    v = card[10:].lstrip()
+    if v.startswith("'"):
+        return v[1:v.index("'", 1)].rstrip()
+    return v.split("/")[0].strip()
+
+
+def _hdu_offsets(path: Path) -> dict[str, tuple[int, tuple[int, ...], int, float, float]]:
+    """Every named extension of the file: (data offset, shape, BITPIX, BZERO,
+    BSCALE), from one pass over its headers, kept until the file changes.
+    astropy finds an extension by name by walking every header through its
+    card parser, 2.7 s on a region of 800 tiles and the same again for the
+    next tile; this walk reads the eight cards it needs."""
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    with _offsets_lock:
+        found = _offsets.get(key)
+    if found is not None:
+        return found
+    found = {}
+    with open(path, "rb") as f:
+        pos = 0
+        while pos < st.st_size:
+            f.seek(pos)
+            cards: dict[str, str] = {}
+            while "END" not in cards:
+                block = f.read(_BLOCK)
+                if len(block) < _BLOCK:
+                    raise ValueError(f"{path}: header at byte {pos} runs past the end of the file")
+                for i in range(0, _BLOCK, 80):
+                    card = block[i:i + 80].decode("ascii")
+                    name = card[:8].strip()
+                    if name == "END":
+                        cards["END"] = ""
+                        break
+                    if card[8:10] == "= ":
+                        cards[name] = _card_value(card)
+            data = f.tell()
+            bitpix, naxis = int(cards["BITPIX"]), int(cards["NAXIS"])
+            shape = tuple(int(cards[f"NAXIS{i}"]) for i in range(naxis, 0, -1))
+            cells = int(np.prod(shape)) if naxis else 0
+            span = abs(bitpix) // 8 * int(cards.get("GCOUNT", 1)) * (int(cards.get("PCOUNT", 0)) + cells)
+            if cards.get("EXTNAME"):
+                found[cards["EXTNAME"].upper()] = (data, shape, bitpix, float(cards.get("BZERO", 0.0)), float(cards.get("BSCALE", 1.0)))
+            pos = data + -(-span // _BLOCK) * _BLOCK
+    with _offsets_lock:
+        _offsets[key] = found
+    return found
+
+
 def read_region_tile(path: Path, name: str, order: int, npix: int) -> np.ndarray | None:
-    """One tile as float32 (count included), or None when the file has none.
-    Not memory-mapped: the count plane is stored scaled (uint16 as int16 +
-    BZERO), which astropy refuses to map; an extension's bytes are read on
-    access either way."""
-    with fits.open(path, memmap=False) as hdul:
-        try:
-            hdu = hdul[_extname(name, order, npix)]
-        except KeyError:
-            return None
-        return np.asarray(hdu.data, np.float32).copy()
+    """One tile as float32 (count included), or None when the file has none:
+    the extension's bytes read at their offset (_hdu_offsets), scaled as the
+    count plane is stored (uint16 as int16 + BZERO)."""
+    entry = _hdu_offsets(path).get(_extname(name, order, npix).upper())
+    if entry is None:
+        return None
+    offset, shape, bitpix, bzero, bscale = entry
+    with open(path, "rb") as f:
+        f.seek(offset)
+        buf = f.read(int(np.prod(shape)) * abs(bitpix) // 8)
+    raw = np.frombuffer(buf, _DTYPES[bitpix]).reshape(shape).astype(np.float32)
+    return raw if bzero == 0.0 and bscale == 1.0 else raw * np.float32(bscale) + np.float32(bzero)

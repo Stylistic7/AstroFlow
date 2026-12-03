@@ -117,3 +117,30 @@ def test_masters_touching_excludes_the_far_master(tmp_path):
     npix = int(rg.region_tiles(region, 6)[0])
     touching = rg.masters_touching([near, far], 6, npix, rd.TILE_WIDTH)
     assert far not in touching
+
+
+def test_hdu_offsets_agree_with_astropy_and_are_kept_per_file(tmp_path):
+    scale = 7.0
+    _write_master(tmp_path / "a.fits", 10.0, 20.0, 40.0, scale_arcsec=scale, sigma=0.5, fwhm_arcsec=14.0)
+    m = rd.open_master(tmp_path / "a.fits")
+    lon, lat = rd.lonlat_of(np.asarray(m.centre))
+    for region in rg.regions_touched(float(lon), float(lat), m.radius_deg):
+        tiles, psf = rg.coadd_region_tiles(region, 6, [m])
+        if tiles:
+            break
+    path = tmp_path / "region.fits"
+    rg.write_region(path, region, 6, tiles, psf)
+    offsets = rg._hdu_offsets(path)
+    from astropy.io import fits
+    with fits.open(path) as hdul:
+        named = [h for h in hdul if h.name and h.name != "PRIMARY"]
+        assert len(offsets) == len(named) == len(tiles) + 1       # every tile and the INDEX table
+        for h in named:
+            offset, shape, bitpix, bzero, bscale = offsets[h.name]
+            assert offset == h.fileinfo()["datLoc"]
+            assert bitpix == h.header["BITPIX"] and shape == tuple(h.header[f"NAXIS{i}"] for i in range(h.header["NAXIS"], 0, -1))
+        count = next(h for h in named if h.header.get("PLANE") == "count")
+        assert offsets[count.name][2:] == (16, 32768.0, 1.0)         # uint16 stored as int16 + BZERO
+    assert rg._hdu_offsets(path) is offsets                          # the same file is not walked again
+    rg.write_region(path, region, 6, tiles, psf, cards={"FILTER": "O"})   # a rewritten file is
+    assert rg._hdu_offsets(path) is not offsets
