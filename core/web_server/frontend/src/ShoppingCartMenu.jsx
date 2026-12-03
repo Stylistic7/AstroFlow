@@ -13,17 +13,16 @@ import ShoppingCartIcon from '@mui/icons-material/ShoppingCart';
 import ShoppingCartOutlinedIcon from '@mui/icons-material/ShoppingCartOutlined';
 import AstroFlowContext from './AstroFlowContext.jsx';
 import { usePipelines, useSkies } from './useVersions.js';
-import { SKY_PIPELINE } from './sky/AllSkyPage.jsx';
 
 
 export default function ShoppingCartMenu({ objectType, objectId }) {
   const { shoppingCart } = useContext(AstroFlowContext);
-  const registered = usePipelines();
-  const skies = useSkies(shoppingCart);
-  // The All-Sky Image is one entry for every filter's sky: adding it carts
-  // each sky the library has, removing it uncarts them all.
+  const pipelines = usePipelines();
+  const { skies } = useSkies(shoppingCart);
+  // The All-Sky Image is one thing to the user and one entry per filter's
+  // sky in the cart: adding it under a pipeline carts each sky the library
+  // has, removing it uncarts them all.
   const isSky = objectType === "sky";
-  const pipelines = isSky ? registered.filter((p) => p.name === SKY_PIPELINE) : registered;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const anchorRef = useRef(null);

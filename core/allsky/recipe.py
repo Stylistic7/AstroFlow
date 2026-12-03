@@ -1,31 +1,26 @@
-"""The All-Sky Image: every master of a filter on one HEALPix sky.
+"""The All-Sky Image's recipe: one filter's sky from a pipeline's masters.
 
-What it does: each eligible stack of the filter is integrated by Siril,
-plate-solved and calibrated with the Gaia gain and the pedestal, with
-background extraction OFF (the diffuse emission is what the sky is for; a
-shared master arrives calibrated already). Each master's sky level is
-measured against the masters it overlaps and one offset per master is
-solved for the whole filter. Then the sky is reduced one region at a time,
-an order-4 HEALPix cell each, by proper coaddition at the order the finest
+Every registered pipeline offers the All-Sky Image (`pipelines.framework.
+register`): what the user carts is the sky under a pipeline, and this is
+what the pipeline then does for each filter's sky. Each member stack's
+master is the pipeline's own post-processed master, so the sky is made of
+exactly the images the pipeline makes for its mosaics. Each master's sky
+level is measured against the masters it overlaps and one offset per master
+is solved for the filter; then the sky is reduced one region at a time, an
+order-4 HEALPix cell each, by proper coaddition at the order the finest
 master reaching the region asks for, and the filter's manifest lists the
 regions. The HEALPix viewer shows it; the HiPS facade serves it.
 
-The cart holds one Sky per filter (`allsky/sky.py`), so a new H master
-re-traces the H sky alone.
+A member whose master the last run could not make is made again, and kept
+off the sky until it lands (`Sky.blocked_ids`): one bad stack never holds
+the filter back.
 """
-from dataclasses import replace
-
 import numpy as np
 
 from allsky import reduce as rd
 from allsky.regions import REGION_ORDER, regions_touched
-from allsky.sky import Sky
 from allsky.sky_nodes import coadd_region, measure_master_pairs, publish_sky, solve_sky_offsets
 from context import context
-from pipelines.decorators import pipeline
-from pipelines.hybrid_siril_graxpert_oss_mosaic import post_processed_master
-
-PIPELINE = "All-Sky Image"
 
 
 def footprint_cone(stack) -> tuple[float, float, float]:
@@ -53,16 +48,15 @@ def neighbours_of(cones: dict[str, tuple[float, float, float]]) -> dict[str, lis
     return {ids[i]: [ids[j] for j in np.nonzero(meets[i])[0]] for i in range(len(ids))}
 
 
-@pipeline(PIPELINE, processes=Sky)
-def for_sky(sky, config):
-    """The filter's manifest over every region its masters reach. A member
-    whose master the last run could not make is made again, and kept off the
-    sky until it lands (`Sky.blocked_ids`): one bad stack never holds the
-    filter back."""
-    config = replace(config, background_extraction=False)
+def sky_filter(sky, config, post_processed_master):
+    """The filter's manifest over every region its masters reach, each master
+    the pipeline's `post_processed_master(stack, config)`; None when no member
+    is on the sky."""
     stacks = {sid: context.stacks[sid].get() for sid in sky.stack_ids if sid in context.stacks}
     masters = {sid: post_processed_master(stack, config) for sid, stack in stacks.items()}
     cones = {sid: footprint_cone(stack) for sid, stack in stacks.items() if sid not in sky.blocked_ids}
+    if not cones:
+        return None
     # Offsets: each pair measured once, by the master whose id sorts first.
     measured = []
     for sid, others in neighbours_of(cones).items():

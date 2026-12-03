@@ -37,7 +37,7 @@ def post_processed_master(stack, config):
     return calibrated_master(stack, config, raw_master, post_process_stack)
 
 
-for_stack, for_target, for_mosaic = register(PIPELINE, post_processed_master, polish=False)
+for_stack, for_target, for_mosaic, for_sky = register(PIPELINE, post_processed_master, polish=False)
 
 
 # Notes

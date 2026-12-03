@@ -49,4 +49,4 @@ def post_processed_master(stack, config):
     return post_processed(stack, config, raw_master(stack, config))
 
 
-for_stack, for_target, for_mosaic = register(PIPELINE, post_processed_master)
+for_stack, for_target, for_mosaic, for_sky = register(PIPELINE, post_processed_master)

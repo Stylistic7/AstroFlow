@@ -58,7 +58,9 @@ def test_skies_are_identified_per_filter_and_the_recipe_covers_them(test_context
     assert len(o.stack_ids) == 1 and o.foreign_ids == ()
     assert h.stable_hash == "sky-H" and h.content_hash != o.content_hash
 
-    import pipelines.all_sky_image as recipe
+    # Every pipeline offers the sky through `register`; the no-GraXpert one
+    # makes the masters the sky wants (the diffuse emission kept).
+    import pipelines.hybrid_siril_oss_mosaic as recipe
     config = _config()
     graph = trace(recipe.for_sky._function, h, config)
     ops = _by_op(graph)
@@ -77,6 +79,11 @@ def test_skies_are_identified_per_filter_and_the_recipe_covers_them(test_context
     sky_taps = [t for t in taps if t["display"] == "Sky"]
     assert len(sky_taps) == 1
     assert sky_taps[0]["object_type"] == "sky" and sky_taps[0]["object_id"] == "sky-H" and sky_taps[0]["filter"] == "H"
+    # The sky's nodes key on what they read, not on the sky: the same master
+    # set under another pipeline name would share every region and manifest.
+    from allsky.sky_nodes import _without_sky
+    publish = ops["publish_sky"][0]
+    assert _without_sky(publish.args, {})[0] == tuple(publish.args[1:])
 
     # The workflow graph's slicing takes a Sky for what it is: the first
     # carted sky stopped the pass when the slicer took it for a Target and

@@ -43,9 +43,8 @@ def _pipeline_rank(name: str) -> int:
 def pipeline_order(object_type: str, names) -> list[str]:
     """`names` in the order an object's page lists them and its default view
     tries them: pipelines with an entry point for this kind of object first
-    (one that only passed through it on the way to something larger, as the
-    All-Sky Image passes through every stack of a filter, comes after), the
-    app's baselines before the rest, then by name."""
+    (one that only passed through it on the way to something larger comes
+    after), the app's baselines before the rest, then by name."""
     cls = object_class(object_type)
     own = {name for (name, processes) in registered_pipelines() if processes is cls}
     return sorted(names, key=lambda n: (n not in own, _pipeline_rank(n), n))

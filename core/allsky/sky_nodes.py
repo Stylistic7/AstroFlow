@@ -3,18 +3,25 @@ then the filter's manifest.
 
 Every argument is positional (a node called in a trace takes no keywords),
 the `Sky` comes first so products and concerns file under it, and the
-parameter named `filter` is what routes the deliverable. A master that
-could not be made arrives as None and is left out; a region no master lands
-on is None too, a fact of its inputs the cache keeps like any other.
+parameter named `filter` is what routes the deliverable.
+
+Every result carries the identity the trace predicted for it: a region or
+a manifest through the content hash stamped in its file, a pair table or
+the offsets through a `content_hash` field the cache layer sets to the
+node's call hash. A region no master lands on is still written, with no
+tiles, and the manifest leaves it out: the trace predicts every path, the
+sweep keeps every file, nothing is None at run time that was a handle in
+the trace.
 
 The sky is kept out of every node's cache key (`_without_sky`): a node keys
-on what it reads, the masters and measurements it is handed, so a stack
-landing elsewhere in the filter leaves the regions it does not reach as they
-are. The sky's roster is in its content hash and would re-key them all.
+on what it reads, the masters and measurements it is handed, so two
+pipelines whose masters are the same share the sky they make, and a filter
+whose roster changes re-keys only what the change reaches.
 """
 from __future__ import annotations
 
 import dataclasses
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -36,9 +43,26 @@ REGION_SECTION = "sky_region"
 
 
 def _without_sky(args, kwargs):
-    """Cache-key hook: the sky by name alone, the rest as handed."""
-    sky, *rest = args
-    return (sky.stable_hash, *rest), kwargs
+    """Cache-key hook: everything but the sky, which routes and names only."""
+    return tuple(args[1:]), kwargs
+
+
+@dataclass(frozen=True)
+class PairTable:
+    """One master's sky differences against its neighbours, keyed
+    `"<a>|<b>"` by content hash as `[difference, pixels]`, and its noise by
+    content hash. `content_hash` is the measuring node's call hash."""
+    pairs: dict
+    sigma: dict
+    content_hash: str = ""
+
+
+@dataclass(frozen=True)
+class SkyOffsets:
+    """One additive offset per master, by content hash. `content_hash` is
+    the solving node's call hash."""
+    offsets: dict
+    content_hash: str = ""
 
 
 def open_master(meta: ImageMetadata) -> rd.Master | None:
@@ -59,39 +83,34 @@ def open_master(meta: ImageMetadata) -> rd.Master | None:
 
 
 @node(num_cpus=1, auto_memory=True, cache_key_narrow=_without_sky)
-def measure_master_pairs(sky: Sky, master: ImageMetadata | None, *neighbours: ImageMetadata | None) -> dict:
-    """This master's sky difference against each neighbour it overlaps, keyed
-    `"<a>|<b>"` by content hash, and its own noise: what the filter's offset
-    solve adds up. The recipe hands each pair to one of its two masters, so
-    no pair is measured twice."""
-    if master is None:
-        return {"pairs": {}, "sigma": {}}
+def measure_master_pairs(sky: Sky, master: ImageMetadata, *neighbours: ImageMetadata) -> PairTable:
+    """This master's sky difference against each neighbour it overlaps and its
+    own noise: what the filter's offset solve adds up. The recipe hands each
+    pair to one of its two masters, so no pair is measured twice."""
     a = open_master(master)
     if a is None:
-        return {"pairs": {}, "sigma": {}}
+        return PairTable({}, {})
     pairs = {}
     for other in neighbours:
-        if other is None:
-            continue
         b = open_master(other)
         if b is None:
             continue
         d, n = rd.pair_difference(a, b)
         if d is not None:
             pairs[f"{master.content_hash}|{other.content_hash}"] = [d, n]
-    return {"pairs": pairs, "sigma": {master.content_hash: a.sigma}}
+    return PairTable(pairs, {master.content_hash: a.sigma})
 
 
 @node(cache_key_narrow=_without_sky)
-def solve_sky_offsets(sky: Sky, filter: str, *measured: dict) -> dict:
+def solve_sky_offsets(sky: Sky, filter: str, *measured: PairTable) -> SkyOffsets:
     """One additive offset per master (by content hash) from every measured
     pair, the reducer's solve: a reference per connected group pinned at zero,
     quantised to a twentieth of each master's noise."""
     pairs_by_key: dict[str, list] = {}
     sigma: dict[str, float] = {}
     for m in measured:
-        pairs_by_key.update(m["pairs"])
-        sigma.update(m["sigma"])
+        pairs_by_key.update(m.pairs)
+        sigma.update(m.sigma)
     ids = sorted(sigma)
     index = {cid: i for i, cid in enumerate(ids)}
     pairs = []
@@ -100,45 +119,41 @@ def solve_sky_offsets(sky: Sky, filter: str, *measured: dict) -> dict:
         if a in index and b in index:
             pairs.append((index[a], index[b], d, n))
     if not ids:
-        return {}
+        return SkyOffsets({})
     offsets = rd.solve_offsets(ids, [sigma[i] for i in ids], pairs)
     log.info("sky offsets solved", filter=filter, masters=len(ids), pairs=len(pairs))
-    return {cid: float(o) for cid, o in zip(ids, offsets)}
+    return SkyOffsets({cid: float(o) for cid, o in zip(ids, offsets)})
 
 
 @node(num_cpus=2, auto_memory=True, scheduling_strategy="SPREAD", cache_key_narrow=_without_sky)
-def coadd_region(sky: Sky, filter: str, region: int, order: int, offsets: dict,
-                 *masters: ImageMetadata | None, out: FitsFilePath) -> Produced | None:
+def coadd_region(sky: Sky, filter: str, region: int, order: int, offsets: SkyOffsets,
+                 *masters: ImageMetadata, out: FitsFilePath) -> Produced:
     """Every tile of one region the masters reaching it cover, by proper
-    coaddition, with the region's pyramid, in one FITS; None when none lands."""
-    opened = []
+    coaddition, with the region's pyramid, in one FITS; a region none lands on
+    is written with no tiles."""
+    used, opened = [], []
     for meta in masters:
-        if meta is None:
-            continue
         m = open_master(meta)
         if m is None:
             continue
-        opened.append(dataclasses.replace(m, offset=m.offset + offsets.get(meta.content_hash, 0.0)))
-    if not opened:
-        return None
-    tiles, psf = rg.coadd_region_tiles(region, order, opened)
-    if not tiles:
-        return None
+        used.append(meta)
+        opened.append(dataclasses.replace(m, offset=m.offset + offsets.offsets.get(meta.content_hash, 0.0)))
+    tiles, psf = rg.coadd_region_tiles(region, order, opened) if opened else ({}, {})
     rg.write_region(out, region, order, tiles, psf, cards={"FILTER": filter, "SKY": sky.stable_hash})
     return Produced(out, sections={REGION_SECTION: {
         "filter": filter, "region": region, "order": order, "tiles": len(tiles),
         "masters": [{"id": meta.content_hash, "fwhm_arcsec": m.fwhm_arcsec, "weight": m.weight(),
                      "offset": m.offset}
-                    for meta, m in zip([x for x in masters if x is not None], opened)],
+                    for meta, m in zip(used, opened)],
     }})
 
 
 @node(final=True, display="Sky", cache_key_narrow=_without_sky)
-def publish_sky(sky: Sky, filter: str, *regions: ImageMetadata | None, out: FitsFilePath) -> Produced:
-    """The filter's manifest over every region that landed (`allsky.manifest`):
-    the product the viewer and the HiPS facade read."""
+def publish_sky(sky: Sky, filter: str, *regions: ImageMetadata, out: FitsFilePath) -> Produced:
+    """The filter's manifest over every region holding tiles
+    (`allsky.manifest`): the product the viewer and the HiPS facade read."""
     from allsky.manifest import write_manifest
     summary = write_manifest(out, filter, sky.stable_hash,
-                             [(Path(m.filename), m.content_hash) for m in regions if m is not None])
+                             [(Path(m.filename), m.content_hash) for m in regions])
     log.info("sky published", filter=filter, regions=summary["regions"], masters=len(summary["masters"]))
     return Produced(out, sections={SECTION: summary})

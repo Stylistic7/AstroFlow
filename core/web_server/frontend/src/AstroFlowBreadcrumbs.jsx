@@ -14,6 +14,7 @@ import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import ColorLensIcon from '@mui/icons-material/ColorLens';
 import Link from '@mui/material/Link';
 import PanoramaHorizontalIcon from '@mui/icons-material/PanoramaHorizontal';
+import PublicIcon from '@mui/icons-material/Public';
 import RuleIcon from '@mui/icons-material/Rule';
 
 import AstroFlowContext from './AstroFlowContext.jsx';
@@ -24,7 +25,7 @@ import SuggestionBadge from './suggestions/SuggestionBadge.jsx';
 import MosaicMembershipToggle from './MosaicMembershipToggle.jsx';
 import SharingMenu from './SharingMenu.jsx';
 import { useFinishes, useSkies } from './useVersions.js';
-import { SKY_PIPELINE, skyPath } from './sky/AllSkyPage.jsx';
+import { skyPath } from './sky/AllSkyPage.jsx';
 import { filterLabel } from './filters.js';
 
 function capitalizeFirst(str) {
@@ -114,11 +115,13 @@ export default function AstroFlowBreadcrumbs() {
     const theme = useTheme();
 
     const { pipeline, finish } = params;
-    // The All-Sky Image page: /sky/library/<pipeline>/<filter>. Its object is
-    // the filter's sky, its pills are the filters, and the Starmap pill
-    // switches between it and the Starmap.
-    const onSky = location.pathname.startsWith("/sky/library");
-    const skies = useSkies(computeGraphStatus);
+    // The All-Sky Image: /sky, or /sky/<pipeline>/<filter>. A peer of the
+    // mosaics under the Starmap, its pills are the pipelines that made a sky
+    // and the filters; /sky/<name> alone is a named external map, shown
+    // without this bar.
+    const onSky = /^\/sky(\/[^/]+\/[^/]+)?$/.test(location.pathname);
+    const { skies, pipelines: skyPipelines } = useSkies(computeGraphStatus);
+    const skyFiltersOf = (name) => skyPipelines.find((p) => p.name === name)?.filters || [];
 
     const mosaic = mosaics[params.mosaic_id];
     const target = targets[params.target_id];
@@ -204,13 +207,24 @@ export default function AstroFlowBreadcrumbs() {
         ? skies.filter((s) => s.exists).map((s) => s.filter)
         : [...new Set([...finishNames, ...siblingRoles])];
     const finishExists = (f) => (onSky
-        ? !!skies.find((s) => s.filter === f)?.published
+        ? !!skyFiltersOf(pipeline).find((x) => x.filter === f)?.published
         : currentFinishes.find((x) => x.name === f)?.status !== 'absent');
+    // The sky's pipeline pill offers the pipelines the sky is carted under or
+    // that published it; one with no sky published yet is dimmed.
+    const skyPipelineOptions = skyPipelines
+        .filter((p) => p.carted || p.filters.some((f) => f.published))
+        .map((p) => p.name);
+    const skyPipelineExists = (name) => skyFiltersOf(name).some((f) => f.published);
 
     // Keep the current finish IF the new pipeline lists it; else land on
     // that pipeline's first (preferred) finish, so a pipeline switch never
     // names a finish the target pipeline never built.
     const goToPipeline = (nextPipeline) => {
+        if (onSky) {
+            const published = skyFiltersOf(nextPipeline).filter((f) => f.published).map((f) => f.filter);
+            navigate(skyPath(nextPipeline, published.includes(finish) ? finish : (published[0] || finish)));
+            return;
+        }
         const next = finishesData.pipelines.find((p) => p.name === nextPipeline);
         const names = (next?.finishes || []).map((f) => f.name);
         const f = names.includes(finish) ? finish : names[0];
@@ -219,7 +233,7 @@ export default function AstroFlowBreadcrumbs() {
     };
     const goToFinish = (f) => {
         if (onSky) {
-            navigate(skyPath(f));
+            navigate(skyPath(pipeline, f));
             return;
         }
         if (finishNames.includes(f)) {
@@ -249,18 +263,12 @@ export default function AstroFlowBreadcrumbs() {
     } else if (params.mosaic_id && mosaic) {
         pageObjectType = "mosaic";
         pageObjectId = params.mosaic_id;
-    } else if (onSky && finish) {
+    } else if (onSky || location.pathname === "/") {
+        // The Starmap shows the whole library, and the All-Sky Image is the
+        // whole library on one sky: its cart menu lives on both pages.
         pageObjectType = "sky";
-        pageObjectId = `sky-${finish}`;
+        pageObjectId = "sky";
     }
-
-    // The Starmap pill: the constellation-and-Gaia Starmap or the All-Sky
-    // Image, which is offered once a filter's sky exists and opens on the
-    // first published one.
-    const skyFirst = skies.find((s) => s.published) || skies.find((s) => s.carted) || skies.find((s) => s.exists);
-    const views = ["Starmap", SKY_PIPELINE];
-    const viewExists = (v) => v === "Starmap" || !!skyFirst;
-    const goToView = (v) => navigate(v === "Starmap" ? "/" : skyPath(skyFirst ? skyFirst.filter : "H"));
 
     return (
         <Box sx={{
@@ -273,15 +281,38 @@ export default function AstroFlowBreadcrumbs() {
                 padding: "12px",
                 flex: 1,
             }}>
-                <PillCrumb
-                    icon={<PanoramaHorizontalIcon sx={{ marginRight: '0.5em' }} />}
-                    options={views}
-                    active={onSky ? SKY_PIPELINE : "Starmap"}
-                    exists={viewExists}
-                    onPick={goToView}
-                    fontColor={fontColor}
-                    activeColor={onSky || location.pathname === "/" ? theme.palette.text.primary : fontColor}
-                />
+                <Link
+                    href="/"
+                    underline="hover"
+                    sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        color: location.pathname === "/" ? theme.palette.text.primary : fontColor,
+                        marginLeft: '0.5em',
+                        marginRight: '0.5em',
+                    }}
+                    style={{ pointerEvents: "auto" }}
+                    color="inherit"
+                >
+                    <PanoramaHorizontalIcon sx={{ marginRight: '0.5em' }} />
+                    Starmap
+                </Link>
+                {onSky && <Link
+                    href="/sky"
+                    underline="hover"
+                    sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        color: fontColor,
+                        marginLeft: '0.5em',
+                        marginRight: '0.5em',
+                    }}
+                    style={{ pointerEvents: "auto" }}
+                    color="inherit"
+                >
+                    <PublicIcon sx={{ marginRight: '0.5em' }} />
+                    All-Sky Image
+                </Link>}
                 {params.items && <Link
                     href={location.pathname}
                     underline="hover"
@@ -368,9 +399,9 @@ export default function AstroFlowBreadcrumbs() {
                 {pipeline && (
                     <PillCrumb
                         icon={<AccountTreeIcon sx={{ marginRight: '0.5em' }} />}
-                        options={onSky ? [SKY_PIPELINE] : implementations}
+                        options={onSky ? skyPipelineOptions : implementations}
                         active={pipeline}
-                        exists={() => true}
+                        exists={onSky ? skyPipelineExists : () => true}
                         onPick={goToPipeline}
                         fontColor={fontColor}
                         activeColor={theme.palette.text.primary}

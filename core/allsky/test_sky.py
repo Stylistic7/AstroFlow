@@ -46,7 +46,7 @@ def test_a_blocked_member_stays_a_member_and_moves_the_content():
 
 
 def test_the_recipe_measures_each_pair_once_and_reduces_every_region_reached(monkeypatch):
-    import pipelines.all_sky_image as recipe
+    import allsky.recipe as recipe
 
     def square(ra, dec, half):
         ra_c = [ra - half, ra + half, ra + half, ra - half]
@@ -62,17 +62,16 @@ def test_the_recipe_measures_each_pair_once_and_reduces_every_region_reached(mon
     refs = {k: SimpleNamespace(get=lambda v=v: v) for k, v in stacks.items()}
     monkeypatch.setattr(recipe, "context", SimpleNamespace(stacks=refs))
     calls = {"pairs": [], "offsets": None, "regions": [], "publish": None, "config": []}
-    monkeypatch.setattr(recipe, "post_processed_master", lambda stack, cfg: (calls["config"].append(cfg.background_extraction), f"M({stack.stable_hash})")[1])
+    master = lambda stack, cfg: (calls["config"].append(cfg.background_extraction), f"M({stack.stable_hash})")[1]
     monkeypatch.setattr(recipe, "measure_master_pairs", lambda sky, m, *others: (calls["pairs"].append((m, others)), f"P({m})")[1])
     monkeypatch.setattr(recipe, "solve_sky_offsets", lambda sky, f, *measured: (calls.__setitem__("offsets", (f, measured)), "OFF")[1])
     monkeypatch.setattr(recipe, "coadd_region", lambda sky, f, region, order, offsets, *ms: (calls["regions"].append((region, order, offsets, ms)), f"R{region}")[1])
     monkeypatch.setattr(recipe, "publish_sky", lambda sky, f, *regions: (calls.__setitem__("publish", (f, regions)), "SKY")[1])
     sky = Sky.of("H", list(stacks.values()), blocked=["s3"])
     config = SimpleNamespace(background_extraction=True)
-    monkeypatch.setattr(recipe, "replace", lambda c, **kw: SimpleNamespace(**{**vars(c), **kw}))
-    out = recipe.for_sky._function(sky, config) if hasattr(recipe.for_sky, "_function") else recipe.for_sky(sky, config)
+    out = recipe.sky_filter(sky, config, master)
     assert out == "SKY"
-    assert calls["config"] == [False, False, False], "every master is made with background extraction off, the blocked one's too"
+    assert calls["config"] == [True, True, True], "every master is the pipeline's own, with its config, the blocked one's too"
     # The one overlapping pair is measured once, by the master whose id sorts first.
     assert calls["pairs"] == [("M(s1)", ("M(s2)",))]
     assert calls["offsets"] == ("H", ("P(M(s1))",))
@@ -86,3 +85,48 @@ def test_the_recipe_measures_each_pair_once_and_reduces_every_region_reached(mon
     assert orders[frozenset({"M(s1)", "M(s2)"})] == 10
     assert not any("M(s3)" in ms for ms in orders), "a blocked member is kept off the sky"
     assert calls["publish"][0] == "H" and len(calls["publish"][1]) == len(regions)
+
+
+def test_a_pipeline_registered_through_the_framework_offers_the_sky():
+    """`register` gives every pipeline a sky entry point; the All-Sky Image is
+    not a pipeline of its own."""
+    import importlib
+    from pathlib import Path
+    from pipelines.registry import registered_pipelines
+    reg = registered_pipelines()
+    assert "All-Sky Image" not in {n for (n, _) in reg}
+    files = sorted(Path(__file__).parent.parent.glob("pipelines/hybrid_*.py"))
+    assert len(files) >= 7
+    for f in files:
+        name = importlib.import_module(f"pipelines.{f.stem}").PIPELINE
+        assert (name, Sky) in reg, f"{name} offers the sky"
+    assert ("Subframe", Sky) not in reg, "the preview pipeline is not registered through the framework"
+    from pipelines.hybrid_siril_oss_mosaic import for_sky
+    assert reg[("Siril + OSS Mosaic (no per-panel GraXpert)", Sky)] is for_sky
+
+
+def test_the_sky_nodes_results_carry_an_identity():
+    """Pair tables and offsets are dataclasses with a `content_hash` field, the
+    shape the cache layer stamps with the call hash, so the trace's handles
+    and the runtime values agree; the offsets' map is read by content hash."""
+    import dataclasses
+    from allsky import sky_nodes as sn
+    assert any(f.name == "content_hash" for f in dataclasses.fields(sn.PairTable))
+    assert any(f.name == "content_hash" for f in dataclasses.fields(sn.SkyOffsets))
+    sky = Sky.of("H", [_stack("s-a", "c1", 1)])
+    assert sn.solve_sky_offsets._function(sky, "H", sn.PairTable({}, {})) == sn.SkyOffsets({})
+    # Two masters a pixel apart in level: the solve pins one and lifts the other.
+    pairs = sn.PairTable({"a|b": [1.0, 400]}, {"a": 0.1, "b": 0.1})
+    solved = sn.solve_sky_offsets._function(sky, "H", pairs).offsets
+    assert set(solved) == {"a", "b"} and abs((solved["a"] - solved["b"]) - 1.0) < 0.1
+
+
+def test_a_region_no_master_lands_on_is_written_empty_and_left_out_of_the_manifest(tmp_path):
+    from allsky import regions as rg
+    from allsky.manifest import write_manifest
+    empty = tmp_path / "r.fits"
+    rg.write_region(empty, 7, 6, {}, {}, cards={"FILTER": "H"})
+    header = rg.region_header(empty)
+    assert header["NTILES"] == 0 and header["REGION"] == 7 and rg.region_contents(empty) == []
+    summary = write_manifest(tmp_path / "manifest.fits", "H", "sky-H", [(empty, "0" * 16)])
+    assert summary["regions"] == 0 and summary["masters"] == []

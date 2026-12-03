@@ -79,12 +79,12 @@ def test_the_record_is_written_under_the_item_and_pipeline(monkeypatch):
     store = {}
     monkeypatch.setattr(members, "context", store)
     sky, graph, results, _ = _sky_run()
-    members.store_unfinished_members(sky, "All-Sky Image", "sky", graph, results)
-    assert store == {("unfinished", "sky", "sky-H", "All-Sky Image"):
+    members.store_unfinished_members(sky, "Siril + OSS Mosaic (no per-panel GraXpert)", "sky", graph, results)
+    assert store == {("unfinished", "sky", "sky-H", "Siril + OSS Mosaic (no per-panel GraXpert)"):
                      {"a": {"op": "integrate", "failed": True, "error": "Siril stack.ssf exited 1."}}}
     results = {node: "ok" for node in graph}
-    members.store_unfinished_members(sky, "All-Sky Image", "sky", graph, results)
-    assert store[("unfinished", "sky", "sky-H", "All-Sky Image")] == {}, "a clean run clears the record"
+    members.store_unfinished_members(sky, "Siril + OSS Mosaic (no per-panel GraXpert)", "sky", graph, results)
+    assert store[("unfinished", "sky", "sky-H", "Siril + OSS Mosaic (no per-panel GraXpert)")] == {}, "a clean run clears the record"
 
 
 def test_the_runtime_fires_concluded_fn_once_with_the_subgraphs_results(monkeypatch):

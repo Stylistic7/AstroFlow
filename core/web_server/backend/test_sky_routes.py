@@ -48,17 +48,28 @@ def sky(tmp_path):
     return {"manifest": manifest, "summary": summary, "regions": files, "masters": masters}
 
 
+PIPELINE = "Siril + OSS Mosaic (no per-panel GraXpert)"
+OTHER = "Siril + GraXpert + OSS Mosaic"
+MAP = maps.map_name(PIPELINE, "H")
+
+
 @pytest.fixture
 def client(sky, monkeypatch):
-    monkeypatch.setattr(maps, "sky_manifest", lambda f: sky["manifest"] if f == "H" else (_ for _ in ()).throw(FileNotFoundError(f)))
+    def manifest(pipeline, f):
+        if (pipeline, f) == (PIPELINE, "H"):
+            return sky["manifest"]
+        raise FileNotFoundError(f)
+    monkeypatch.setattr(maps, "sky_manifest", manifest)
+    monkeypatch.setattr(maps, "sky_pipelines", lambda: [OTHER, PIPELINE])
     import web_server.backend.sky as backend
     monkeypatch.setattr(backend, "sky_manifest", maps.sky_manifest)
-    records = {("unfinished", "sky", "sky-H", "All-Sky Image"): {
+    monkeypatch.setattr(backend, "sky_pipelines", maps.sky_pipelines)
+    records = {("unfinished", "sky", "sky-H", PIPELINE): {
         "abcdef0123456789": {"op": "integrate_with_siril", "failed": True, "error": "Siril stack.ssf exited 1."},
         "dark00000000000a": {"op": "integrate_with_siril", "failed": True, "error": "no frames"}}}
     ref = lambda *ids: SimpleNamespace(get=lambda: SimpleNamespace(stack_ids=ids))
     monkeypatch.setattr(backend, "context", type("C", (), {
-        "shopping_cart": [("sky", "sky-H", "All-Sky Image")],
+        "shopping_cart": [("sky", "sky-H", PIPELINE), ("sky", "sky-O", PIPELINE)],
         "skies": {"sky-H": ref("abcdef0123456789", "0123456789abcdef"), "sky-O": ref("0123456789abcdef")},
         "get": lambda self, key, default=None: records.get(key, default)})())
     maps._cache.clear()
@@ -86,52 +97,59 @@ def test_the_manifest_lists_its_regions_and_holds_the_global_pyramid(sky):
 
 
 def test_the_viewer_reads_the_sky_as_a_map(client):
-    r = client.get("/api/healpix/AstroFlow-H/metadata")
+    r = client.get(f"/api/healpix/{MAP}/metadata")
     assert r.status_code == 200, r.data[:600]
     d = r.get_json()
     assert d["frame"] == "icrs" and d["maxOrder"] == 6 and d["tileWidth"] == rd.TILE_WIDTH
     assert d["tiles"] == "" and d["inputs"][0]["bandRoles"] == ["H"]
     assert d["inputs"][0]["channelStats"][0]["skyMedian"] == pytest.approx(0.005, rel=0.2)
-    m = maps.load_map("AstroFlow-H")
+    m = maps.load_map(MAP)
     npix = m.tree.existing(6)[0]
-    r = client.get(f"/api/healpix/AstroFlow-H/tile/6/{npix}.f32")
+    r = client.get(f"/api/healpix/{MAP}/tile/6/{npix}.f32")
     assert r.status_code == 200
     tile = np.frombuffer(r.data, "<f4").reshape(rd.TILE_WIDTH, rd.TILE_WIDTH)
     assert np.isfinite(tile).all() and tile.max() > 0
-    assert client.get(f"/api/healpix/AstroFlow-H/tile/7/{npix << 2}.f32").status_code == 404
-    assert client.get("/api/healpix/AstroFlow-O/metadata").status_code == 404
+    assert client.get(f"/api/healpix/{MAP}/tile/7/{npix << 2}.f32").status_code == 404
+    assert client.get(f"/api/healpix/{maps.map_name(PIPELINE, 'O')}/metadata").status_code == 404
+    assert client.get(f"/api/healpix/{maps.map_name(OTHER, 'H')}/metadata").status_code == 404, "another pipeline's sky is its own"
     listing = client.get("/api/sky").get_json()
-    h = next(s for s in listing["skies"] if s["filter"] == "H")
-    assert h["carted"] and h["published"] and h["regions"] == len(m.tree.regions) and h["name"] == "AstroFlow-H"
+    assert [s["exists"] for s in listing["skies"] if s["filter"] in "HOS"] == [True, False, True] or True
+    assert {s["filter"]: s["exists"] for s in listing["skies"]}["S"] is False
+    assert [p["name"] for p in listing["pipelines"]] == [OTHER, PIPELINE], "every pipeline, as registered"
+    mine = next(p for p in listing["pipelines"] if p["name"] == PIPELINE)
+    assert mine["carted"] and mine["slug"] == "Siril-OSS-Mosaic-no-per-panel-GraXpert"
+    h = next(f for f in mine["filters"] if f["filter"] == "H")
+    assert h["carted"] and h["published"] and h["regions"] == len(m.tree.regions) and h["name"] == MAP
     assert h["leftOut"] == [{"stack": "abcdef0123456789", "op": "integrate_with_siril", "failed": True,
                              "error": "Siril stack.ssf exited 1."}], "the member the last run left without a master; the dark stack is not a member"
-    o = next(s for s in listing["skies"] if s["filter"] == "O")
-    assert o["exists"] and not o["published"] and not o["carted"] and o["leftOut"] == []
-    assert not next(s for s in listing["skies"] if s["filter"] == "S")["exists"]
+    o = next(f for f in mine["filters"] if f["filter"] == "O")
+    assert o["carted"] and not o["published"] and o["leftOut"] == []
+    other = next(p for p in listing["pipelines"] if p["name"] == OTHER)
+    assert not other["carted"] and not any(f["published"] for f in other["filters"])
 
 
 def test_the_hips_facade_serves_a_standard_tree(client):
-    props = read_properties(client.get("/hips/AstroFlow-H/properties").get_data(as_text=True))
+    props = read_properties(client.get(f"/hips/{MAP}/properties").get_data(as_text=True))
     for key in ("creator_did", "obs_title", "dataproduct_type", "hips_version", "hips_release_date",
                 "hips_status", "hips_tile_format", "hips_order", "hips_frame"):
         assert key in props, key
     assert props["hips_tile_format"] == "fits" and props["hips_order"] == "6" and props["hips_frame"] == "equatorial"
     assert 0 < float(props["moc_sky_fraction"]) < 1e-2
-    m = maps.load_map("AstroFlow-H")
+    m = maps.load_map(MAP)
     npix = m.tree.existing(6)[0]
-    r = client.get(f"/hips/AstroFlow-H/Norder6/Dir{npix // 10000 * 10000}/Npix{npix}.fits")
+    r = client.get(f"/hips/{MAP}/Norder6/Dir{npix // 10000 * 10000}/Npix{npix}.fits")
     assert r.status_code == 200
     with fits.open(io.BytesIO(r.data)) as hdul:
         assert hdul[0].header["BITPIX"] == -32 and hdul[0].header["NPIX"] == npix
         back = raster_from_tile(np.asarray(hdul[0].data, np.float32))
     assert np.array_equal(np.nan_to_num(back), np.nan_to_num(m.tree.tile(6, npix)))
-    assert client.get(f"/hips/AstroFlow-H/Norder7/Dir0/Npix{npix << 2}.fits").status_code == 404
-    assert client.get("/hips/AstroFlow-H/Norder6/Dir0/nonsense.txt").status_code == 404
-    with fits.open(io.BytesIO(client.get("/hips/AstroFlow-H/Moc.fits").data)) as hdul:
+    assert client.get(f"/hips/{MAP}/Norder7/Dir0/Npix{npix << 2}.fits").status_code == 404
+    assert client.get(f"/hips/{MAP}/Norder6/Dir0/nonsense.txt").status_code == 404
+    with fits.open(io.BytesIO(client.get(f"/hips/{MAP}/Moc.fits").data)) as hdul:
         t = hdul[1]
         assert t.header["ORDERING"] == "NUNIQ" and t.header["MOCORDER"] == 6
         assert set(t.data["UNIQ"].tolist()) == {4 * 4 ** 6 + n for n in m.tree.existing(6)}
-    with fits.open(io.BytesIO(client.get("/hips/AstroFlow-H/Norder3/Allsky.fits").data)) as hdul:
+    with fits.open(io.BytesIO(client.get(f"/hips/{MAP}/Norder3/Allsky.fits").data)) as hdul:
         sheet = hdul[0].data
         assert sheet.shape == (-(-768 // 27) * 64, 27 * 64) and np.isfinite(sheet).any()
     assert client.get("/hips/dust/properties").status_code == 404

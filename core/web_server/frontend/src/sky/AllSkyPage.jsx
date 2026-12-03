@@ -1,10 +1,11 @@
 /**
  * The All-Sky Image page: the HEALPix viewer inside the app layout, on the
- * filter the URL names. Route: /sky/library/:pipeline/:finish, where the
- * finish is the filter (H, O, S, ...) whose sky is shown as the map
- * `AstroFlow-<F>` (allsky/maps.py); the breadcrumb pills switch filters
- * and the cart menu adds the skies. `/sky/library` alone lands on the
- * first published filter.
+ * sky one pipeline made for one filter. Route: /sky/:pipeline/:finish, the
+ * finish being the filter (H, O, S, ...), shown as the map
+ * `AstroFlow-<pipeline slug>-<F>` (allsky/maps.py). The breadcrumb pills
+ * switch pipelines and filters; the cart menu on the Starmap adds the sky
+ * under a pipeline, and the cart panel leads here. `/sky` alone lands on
+ * the first published sky, else the first carted one.
  */
 import { useEffect } from 'react';
 import { Link as RouterLink, Navigate, useParams } from 'react-router-dom';
@@ -15,17 +16,37 @@ import Typography from '@mui/material/Typography';
 import HealpixViewer from './HealpixViewer.jsx';
 import { useSkies } from '../useVersions.js';
 
-export const SKY_PIPELINE = 'All-Sky Image';
+export function skyPath(pipeline, filter) {
+    return `/sky/${encodeURIComponent(pipeline)}/${encodeURIComponent(filter)}`;
+}
 
-export function skyPath(filter) {
-    return `/sky/library/${encodeURIComponent(SKY_PIPELINE)}/${encodeURIComponent(filter)}`;
+/** The (pipeline, filter) a visitor to `/sky` should see: the first
+ *  published sky, else the first carted one; null when nothing is carted. */
+export function firstSky(pipelines) {
+    for (const test of [(f) => f.published, (f) => f.carted]) {
+        for (const p of pipelines) {
+            const f = p.filters.find(test);
+            if (f) return { pipeline: p.name, filter: f.filter };
+        }
+    }
+    return null;
 }
 
 export function SkyRedirect() {
-    const skies = useSkies();
-    const first = skies.find((s) => s.published) || skies.find((s) => s.carted) || skies.find((s) => s.exists);
-    if (!skies.length) return null;
-    return <Navigate to={skyPath(first ? first.filter : 'H')} replace />;
+    const { pipelines, loaded } = useSkies();
+    if (!loaded) return null;
+    const first = firstSky(pipelines);
+    if (first) return <Navigate to={skyPath(first.pipeline, first.filter)} replace />;
+    return (
+        <Box sx={{ p: 4, maxWidth: 640 }}>
+            <Typography variant="h6" gutterBottom>All-Sky Image</Typography>
+            <Typography variant="body1">
+                Not in the cart. On the Starmap, the cart button adds the All-Sky Image under a
+                pipeline: every eligible master in the library then goes onto one sky per filter,
+                made by that pipeline.
+            </Typography>
+        </Box>
+    );
 }
 
 /** The members the last run left without a master: made again each pass,
@@ -48,29 +69,32 @@ function LeftOut({ stacks }) {
 }
 
 export default function AllSkyPage() {
-    const { finish } = useParams();
-    const skies = useSkies();
-    const sky = skies.find((s) => s.filter === finish);
+    const { pipeline, finish } = useParams();
+    const { skies, pipelines, loaded } = useSkies();
+    const entry = pipelines.find((p) => p.name === pipeline)?.filters.find((f) => f.filter === finish);
     useEffect(() => { document.title = `All-Sky Image ${finish}`; }, [finish]);
-    if (!skies.length) return null;    // before the first answer a viewer would ask for a map that may not exist
-    if (sky && !sky.published) {
+    if (!loaded) return null;    // before the first answer a viewer would ask for a map that may not exist
+    if (!entry || !entry.published) {
+        const exists = skies.find((s) => s.filter === finish)?.exists;
         return (
             <Box sx={{ p: 4, maxWidth: 640 }}>
                 <Typography variant="h6" gutterBottom>All-Sky Image, {finish}</Typography>
                 <Typography variant="body1">
-                    {sky.carted
-                        ? 'Carted: the sky is being built from every master of this filter and appears here once its first pass publishes.'
-                        : sky.exists
-                            ? 'Not in the cart yet. Add the All-Sky Image with the cart button in the bar above; every eligible master of this filter then goes onto one sky.'
-                            : 'The library has no eligible stack of this filter.'}
+                    {!entry
+                        ? `No pipeline named "${pipeline}" offers the All-Sky Image.`
+                        : entry.carted
+                            ? `Carted: the sky is being built by ${pipeline} from every master of this filter and appears here once its first pass publishes.`
+                            : exists
+                                ? 'Not in the cart under this pipeline. On the Starmap, the cart button adds the All-Sky Image under a pipeline.'
+                                : 'The library has no eligible stack of this filter.'}
                 </Typography>
-                <LeftOut stacks={sky.leftOut} />
+                <LeftOut stacks={entry?.leftOut} />
             </Box>
         );
     }
     return (
         <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
-            <HealpixViewer name={`AstroFlow-${finish}`} embedded />
+            <HealpixViewer name={entry.name} embedded />
         </Box>
     );
 }

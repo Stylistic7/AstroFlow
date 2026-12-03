@@ -29,14 +29,17 @@ def post_processed_master(stack, config):
 
 
 channel = oss_channel(raw_master, post_processed_master)
-for_stack, for_target, for_mosaic = register(PIPELINE, post_processed_master, channel=channel)
+for_stack, for_target, for_mosaic, for_sky = register(PIPELINE, post_processed_master, channel=channel)
 ```
 
 Everything after the per-stack master is shared (`core/pipelines/framework.py`):
 combining a filter's stacks into a channel, deconvolution and star separation
 per panel, placing the panels on one canvas, merging them, polishing the
 merged mosaic, and the colour images. `register` wires those steps around the
-recipes you give it.
+recipes you give it, and offers the pipeline for stacks, targets, mosaics and
+the All-Sky Image: every master of a filter, made by this pipeline, on one
+HEALPix sky (`allsky/recipe.py`), which the user adds to the cart from the
+Starmap.
 
 ## Changing a step
 

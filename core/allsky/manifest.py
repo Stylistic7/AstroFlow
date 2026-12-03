@@ -34,11 +34,14 @@ ALLSKY_COLUMNS = 27
 # --- writing
 
 def write_manifest(out: Path, filter: str, sky_id: str, regions: list[tuple[Path, str]]) -> dict:
-    """The manifest over `regions` (region file, content hash). Returns the
-    summary the publish node files in its sidecar."""
+    """The manifest over `regions` (region file, content hash), leaving out a
+    region written with no tiles. Returns the summary the publish node files
+    in its sidecar."""
     rows, tiles, masters = [], {}, {}
     for path, content_hash in regions:
         header = rg.region_header(path)
+        if int(header["NTILES"]) == 0:
+            continue
         region, order = int(header["REGION"]), int(header["TORDER"])
         rows.append((region, order, str(path), content_hash))
         for name in rd.PLANES:

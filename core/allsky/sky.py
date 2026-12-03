@@ -1,12 +1,15 @@
-"""The All-Sky Image's object: one `Sky` per filter, the whole library's
+"""The All-Sky Image's objects: one `Sky` per filter, the whole library's
 eligible stacks of that filter.
 
-A Sky is what the cart holds and a pipeline processes to make the all-sky
-image, as a Mosaic is for a mosaic. There is one per filter so that a new
-H master re-traces the H sky alone and the filters trace side by side. Its
-identity is the filter (`stable_hash = "sky-H"`); its content is its
-members' content, so a frame landing anywhere in the library moves the
-hash of exactly the sky it belongs to.
+To the user the All-Sky Image is one thing, a peer of the mosaics: the cart
+menu on the Starmap adds it under a pipeline, the cart panel lists it once,
+and `/sky/<pipeline>/<filter>` shows it. The graph works it filter by
+filter, each filter its own cart entry and its own trace, because a
+filter's hundreds of masters take many minutes to trace and must not trace
+again when another filter gains a frame; the seven traces run side by side.
+A sky's identity is its filter (`stable_hash = "sky-H"`); its content is its
+members' content, so a frame landing anywhere in the library moves the hash
+of exactly the sky it belongs to.
 
 Eligible: a light stack, own or shared (`stacks.foreign.ForeignStack`),
 whose filter is one of the seven roles, which is not quarantined and, for

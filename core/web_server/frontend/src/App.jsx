@@ -488,8 +488,8 @@ function App() {
                     <TileViewerV2 />
                   </Box>
                 } />
-                <Route path="/sky/library" element={<AppLayout><SkyRedirect /></AppLayout>} />
-                <Route path="/sky/library/:pipeline/:finish" element={
+                <Route path="/sky" element={<AppLayout><SkyRedirect /></AppLayout>} />
+                <Route path="/sky/:pipeline/:finish" element={
                   <AppLayout><AllSkyPage /></AppLayout>
                 } />
                 <Route path="/sky/:name" element={<HealpixViewer />} />

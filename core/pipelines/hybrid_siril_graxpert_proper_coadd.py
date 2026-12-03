@@ -22,5 +22,5 @@ from pipelines.hybrid_siril_graxpert_oss_mosaic import channel, post_processed_m
 
 PIPELINE = "Siril + GraXpert + Proper Coadd"
 
-for_stack, for_target, for_mosaic = register(PIPELINE, post_processed_master, channel=channel,
-                                             merge=ProperCoadd(), admits_foreign=True)
+for_stack, for_target, for_mosaic, for_sky = register(PIPELINE, post_processed_master, channel=channel,
+                                                      merge=ProperCoadd(), admits_foreign=True)

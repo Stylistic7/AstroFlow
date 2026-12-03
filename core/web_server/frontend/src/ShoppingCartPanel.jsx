@@ -18,7 +18,6 @@ import { Delete, Star, StarBorder } from "@mui/icons-material";
 import ShoppingCartIcon from "@mui/icons-material/ShoppingCart";
 import ShoppingCartOutlinedIcon from "@mui/icons-material/ShoppingCartOutlined";
 import AstroFlowContext from "./AstroFlowContext.jsx";
-import { skyPath } from './sky/AllSkyPage.jsx';
 import DropdownChip from "./DropdownChip.jsx";
 
 
@@ -76,13 +75,15 @@ export default function ShoppingCartPanel() {
 
   const cart = shoppingCart || [];
 
+  // The All-Sky Image is one thing here, whatever filters' skies carry it in
+  // the cart: one row, named once, leading to /sky.
   const getName = (type, id) => {
-    if (type === "sky") return `All-Sky Image ${id.slice(4)}`;
+    if (type === "sky") return "All-Sky Image";
     const sources = { stack: stacks, target: targets, mosaic: mosaics };
     const obj = sources[type]?.[id];
     return obj?.name || id.slice(0, 8);
   };
-  const pageOf = (type, id) => (type === "sky" ? skyPath(id.slice(4)) : `/${type}/${id}`);
+  const pageOf = (type, id) => (type === "sky" ? "/sky" : `/${type}/${id}`);
 
   const cartItems = cart.map(([type, id, pipeline]) => ({
     type, id, pipeline, name: getName(type, id),
@@ -96,23 +97,28 @@ export default function ShoppingCartPanel() {
   const cartGroups = [];
   const groupByKey = new Map();
   for (const it of cartItems) {
-    const key = `${it.type}:${it.id}`;
+    const key = it.type === "sky" ? "sky" : `${it.type}:${it.id}`;
     let group = groupByKey.get(key);
     if (!group) {
-      group = { type: it.type, id: it.id, name: it.name, pipelines: [] };
+      group = { type: it.type, id: it.type === "sky" ? "sky" : it.id, name: it.name, pipelines: [] };
       groupByKey.set(key, group);
       cartGroups.push(group);
     }
-    group.pipelines.push(it.pipeline);
+    if (!group.pipelines.includes(it.pipeline)) group.pipelines.push(it.pipeline);
   }
+  const buildCount = cartGroups.reduce((n, g) => n + g.pipelines.length, 0);
 
   const cartUrl = (type, id, pipeline) =>
     `/api/shopping_cart/${type}/${id}/${encodeURIComponent(pipeline)}`;
 
+  // Removing the All-Sky Image under a pipeline removes every filter's entry.
   const confirmRemoveCart = async () => {
     const item = removeCartTarget;
     setRemoveCartTarget(null);
-    await fetch(cartUrl(item.type, item.id, item.pipeline), { method: "DELETE" });
+    const entries = item.type === "sky"
+      ? cart.filter(([t, , p]) => t === "sky" && p === item.pipeline).map(([t, id]) => [t, id])
+      : [[item.type, item.id]];
+    await Promise.all(entries.map(([t, id]) => fetch(cartUrl(t, id, item.pipeline), { method: "DELETE" })));
   };
 
   // The star is priority, in the sky and in the cluster: the planner gives
@@ -136,7 +142,7 @@ export default function ShoppingCartPanel() {
   const summaryNode = cartItems.length === 0
     ? <Typography variant="body2" color="text.secondary">empty</Typography>
     : <Typography variant="body2">
-        {`${cartItems.length} in the cart${starred ? ` · ${starred} starred` : ""}`}
+        {`${buildCount} in the cart${starred ? ` · ${starred} starred` : ""}`}
       </Typography>;
 
   return (
@@ -182,7 +188,7 @@ export default function ShoppingCartPanel() {
                   >
                     <Box sx={{ display: "flex", alignItems: "center", width: "100%", justifyContent: "space-between" }}>
                       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                        <Tooltip title={isStarred(g)
+                        {g.type !== "sky" && <Tooltip title={isStarred(g)
                           ? "Starred: shot and processed before anything unstarred"
                           : "Star: shoot and process this before anything unstarred"}>
                           <IconButton
@@ -192,7 +198,7 @@ export default function ShoppingCartPanel() {
                           >
                             {isStarred(g) ? <Star fontSize="small" /> : <StarBorder fontSize="small" />}
                           </IconButton>
-                        </Tooltip>
+                        </Tooltip>}
                         <Typography variant="body2" sx={{ fontWeight: isStarred(g) ? 700 : 500 }}>
                           {g.name}
                         </Typography>

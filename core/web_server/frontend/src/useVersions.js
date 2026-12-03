@@ -96,22 +96,28 @@ export function usePipelines() {
 }
 
 
-/** The All-Sky Image per filter (`/api/sky`): whether its sky exists in the
- * library, is carted, is published, and the map name the viewer shows.
- * Polled, since a sky publishes while the page is open. */
+const NO_SKIES = { skies: [], pipelines: [], loaded: false };
+
+/** The All-Sky Image (`/api/sky`): `skies`, one per filter the library holds,
+ * and `pipelines`, every registered pipeline with, per filter, whether the
+ * sky is carted under it, published, its map name and the members left out.
+ * `loaded` turns true with the first answer. Polled, since a sky publishes
+ * while the page is open. */
 export function useSkies(refreshKey) {
-    const [skies, setSkies] = useState([]);
+    const [state, setState] = useState(NO_SKIES);
 
     useEffect(() => {
         let cancelled = false;
         const load = () => fetch("/api/sky")
             .then((res) => (res.ok ? res.json() : null))
-            .then((d) => { if (!cancelled && d) setSkies(d.skies || []); })
+            .then((d) => {
+                if (!cancelled && d) setState({ skies: d.skies || [], pipelines: d.pipelines || [], loaded: true });
+            })
             .catch((e) => console.warn(e));
         load();
         const timer = setInterval(load, 30000);
         return () => { cancelled = true; clearInterval(timer); };
     }, [refreshKey]);
 
-    return skies;
+    return state;
 }

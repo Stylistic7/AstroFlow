@@ -176,24 +176,53 @@ def map_mtime(path: Path) -> float:
     return mtime
 
 
-SKY_NAME = re.compile(r"AstroFlow-([LHSORGB])")   # the All-Sky Image's maps, one per filter
+# The All-Sky Image's maps: `AstroFlow-<pipeline slug>-<filter>`, one per
+# pipeline that made the filter's sky (the slug is the pipeline's name with
+# runs of anything but letters and digits as one dash).
+SKY_NAME = re.compile(r"AstroFlow-(.+)-([LHSORGB])")
 
 
-def sky_manifest(filter: str) -> Path:
-    """The current manifest of the filter's All-Sky Image: the "Sky" tap the
-    cart item's trace filed for it (catalog.queries.product_taps), or
-    FileNotFoundError when the sky is not carted or not yet published."""
+def slugify(pipeline: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]+", "-", pipeline).strip("-")
+
+
+def map_name(pipeline: str, filter: str) -> str:
+    return f"AstroFlow-{slugify(pipeline)}-{filter}"
+
+
+def sky_pipelines() -> list[str]:
+    """Every registered pipeline's name: each offers the All-Sky Image
+    (`pipelines.framework.register`)."""
+    from allsky.sky import Sky
+    from pipelines.registry import registered_pipelines
+    return sorted(name for (name, processes) in registered_pipelines() if processes is Sky)
+
+
+def sky_of_map(name: str) -> tuple[str, str] | None:
+    """`(pipeline, filter)` for a sky map's name, or None for any other map."""
+    m = SKY_NAME.fullmatch(name)
+    if m is None:
+        return None
+    by_slug = {slugify(p): p for p in sky_pipelines()}
+    pipeline = by_slug.get(m.group(1))
+    return None if pipeline is None else (pipeline, m.group(2))
+
+
+def sky_manifest(pipeline: str, filter: str) -> Path:
+    """The current manifest of the filter's All-Sky Image under `pipeline`: the
+    "Sky" tap the cart entry's trace filed for it (catalog.queries.product_taps),
+    or FileNotFoundError when the sky is not carted or not yet published."""
     from catalog.queries import product_taps
-    for tap in product_taps("sky", f"sky-{filter}", "All-Sky Image"):
+    for tap in product_taps("sky", f"sky-{filter}", pipeline):
         if tap["display"] == "Sky" and Path(tap["path"]).is_file():
             return Path(tap["path"])
-    raise FileNotFoundError(f"no published All-Sky Image for {filter}")
+    raise FileNotFoundError(f"no published All-Sky Image for {filter} under {pipeline}")
 
 
 def load_map(name: str) -> SkyMap:
     """The map, built on first use and again when its file or its tree changes."""
-    sky = SKY_NAME.fullmatch(name)
-    path = sky_manifest(sky.group(1)) if sky else map_path(name)
+    sky = sky_of_map(name)
+    path = sky_manifest(*sky) if sky else map_path(name)
     mtime = map_mtime(path)
     with _lock:
         m = _cache.get(name)

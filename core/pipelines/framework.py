@@ -15,7 +15,8 @@ lives here: combining a filter's stacks into one channel, deconvolution and
 star separation per panel, placing the panels on one canvas, merging them,
 polishing the merged mosaic, and the colour images at the end. `register`
 wires those shared steps around the recipes it is given and offers the
-pipeline for stacks, targets and mosaics.
+pipeline for stacks, targets, mosaics and the All-Sky Image, every master
+of a filter on one HEALPix sky (`allsky.recipe`).
 
 One optional recipe lets a pipeline differ further down: `channel`, a
 `ChannelRecipe` saying how one filter's stacks become one channel master.
@@ -37,6 +38,8 @@ from typing import Callable, NamedTuple
 
 import ray
 
+from allsky.recipe import sky_filter
+from allsky.sky import Sky
 from astroflow.pipeline import pipeline, record
 from dependency_graph.tracing import IdentityRef, present_terminal, workflow_group
 from metadata.master_analysis import analyze_master
@@ -289,11 +292,11 @@ def merged_channels(mosaic, targets_by_id, channels, config, viewbox, polish: bo
 def register(name: str, post_processed_master, channel: ChannelRecipe | None = None,
              panel_graxpert: bool = True, polish: bool = True, merge=None,
              admits_foreign: bool = False) -> tuple:
-    """Offer a pipeline under `name` for stacks, targets and mosaics, built
-    from its per-stack recipe `post_processed_master(stack, config)` and,
-    optionally, its `channel` recipe (see `ChannelRecipe`) and its `merge`
-    recipe (see `FeatheredMerge`, the default). Returns the three entry
-    points.
+    """Offer a pipeline under `name` for stacks, targets, mosaics and the
+    All-Sky Image, built from its per-stack recipe `post_processed_master(
+    stack, config)` and, optionally, its `channel` recipe (see
+    `ChannelRecipe`) and its `merge` recipe (see `FeatheredMerge`, the
+    default). Returns the four entry points.
 
     `admits_foreign=True` adds to a mosaic the shared masters' targets that
     overlap it, whatever their rig (`mosaics.neighbours`), as extra panels:
@@ -381,7 +384,12 @@ def register(name: str, post_processed_master, channel: ChannelRecipe | None = N
                                    panel_sources)
         return {**starless, **{f"{f} Stars": h for f, h in stars.items()}, **color}
 
-    return for_stack, for_target, for_mosaic
+    @pipeline(name, processes=Sky, home=home)
+    def for_sky(sky, config):
+        """One filter's All-Sky Image over this pipeline's masters."""
+        return sky_filter(sky, _config(config), post_processed_master)
+
+    return for_stack, for_target, for_mosaic, for_sky
 
 
 def _foreign_channels(mosaic, target, config, post_processed_master, channel) -> dict:
