@@ -6,6 +6,11 @@ the `Sky` comes first so products and concerns file under it, and the
 parameter named `filter` is what routes the deliverable. A master that
 could not be made arrives as None and is left out; a region no master lands
 on is None too, a fact of its inputs the cache keeps like any other.
+
+The sky is kept out of every node's cache key (`_without_sky`): a node keys
+on what it reads, the masters and measurements it is handed, so a stack
+landing elsewhere in the filter leaves the regions it does not reach as they
+are. The sky's roster is in its content hash and would re-key them all.
 """
 from __future__ import annotations
 
@@ -30,6 +35,12 @@ SECTION = "sky"             # the manifest's sidecar section
 REGION_SECTION = "sky_region"
 
 
+def _without_sky(args, kwargs):
+    """Cache-key hook: the sky by name alone, the rest as handed."""
+    sky, *rest = args
+    return (sky.stable_hash, *rest), kwargs
+
+
 def open_master(meta: ImageMetadata) -> rd.Master | None:
     """The reducer's view of a post-processed master, or None when it has no
     usable noise. A master whose sidecar measured no PSF (a star-removed
@@ -47,7 +58,7 @@ def open_master(meta: ImageMetadata) -> rd.Master | None:
     return dataclasses.replace(m, offset=DEFAULT_PEDESTAL * m.scale)
 
 
-@node(num_cpus=1, auto_memory=True)
+@node(num_cpus=1, auto_memory=True, cache_key_narrow=_without_sky)
 def measure_master_pairs(sky: Sky, master: ImageMetadata | None, *neighbours: ImageMetadata | None) -> dict:
     """This master's sky difference against each neighbour it overlaps, keyed
     `"<a>|<b>"` by content hash, and its own noise: what the filter's offset
@@ -71,7 +82,7 @@ def measure_master_pairs(sky: Sky, master: ImageMetadata | None, *neighbours: Im
     return {"pairs": pairs, "sigma": {master.content_hash: a.sigma}}
 
 
-@node
+@node(cache_key_narrow=_without_sky)
 def solve_sky_offsets(sky: Sky, filter: str, *measured: dict) -> dict:
     """One additive offset per master (by content hash) from every measured
     pair, the reducer's solve: a reference per connected group pinned at zero,
@@ -95,7 +106,7 @@ def solve_sky_offsets(sky: Sky, filter: str, *measured: dict) -> dict:
     return {cid: float(o) for cid, o in zip(ids, offsets)}
 
 
-@node(num_cpus=2, auto_memory=True, scheduling_strategy="SPREAD")
+@node(num_cpus=2, auto_memory=True, scheduling_strategy="SPREAD", cache_key_narrow=_without_sky)
 def coadd_region(sky: Sky, filter: str, region: int, order: int, offsets: dict,
                  *masters: ImageMetadata | None, out: FitsFilePath) -> Produced | None:
     """Every tile of one region the masters reaching it cover, by proper
@@ -122,7 +133,7 @@ def coadd_region(sky: Sky, filter: str, region: int, order: int, offsets: dict,
     }})
 
 
-@node(final=True, display="Sky")
+@node(final=True, display="Sky", cache_key_narrow=_without_sky)
 def publish_sky(sky: Sky, filter: str, *regions: ImageMetadata | None, out: FitsFilePath) -> Produced:
     """The filter's manifest over every region that landed (`allsky.manifest`):
     the product the viewer and the HiPS facade read."""

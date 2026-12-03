@@ -1,4 +1,4 @@
-"""The Sky entity and the All-Sky recipe's wiring: pure, no Ray.
+"""The Sky entity, its blocked members and the All-Sky recipe's wiring: pure, no Ray.
 
     PYTHONPATH=. pytest --noconftest allsky/test_sky.py
 """
@@ -37,6 +37,14 @@ def test_a_sky_is_named_by_its_filter_and_hashed_by_its_members():
     assert tuple(FILTERS) == ("L", "H", "S", "O", "R", "G", "B")
 
 
+def test_a_blocked_member_stays_a_member_and_moves_the_content():
+    a, b = _stack("s-a", "c1", 1), _stack("s-b", "c2", 2)
+    sky = Sky.of("H", [a, b], blocked=["s-b", "gone"])
+    assert sky.stack_ids == ("s-a", "s-b") and sky.blocked_ids == ("s-b",), "only a member can be blocked"
+    assert sky.content_hash != Sky.of("H", [a, b]).content_hash, "what the sky shows changed"
+    assert "1 blocked" in str(sky)
+
+
 def test_the_recipe_measures_each_pair_once_and_reduces_every_region_reached(monkeypatch):
     import pipelines.all_sky_image as recipe
 
@@ -59,12 +67,12 @@ def test_the_recipe_measures_each_pair_once_and_reduces_every_region_reached(mon
     monkeypatch.setattr(recipe, "solve_sky_offsets", lambda sky, f, *measured: (calls.__setitem__("offsets", (f, measured)), "OFF")[1])
     monkeypatch.setattr(recipe, "coadd_region", lambda sky, f, region, order, offsets, *ms: (calls["regions"].append((region, order, offsets, ms)), f"R{region}")[1])
     monkeypatch.setattr(recipe, "publish_sky", lambda sky, f, *regions: (calls.__setitem__("publish", (f, regions)), "SKY")[1])
-    sky = Sky.of("H", list(stacks.values()))
+    sky = Sky.of("H", list(stacks.values()), blocked=["s3"])
     config = SimpleNamespace(background_extraction=True)
     monkeypatch.setattr(recipe, "replace", lambda c, **kw: SimpleNamespace(**{**vars(c), **kw}))
     out = recipe.for_sky._function(sky, config) if hasattr(recipe.for_sky, "_function") else recipe.for_sky(sky, config)
     assert out == "SKY"
-    assert calls["config"] == [False, False, False], "every master is made with background extraction off"
+    assert calls["config"] == [False, False, False], "every master is made with background extraction off, the blocked one's too"
     # The one overlapping pair is measured once, by the master whose id sorts first.
     assert calls["pairs"] == [("M(s1)", ("M(s2)",))]
     assert calls["offsets"] == ("H", ("P(M(s1))",))
@@ -74,7 +82,7 @@ def test_the_recipe_measures_each_pair_once_and_reduces_every_region_reached(mon
     for region, order, offsets, ms in regions:
         assert offsets == "OFF"
         orders[frozenset(ms)] = max(orders.get(frozenset(ms), 0), order)
-    # A region with the 0.4″ master is at order 10; one with only 2.2″ masters at order 8.
+    # A region with the 0.4″ master is at order 10; the blocked s3 reaches no region.
     assert orders[frozenset({"M(s1)", "M(s2)"})] == 10
-    assert orders[frozenset({"M(s3)"})] == 8
+    assert not any("M(s3)" in ms for ms in orders), "a blocked member is kept off the sky"
     assert calls["publish"][0] == "H" and len(calls["publish"][1]) == len(regions)

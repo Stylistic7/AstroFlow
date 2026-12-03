@@ -11,8 +11,9 @@
 // pipelines and user-authored finishes surface here automatically.
 import React, { useContext, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { Box, Paper, Typography, Divider, Button } from "@mui/material";
+import { Box, Paper, Typography, Divider, Button, Collapse, IconButton } from "@mui/material";
 import DeleteSweepIcon from "@mui/icons-material/DeleteSweep";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 
 import AstroFlowContext from "./AstroFlowContext.jsx";
 import DiscardResultsDialog from "./DiscardResultsDialog.jsx";
@@ -94,43 +95,96 @@ function GroupTitle({ children }) {
 }
 
 
+// Whether a section is open is this viewer's choice, remembered per kind of
+// page and pipeline. A browser may refuse storage (a private window); then
+// the default applies each time.
+const sectionKey = (objectType, pipeline) => `pipelineSection:${objectType}:${pipeline}`;
+
+function rememberedOpen(key) {
+    try {
+        const v = window.localStorage.getItem(key);
+        return v === null ? null : v === 'open';
+    } catch (e) {
+        return null;
+    }
+}
+
+function rememberOpen(key, open) {
+    try { window.localStorage.setItem(key, open ? 'open' : 'closed'); } catch (e) { /* not remembered */ }
+}
+
+const plural = (n, word, suffix = 's') => `${n} ${word}${n === 1 ? '' : suffix}`;
+
+
 // One section per pipeline, in two halves: what the PIPELINE made (a
 // target's stacked masters, `pipeline.masters`, each opening the stack viewer
 // in this pipeline) and the FINISHES applied to its outputs, each opening the
 // finish viewer. No hero image: the full-screen viewer is the one big picture
 // (2026-10-17). Exported: TargetPanel and MosaicDashboard both render it; a
 // mosaic's pipelines list finishes only.
+//
+// A pipeline with finishes for this object made something at this page's
+// level: its section opens, and its results can be discarded from here. One
+// that only stacked the frames on its way to something larger (the All-Sky
+// Image, through every stack of a filter) starts collapsed behind a one-line
+// summary, and files nothing at this level to discard.
 export function PipelineSection({ objectType, objectId, pipeline, hierarchy, masterBadges }) {
     const [discardOpen, setDiscardOpen] = useState(false);
     const own = [{ type: objectType, id: objectId }];
     const pageHierarchy = hierarchy || own;
     const masters = pipeline.masters || [];
+    const madeHere = pipeline.finishes.length > 0;
+    const key = sectionKey(objectType, pipeline.name);
+    const [open, setOpen] = useState(() => rememberedOpen(key) ?? madeHere);
+    const toggle = () => { rememberOpen(key, !open); setOpen(!open); };
+    const summary = [
+        masters.length > 0 && plural(masters.length, 'stacked master'),
+        madeHere && plural(pipeline.finishes.length, 'finish', 'es'),
+    ].filter(Boolean).join(' · ');
     return (
-        <Box sx={{ mb: 5 }}>
+        <Box sx={{ mb: open ? 5 : 2 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
-                <Typography variant="h6" sx={{ color: 'primary.main' }}>
+                <IconButton
+                    size="small"
+                    onClick={toggle}
+                    aria-label={open ? 'Collapse' : 'Expand'}
+                    aria-expanded={open}
+                    sx={{ mr: 0.5, transform: open ? 'none' : 'rotate(-90deg)', transition: 'transform 150ms' }}
+                >
+                    <ExpandMoreIcon />
+                </IconButton>
+                <Typography variant="h6" sx={{ color: 'primary.main', cursor: 'pointer' }} onClick={toggle}>
                     <Box component="span" sx={{ color: 'text.secondary', mr: 1 }}>Pipeline:</Box>
                     {pipeline.name}
                 </Typography>
+                {!open && (
+                    <Typography variant="body2" sx={{ color: 'text.secondary', ml: 2 }}>{summary}</Typography>
+                )}
                 <Box sx={{ flexGrow: 1 }} />
-                <Button
-                    size="small"
-                    color="warning"
-                    startIcon={<DeleteSweepIcon />}
-                    onClick={() => setDiscardOpen(true)}
-                >
-                    Discard results…
-                </Button>
+                {madeHere && (
+                    <Button
+                        size="small"
+                        color="warning"
+                        startIcon={<DeleteSweepIcon />}
+                        onClick={() => setDiscardOpen(true)}
+                    >
+                        Discard results…
+                    </Button>
+                )}
             </Box>
             <Divider sx={{ mb: 1 }} />
-            <DiscardResultsDialog
-                objectType={objectType}
-                objectId={objectId}
-                pipeline={pipeline.name}
-                open={discardOpen}
-                onClose={() => setDiscardOpen(false)}
-            />
+            {madeHere && (
+                <DiscardResultsDialog
+                    objectType={objectType}
+                    objectId={objectId}
+                    pipeline={pipeline.name}
+                    open={discardOpen}
+                    onClose={() => setDiscardOpen(false)}
+                />
+            )}
 
+            {/* mountOnEnter: a collapsed section fetches no thumbnails. */}
+            <Collapse in={open} mountOnEnter>
             {masters.length > 0 && (
                 <>
                     <GroupTitle>Pipeline outputs · stacked masters</GroupTitle>
@@ -177,6 +231,7 @@ export function PipelineSection({ objectType, objectId, pipeline, hierarchy, mas
                     </Box>
                 </>
             )}
+            </Collapse>
         </Box>
     );
 }

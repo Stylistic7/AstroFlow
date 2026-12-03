@@ -134,3 +134,14 @@ def test_readiness_route_uses_the_last_tools_check_and_refreshes_a_stale_one(cli
     ctx["tools_check"]["at"] = time.time() - nodes.TOOLS_MAX_AGE_S - 1
     c.get("/api/readiness")
     assert refreshed == [1, 1]                                           # stale: one more
+
+
+def test_readiness_answers_503_while_the_cache_lock_is_held(client, monkeypatch):
+    import diskcache
+    c, _ = client
+    monkeypatch.setattr(nodes, "_probe_folders", lambda settings: [_node("studio")])
+    def busy():
+        raise diskcache.Timeout
+    monkeypatch.setattr(nodes, "last_tools_check", busy)
+    r = c.get("/api/readiness")
+    assert r.status_code == 503 and "busy" in r.get_json()["error"]

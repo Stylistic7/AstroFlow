@@ -55,11 +55,14 @@ def neighbours_of(cones: dict[str, tuple[float, float, float]]) -> dict[str, lis
 
 @pipeline(PIPELINE, processes=Sky)
 def for_sky(sky, config):
-    """The filter's manifest over every region its masters reach."""
+    """The filter's manifest over every region its masters reach. A member
+    whose master the last run could not make is made again, and kept off the
+    sky until it lands (`Sky.blocked_ids`): one bad stack never holds the
+    filter back."""
     config = replace(config, background_extraction=False)
     stacks = {sid: context.stacks[sid].get() for sid in sky.stack_ids if sid in context.stacks}
     masters = {sid: post_processed_master(stack, config) for sid, stack in stacks.items()}
-    cones = {sid: footprint_cone(stack) for sid, stack in stacks.items()}
+    cones = {sid: footprint_cone(stack) for sid, stack in stacks.items() if sid not in sky.blocked_ids}
     # Offsets: each pair measured once, by the master whose id sorts first.
     measured = []
     for sid, others in neighbours_of(cones).items():

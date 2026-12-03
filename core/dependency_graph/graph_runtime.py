@@ -182,6 +182,7 @@ class GraphRuntime:
             graph.node_status_fn
             or (parent.node_status_fn if parent else None)
         )
+        self.concluded_fn = getattr(graph, "concluded_fn", None)
 
         # Deterministic N-1 supersession map ({node: version_log_key}),
         # attached by `run_pipeline` to its returned sub-graph. Root holds the
@@ -457,6 +458,11 @@ class GraphRuntime:
                     node, child.final_result, child.logs,
                     succeeded=parent_succeeded,
                 )
+                if child.concluded_fn is not None:
+                    try:
+                        child.concluded_fn(child._graph, child.results)
+                    except Exception as e:
+                        print(f"### concluded_fn failed (non-fatal): {type(e).__name__}: {e}")
                 # The one moment a subgraph concludes, so the one place its
                 # ephemeral outputs can be reclaimed. Fires for EVERY concluded
                 # child: what is reclaimable is now declared per-OP

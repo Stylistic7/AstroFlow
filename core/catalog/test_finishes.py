@@ -152,7 +152,11 @@ def test_finishes_for_dedupes_by_name_in_registry_order(world):
 
 
 def test_default_prefers_registry_order_then_pipeline_rank(world, monkeypatch):
+    from mosaics.types import Mosaic
     taps, filters, status = world
+    # Both process mosaics here, so the app's preference alone separates them.
+    monkeypatch.setattr(cf.queries, "registered_pipelines",
+                        lambda: {("PixInsight Master", Mosaic): None, ("PI Master + OSS Mosaic", Mosaic): None})
     _mosaic(world, pipeline="PixInsight Master", narrowband=False)
     _mosaic(world, pipeline="PI Master + OSS Mosaic")
     b = cf.default_finish_for("mosaic", "m")
@@ -207,3 +211,27 @@ def test_a_target_lists_each_pipelines_masters_even_a_pipeline_that_only_stacked
         [("s_H", "H", "H"), ("s_S", "S", "S")]                   # filter order, not stack order
     assert [x["stack_id"] for x in by_name["Q"]["masters"]] == ["s_H"]
     assert by_name["Q"]["finishes"] == []
+
+
+def test_a_pipeline_that_only_passes_through_an_object_ranks_after_its_own(world, monkeypatch):
+    """The All-Sky Image's trace files taps on every stack of a filter, so a
+    stack and its target list it too. Pipelines with an entry point for the
+    page's kind of object lead the page and the default view, whatever the
+    names sort like."""
+    from types import SimpleNamespace
+    from allsky.sky import Sky
+    from stacks.composite_stack import Stack
+    from targets.types import Target
+    taps, filters, _ = world
+    monkeypatch.setattr(cf.queries, "registered_pipelines",
+                        lambda: {("A", Sky): None, ("P", Stack): None, ("P", Target): None})
+    monkeypatch.setattr(cf.queries, "resolve_entity",
+                        lambda t, i: SimpleNamespace(stack_ids=["s"]) if (t, i) == ("target", "t") else object())
+    filters[("stack", "s")] = filters[("target", "t")] = ["H"]
+    for p in ("A", "P"):
+        taps[("stack", "s", p)] = [_e("Master", "H"), _e("Post-Processed", "H")]
+    taps[("target", "t", "P")] = [_e("Linear SHO", "RGB")]
+
+    assert cf.default_finish_for("stack", "s").pipeline == "P"
+    assert [p["name"] for p in cf.finishes_matrix("stack", "s")["pipelines"]] == ["P", "A"]
+    assert [p["name"] for p in cf.finishes_matrix("target", "t")["pipelines"]] == ["P", "A"]

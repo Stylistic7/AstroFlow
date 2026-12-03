@@ -88,7 +88,10 @@ def _listing_rels(listing) -> list:
 #     After stacking, the best preview is the post-processed (BXT, etc.) image.
 
 
-@ray.remote(num_cpus=0.1)
+# Head-pinned: the raw volumes are local there. A worker sees them over SMB,
+# where mtime_ns disagree for most files, so a scan from a worker reports
+# tens of thousands of "changed" frames and flaps the fingerprint.
+@ray.remote(num_cpus=0.1, resources={"diskcache": 0.001})
 @beartype
 def scatter_compute_image_metadata(*filenames_in: list[Path]) -> Graph:
     """Build the startup metadata subgraph — DELTA-ONLY.

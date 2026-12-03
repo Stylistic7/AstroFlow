@@ -319,6 +319,7 @@ def _apply_preflight(graph: Graph, is_subgraph: bool = False) -> Graph:
         pruned_map,
         graph_update_fn=getattr(graph, "graph_update_fn", None),
         node_status_fn=getattr(graph, "node_status_fn", None),
+        concluded_fn=getattr(graph, "concluded_fn", None),
     )
     # Carry the N-1 supersession map through pruning (same Node objects, so
     # surviving keys still match). Pruned-away satisfied taps already

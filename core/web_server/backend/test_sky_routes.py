@@ -6,6 +6,8 @@ healpix and sky blueprints. No app, no Ray.
 """
 import io
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from astropy.io import fits
@@ -51,8 +53,14 @@ def client(sky, monkeypatch):
     monkeypatch.setattr(maps, "sky_manifest", lambda f: sky["manifest"] if f == "H" else (_ for _ in ()).throw(FileNotFoundError(f)))
     import web_server.backend.sky as backend
     monkeypatch.setattr(backend, "sky_manifest", maps.sky_manifest)
+    records = {("unfinished", "sky", "sky-H", "All-Sky Image"): {
+        "abcdef0123456789": {"op": "integrate_with_siril", "failed": True, "error": "Siril stack.ssf exited 1."},
+        "dark00000000000a": {"op": "integrate_with_siril", "failed": True, "error": "no frames"}}}
+    ref = lambda *ids: SimpleNamespace(get=lambda: SimpleNamespace(stack_ids=ids))
     monkeypatch.setattr(backend, "context", type("C", (), {
-        "shopping_cart": [("sky", "sky-H", "All-Sky Image")], "skies": {"sky-H": object(), "sky-O": object()}})())
+        "shopping_cart": [("sky", "sky-H", "All-Sky Image")],
+        "skies": {"sky-H": ref("abcdef0123456789", "0123456789abcdef"), "sky-O": ref("0123456789abcdef")},
+        "get": lambda self, key, default=None: records.get(key, default)})())
     maps._cache.clear()
     app = Flask(__name__)
     app.register_blueprint(healpix_bp)
@@ -95,8 +103,10 @@ def test_the_viewer_reads_the_sky_as_a_map(client):
     listing = client.get("/api/sky").get_json()
     h = next(s for s in listing["skies"] if s["filter"] == "H")
     assert h["carted"] and h["published"] and h["regions"] == len(m.tree.regions) and h["name"] == "AstroFlow-H"
+    assert h["leftOut"] == [{"stack": "abcdef0123456789", "op": "integrate_with_siril", "failed": True,
+                             "error": "Siril stack.ssf exited 1."}], "the member the last run left without a master; the dark stack is not a member"
     o = next(s for s in listing["skies"] if s["filter"] == "O")
-    assert o["exists"] and not o["published"] and not o["carted"]
+    assert o["exists"] and not o["published"] and not o["carted"] and o["leftOut"] == []
     assert not next(s for s in listing["skies"] if s["filter"] == "S")["exists"]
 
 

@@ -87,8 +87,23 @@ def test_skies_are_identified_per_filter_and_the_recipe_covers_them(test_context
     rendered = to_workflow_graph(GraphRuntime(graph))
     assert rendered["state"], "the sky's trace renders as a workflow graph"
 
-    # A quarantined stack leaves its sky on the next identification.
+    # A member whose master the last run could not make is blocked on the next
+    # identification: still a member, its master traced again, kept off the sky.
+    from dependency_graph.members import unfinished_key
     own_h = [sid for sid in h.stack_ids if sid != SURVEY]
+    context[unfinished_key("sky", "sky-H", recipe.PIPELINE)] = {
+        own_h[0]: {"op": "integrate_with_siril", "failed": True, "error": "Siril stack.ssf exited 1."}}
+    run_graph(build_compute_graph())
+    blocked = context.skies["sky-H"].get()
+    assert blocked.stack_ids == h.stack_ids and blocked.blocked_ids == (own_h[0],)
+    assert blocked.content_hash != h.content_hash
+    ops = _by_op(trace(recipe.for_sky._function, blocked, config))
+    assert len(ops["integrate_with_siril"]) == 2, "both own masters are made, the blocked one again"
+    assert all(n.args[0].blocked_ids == (own_h[0],) for n in ops["coadd_region"])
+    assert len(ops["measure_master_pairs"]) < len(pairs), "the blocked master is measured against nobody"
+    context[unfinished_key("sky", "sky-H", recipe.PIPELINE)] = {}
+
+    # A quarantined stack leaves its sky on the next identification.
     context.settings = context.settings.with_decision_overrides({
         DecisionKey.quarantine(ObjectType.STACK, own_h[0]): DecisionOverride(choice="exclude"),
     }) if hasattr(context.settings, "with_decision_overrides") else context.settings

@@ -1,6 +1,7 @@
 """The All-Sky Image's endpoints.
 
-* `/api/sky` -- the skies: per filter, whether it is carted, its map name
+* `/api/sky` -- the skies: per filter, whether it is carted, its map name,
+  the members its last run left without a master (`leftOut`),
   for the viewer (`AstroFlow-<F>`, served by `/api/healpix/...`), and the
   published manifest's mtime and region count.
 * `/hips/<name>/<path>` -- the sky as a standard HiPS tree over HTTP, for
@@ -15,6 +16,7 @@ from flask import Blueprint, Response, abort, jsonify
 from allsky.maps import SKY_NAME, load_map, sky_manifest
 from allsky.sky import FILTERS
 from context import local_context as context
+from dependency_graph.members import unfinished_key
 
 sky_bp = Blueprint("sky", __name__)
 PIPELINE = "All-Sky Image"
@@ -24,11 +26,15 @@ _TILE = re.compile(r"Norder(\d+)/Dir(\d+)/Npix(\d+)\.fits")
 @sky_bp.route("/api/sky")
 def skies():
     cart = {(t, i) for t, i, p in (context.shopping_cart or []) if p == PIPELINE}
-    known = set(context.skies or {})
+    skies = context.skies or {}
     out = []
     for f in FILTERS:
-        entry = {"filter": f, "name": f"AstroFlow-{f}", "id": f"sky-{f}", "exists": f"sky-{f}" in known,
-                 "carted": ("sky", f"sky-{f}") in cart, "published": False}
+        ref = skies.get(f"sky-{f}")
+        members = set(ref.get().stack_ids) if ref is not None else set()
+        left_out = context.get(unfinished_key("sky", f"sky-{f}", PIPELINE)) or {}
+        entry = {"filter": f, "name": f"AstroFlow-{f}", "id": f"sky-{f}", "exists": ref is not None,
+                 "carted": ("sky", f"sky-{f}") in cart, "published": False,
+                 "leftOut": [{"stack": sid, **why} for sid, why in sorted(left_out.items()) if sid in members]}
         try:
             path = sky_manifest(f)
             m = load_map(entry["name"])

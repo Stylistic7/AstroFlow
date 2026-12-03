@@ -163,9 +163,8 @@ def finishes_for(object_type: str, object_id: str, pipeline: str) -> list:
 
 def default_finish_for(object_type: str, object_id: str) -> "BoundFinish | None":
     """The view for a bare object URL: the first finish, in registration
-    order, that some pipeline (by `_pipeline_rank`) has built."""
-    pipelines = sorted(queries.pipelines_for(object_type, object_id),
-                       key=queries._pipeline_rank)
+    order, that some pipeline (in `pipeline_order`) has built."""
+    pipelines = queries.pipeline_order(object_type, queries.pipelines_for(object_type, object_id))
     if not pipelines:
         return None
     roles = roles_of(object_type, object_id)
@@ -226,17 +225,19 @@ def finishes_matrix(object_type: str, object_id: str) -> "dict | None":
     that can show the object with its finishes, plus the default view; None
     for an object the identification does not know. A pipeline with neither
     a finish nor (for a target) a master is omitted. A target's pipelines
-    also list the stacked masters each made (`masters_for`). Snapshot-only:
-    never traces."""
+    also list the stacked masters each made (`masters_for`). Pipelines come
+    in `pipeline_order`: the ones that process this kind of object first, so
+    one that only stacked the target's frames on its way to something larger
+    sits last. Snapshot-only: never traces."""
     entity = queries.resolve_entity(object_type, object_id)
     if entity is None:
         return None
-    names = queries.pipelines_for(object_type, object_id)
+    names = set(queries.pipelines_for(object_type, object_id))
     if object_type == "target":
         # A pipeline that only stacked this target's frames still made masters.
-        names = sorted(set(names).union(*(queries.pipelines_for("stack", sid) for sid in entity.stack_ids)))
+        names.update(*(queries.pipelines_for("stack", sid) for sid in entity.stack_ids))
     pipelines = []
-    for name in names:
+    for name in queries.pipeline_order(object_type, names):
         bound = finishes_for(object_type, object_id, name)
         masters = masters_for(entity, name) if object_type == "target" else []
         if not bound and not masters:

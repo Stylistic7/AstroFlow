@@ -7,8 +7,9 @@
  * first published filter.
  */
 import { useEffect } from 'react';
-import { Navigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, Navigate, useParams } from 'react-router-dom';
 import Box from '@mui/material/Box';
+import Link from '@mui/material/Link';
 import Typography from '@mui/material/Typography';
 
 import HealpixViewer from './HealpixViewer.jsx';
@@ -27,11 +28,31 @@ export function SkyRedirect() {
     return <Navigate to={skyPath(first ? first.filter : 'H')} replace />;
 }
 
+/** The members the last run left without a master: made again each pass,
+ *  kept off the sky until one lands. Each links to its stack's page, where
+ *  the failed step is on the graph. */
+function LeftOut({ stacks }) {
+    if (!stacks || !stacks.length) return null;
+    return (
+        <Typography variant="body2" sx={{ mt: 2 }}>
+            {stacks.length === 1 ? 'One stack is' : `${stacks.length} stacks are`} left off the sky until a master can be made:{' '}
+            {stacks.map((m, i) => (
+                <span key={m.stack}>
+                    {i > 0 && ', '}
+                    <Link component={RouterLink} to={`/stack/${m.stack}`}>{m.stack.slice(0, 8)}</Link>
+                    {` (${m.op})`}
+                </span>
+            ))}
+        </Typography>
+    );
+}
+
 export default function AllSkyPage() {
     const { finish } = useParams();
     const skies = useSkies();
     const sky = skies.find((s) => s.filter === finish);
     useEffect(() => { document.title = `All-Sky Image ${finish}`; }, [finish]);
+    if (!skies.length) return null;    // before the first answer a viewer would ask for a map that may not exist
     if (sky && !sky.published) {
         return (
             <Box sx={{ p: 4, maxWidth: 640 }}>
@@ -43,6 +64,7 @@ export default function AllSkyPage() {
                             ? 'Not in the cart yet. Add the All-Sky Image with the cart button in the bar above; every eligible master of this filter then goes onto one sky.'
                             : 'The library has no eligible stack of this filter.'}
                 </Typography>
+                <LeftOut stacks={sky.leftOut} />
             </Box>
         );
     }

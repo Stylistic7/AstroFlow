@@ -20,7 +20,7 @@ from context import local_context as context
 from dependency_graph.trace_paths import product_taps_key
 from pipelines.registry import registered_pipelines
 from previews.create_tile_pyramid import needs_display_pyramid, pyramid_path_for
-from products.product import Product, resolve_entity  # noqa: F401 — re-exported
+from products.product import Product, object_class, resolve_entity  # noqa: F401 — re-exported
 
 
 # ── pipeline preference for the default view (was the frontend PIPELINE_PREFERENCE).
@@ -38,6 +38,17 @@ def _pipeline_rank(name: str) -> int:
         return _PIPELINE_PREFERENCE.index(name)
     except ValueError:
         return len(_PIPELINE_PREFERENCE)
+
+
+def pipeline_order(object_type: str, names) -> list[str]:
+    """`names` in the order an object's page lists them and its default view
+    tries them: pipelines with an entry point for this kind of object first
+    (one that only passed through it on the way to something larger, as the
+    All-Sky Image passes through every stack of a filter, comes after), the
+    app's baselines before the rest, then by name."""
+    cls = object_class(object_type)
+    own = {name for (name, processes) in registered_pipelines() if processes is cls}
+    return sorted(names, key=lambda n: (n not in own, _pipeline_rank(n), n))
 
 
 _FILTER_ORDER = ("L", "H", "S", "O", "R", "G", "B")

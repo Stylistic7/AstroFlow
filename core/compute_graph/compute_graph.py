@@ -1,3 +1,4 @@
+from functools import partial
 import os
 import ray
 import structlog
@@ -16,7 +17,7 @@ from calibration import (
 )
 from previews.stack_thumbnails import scatter_stack_thumbnails
 from mosaics.identification import identify_mosaics, standalone_targets
-from allsky.sky import SkiesDict, identify_skies, store_skies
+from allsky.sky import SkiesDict, identify_skies, store_skies, unfinished_skies
 from mosaics.neighbours import mosaic_neighbours, store_mosaic_neighbours
 from stacks.compute_graph import (
     prepare_stack_for_ui,
@@ -28,6 +29,7 @@ from targets.identification import identify_targets
 from targets.types import TargetsDict
 from mosaics.compute_graph import process_mosaics_for_ui
 from mosaics.types import MosaicsDict
+from dependency_graph.members import identity_of, store_unfinished_members
 from dependency_graph import Graph, Node
 from stacks.identification import identify_stacks
 from stacks.composite_stack import RunsDict, StacksDict, CalibrationStacksDict
@@ -420,9 +422,11 @@ def scatter_spatial_groups(
     mosaics_task = (identify_mosaics, standalone_targets(decision_overrides))
     graph[mosaics_task] = {gather_targets_task}
     graph[store_mosaics] = {mosaics_task}
-    # The All-Sky Image's objects, one per filter (allsky/sky.py).
+    # The All-Sky Image's objects, one per filter (allsky/sky.py), told which
+    # members their last run left without a master. ORDERED: (stacks, unfinished).
+    graph[unfinished_skies] = set()
     skies_task = (identify_skies, clustering_settings.min_frames_in_stack, decision_overrides)
-    graph[skies_task] = {gather_stacks_task}
+    graph[skies_task] = [gather_stacks_task, unfinished_skies]
     graph[store_skies] = {skies_task}
     # The targets overlapping each mosaic from outside it, any train
     # (mosaics/neighbours.py): what a pipeline that coadds across trains
@@ -819,6 +823,9 @@ def run_pipeline(entity, cfg, pipeline_name: str, type_tag: str, starred: bool =
     graph.version_supersede = (
         _version_supersede_map(pipeline_name, graph)
         if getattr(pipeline_fn, "_pipeline_supersedes", True) else {})
+    # What the run leaves unfinished, member by member, for the object's next
+    # identification to hold off (`dependency_graph.members`).
+    graph.concluded_fn = partial(store_unfinished_members, entity, pipeline_name, type_tag)
 
     # GraphRuntime asserts a sub-graph has exactly one terminal. Funnel
     # every current terminal into a sentinel so the child sub-runtime
@@ -834,29 +841,6 @@ def run_pipeline(entity, cfg, pipeline_name: str, type_tag: str, starred: bool =
 @beartype
 def main_processing_graph_done() -> None:
     pass
-
-
-def _find_identity_arg(graph, node):
-    """Walk `node.args` + dep ancestors for the first value that has
-    `stable_hash` (i.e. an identity-bearing Stack/Target/Mosaic).
-
-    The tracer's convention is "literals first, deps trailing": deps
-    get stripped from `Node.args` and stored on graph edges, so an op
-    like `stack_files(stack, config, *cal_masters)` where `stack` is a
-    dep ends up with `args = (config,)` and `deps = [stack_node, ...]`.
-    The entity is somewhere down that dep chain — usually as the
-    leading literal of the first dep — so we recurse.
-    """
-    from dependency_graph.classes import Node
-    for a in node.args:
-        if hasattr(a, "stable_hash"):
-            return a
-    for d in graph.get(node, []) or ():
-        if isinstance(d, Node):
-            found = _find_identity_arg(graph, d)
-            if found is not None:
-                return found
-    return None
 
 
 def extract_pipeline_taps(graph):
@@ -910,7 +894,7 @@ def extract_pipeline_taps(graph):
         # Lets ops with `stack` as a trailing dep (e.g. `stack_files
         # (stack, config, *cal_masters)`) route taps the same as ops
         # with `stack` as a leading literal.
-        entity = _find_identity_arg(graph, n)
+        entity = identity_of(graph, n)
         if entity is None:
             continue
         # The routing entity is stamped in URL/cart form (`url_type_of`: a

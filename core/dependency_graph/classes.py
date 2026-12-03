@@ -198,9 +198,13 @@ GraphUpdateFn = Callable[..., Any]
 
 
 class Graph(dict[TaskDescriptor, Iterable[TaskDescriptor]]):
-    __slots__ = ("graph_update_fn", "node_status_fn", "version_supersede", "priority")
+    __slots__ = ("graph_update_fn", "node_status_fn", "version_supersede", "priority", "concluded_fn")
     graph_update_fn: GraphUpdateFn | None
     node_status_fn: NodeStatusFn | None
+    # Fired once with (graph, results) when the runtime of this sub-graph
+    # concludes, however it concluded: what a pipeline run records about the
+    # members it left unfinished (`dependency_graph.members`).
+    concluded_fn: Callable | None
     # Optional `{node: version_log_key}` map attached by `run_pipeline` to its
     # returned sub-graph. The runtime consults it at node completion to record
     # the landed version and delete the superseded one (graceful N/N-1,
@@ -219,6 +223,7 @@ class Graph(dict[TaskDescriptor, Iterable[TaskDescriptor]]):
         node_status_fn: NodeStatusFn | None = None,
         version_supersede: "dict | None" = None,
         priority: int = 0,
+        concluded_fn: Callable | None = None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
@@ -226,6 +231,7 @@ class Graph(dict[TaskDescriptor, Iterable[TaskDescriptor]]):
         self.node_status_fn = node_status_fn
         self.version_supersede = version_supersede
         self.priority = priority
+        self.concluded_fn = concluded_fn
 
 
 class CanonicalGraph(dict[Node, list[Node]]):

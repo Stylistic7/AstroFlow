@@ -17,6 +17,7 @@ pages and the drawer's badges.
 """
 import threading
 import time
+import diskcache  # type: ignore
 
 from flask import Blueprint, abort, jsonify, request
 
@@ -182,7 +183,12 @@ def readiness():
     from third_party_tools import TOOLS
     settings = _settings()
     folder_nodes = _probe_folders(settings)
-    tools = last_tools_check()
+    try:
+        tools = last_tools_check()
+    except diskcache.Timeout:
+        # A big commit holds the shared cache's lock past the web worker's
+        # 15 s budget. The drawer polls again in 30 s: say so, no traceback.
+        return jsonify({"error": "The cache is busy; ask again shortly"}), 503
     if tools is None or time.time() - tools["at"] > TOOLS_MAX_AGE_S:
         _refresh_tools_in_background()
     try:
