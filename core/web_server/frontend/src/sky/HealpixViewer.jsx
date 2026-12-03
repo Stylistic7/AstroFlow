@@ -50,7 +50,7 @@ export default function HealpixViewer({ name: mapName, embedded = false }) {
     const [meta, setMeta] = useState(null);
     const [error, setError] = useState(null);
     const [values, setValues] = useState({});
-    const [seedValues, setSeedValues] = useState({});
+    const [seedCentre, setSeedCentre] = useState({});
     const [folded, setFolded] = useState([]);
     const [cursor, setCursor] = useState(null);
     const hdrCapable = useHdrCapability();
@@ -124,7 +124,7 @@ export default function HealpixViewer({ name: mapName, embedded = false }) {
                                 boundsOf(activeFinish.params), undefined, primary?.channelStatsStarless);
         const seed = table ? seedValues(activeFinish.params, table) : null;
         if (seed) Object.assign(init, seed);
-        setSeedValues(seed ? init : {});
+        setSeedCentre(seed ? init : {});
         setValues(init);
     }, [activeFinish, primary, seedKey]);
 
@@ -208,7 +208,7 @@ export default function HealpixViewer({ name: mapName, embedded = false }) {
                             params={activeFinish.params}
                             values={values}
                             onChange={(patch) => setValues((v) => ({ ...v, ...patch }))}
-                            seedValues={seedValues}
+                            seedValues={seedCentre}
                             channelStats={primary?.channelStats}
                             folded={folded}
                             onToggleSection={(t) => setFolded((f) => (f.includes(t) ? f.filter((x) => x !== t) : [...f, t]))}
