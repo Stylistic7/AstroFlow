@@ -765,23 +765,22 @@ def sweep_orphans() -> None:
     """Delete every output the cart does not declare (`cache.orphan_sweep`):
     after every cart entry is traced, alongside the
     pipelines that have started. Head-pinned: the output volume is local
-    there. Files written since this pass started are in flight and spared
-    (`orphan_sweep.spare_since`), which is what makes running beside the
-    pipelines safe; what an earlier pass left behind is taken. A cart item
-    that does not trace skips the sweep for this pass, never the pass.
+    there. Files written since this Ray session started are in flight and
+    spared, which is what makes running beside the pipelines safe. A cart
+    item that does not trace skips the sweep for this pass, never the pass.
     Per-entry footprints go to the context for the cart's removal note."""
     from cache import orphan_sweep
     from dependency_graph.trace_paths import TraceResolutionError
 
     try:
-        report = orphan_sweep.sweep(context, delete=True, spare_since=orphan_sweep.spare_since(context))
+        report = orphan_sweep.sweep(
+            context, delete=True, spare_since=orphan_sweep.session_start() - orphan_sweep.CLOCK_MARGIN_S)
     except TraceResolutionError as e:
         log.warning("orphan sweep skipped: a cart item does not trace", error=str(e))
         return
     context.cart_footprints = report["footprints"]
     log.info("orphans swept", deleted=report["deleted"], gb=round(report["reclaimable_bytes"] / 1e9, 2),
              spared=len(report["spared"]), live=report["live_count"],
-             released_gb=round(report["released"][1] / 1e9, 2),
              scope_gc_leak_gb=round(sum(b[1] for b in report["scope_gc_leaks"].values()) / 1e9, 2))
 
 
@@ -1099,7 +1098,7 @@ def build_main_processing_graph(
     # Gating every pipeline on the sweep left the cluster idle behind the
     # slowest trace (2026-11-06: 26 of 27 traced, 75a1's still running at
     # 9 min, nothing else to do). Running beside the pipelines is safe: the
-    # sweep spares every file written since the pass began (`orphan_sweep.spare_since`).
+    # sweep spares every file written since boot (`orphan_sweep.session_start`).
     graph[sweep] = set(traces)                                          # ordering only
     graph[main_processing_graph_done] = [*pipeline_tasks, sweep]      # one terminal, cart empty or not
     return graph

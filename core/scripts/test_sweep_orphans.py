@@ -186,7 +186,7 @@ from compute_graph.compute_graph import build_compute_graph
 from decisions.helpers import set_flat
 from decisions.settings import DevelopmentSettings
 from dependency_graph import run_graph
-from dependency_graph.trace_paths import traced_paths_for
+from dependency_graph.trace_paths import paths_for_cart_item
 from mosaics.orion_mosaic import add_orion_mosaic_images
 
 
@@ -246,7 +246,7 @@ def test_orion_mosaic_trace_matches_disk_and_archive_lifecycle(test_context) -> 
     """End-to-end validation of the pure-Merkle tracing-based live set.
 
     Phase 1 — Build & run the Orion mosaic Master pipeline. Assert
-    `traced_paths_for` predicts EXACTLY the set of primary files
+    `paths_for_cart_item` predicts EXACTLY the set of primary files
     on disk (trace == disk). This is the core correctness check for
     the convention `content_hash := producer.call_hash`: if the
     trace's call_hashes diverge from the runtime's at any node, the
@@ -276,19 +276,22 @@ def test_orion_mosaic_trace_matches_disk_and_archive_lifecycle(test_context) -> 
     run_graph(graph)
 
     # --- Phase 1: trace == disk ---------------------------------------
-    entries = traced_paths_for(item, recompute=True, strict=True)
-    traced = {str(e["path"]) for e in entries}
+    traced = {str(p) for p in paths_for_cart_item(item)}
     on_disk = _gather_disk_primaries(
         Path(context.output_dir),
         {os.path.basename(os.path.dirname(p)) for p in traced})
 
-    # Ephemeral ops are TRACED but deliberately NOT on disk — the runtime
-    # reclaims them once their graph concludes (placements, crops, BXT, NXT:
-    # working values that feed one consumer). So their absence is correct,
-    # not a divergence. The trace itself says which (`is_ephemeral`), so no
-    # list here can drift from the decorators.
-    reclaimed = {str(e["path"]) for e in entries if e.get("is_ephemeral")}
-    only_traced = traced - on_disk - reclaimed
+    # Ops inside a `delete_intermediates` scope are TRACED but deliberately
+    # NOT on disk — the scope reclaims them once its terminal completes (the
+    # placements are multi-GB and feed only the merge). So their absence is
+    # correct, not a divergence. Reuse the sweep's own definition rather than
+    # a second list that could drift from it.
+    from cache.orphan_sweep import SCOPE_INTERIOR_OPS
+
+    def _is_scope_interior(path: str) -> bool:
+        return os.path.basename(os.path.dirname(path)) in SCOPE_INTERIOR_OPS
+
+    only_traced = {p for p in traced - on_disk if not _is_scope_interior(p)}
     only_disk = on_disk - traced
 
     if only_traced or only_disk:

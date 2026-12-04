@@ -1,6 +1,5 @@
 import ray
 import os
-import time
 from state.types import Action, State
 from threading import Thread, Condition, Event
 from collections import deque
@@ -158,16 +157,12 @@ class StateActor:
         from dependency_graph.workflow_graph_adapter import store_node_status
         graph.node_status_fn = store_node_status
 
-        # The sweep spares what this pass writes; the run loop holds the
-        # output volume's free-space floor (`cache.disk_guard`).
-        context.pass_started_at = time.time()
         try:
             run_graph(
                 graph,
                 status_fn=status_fn,
                 status_interval=5,
                 drain_event=self._drain_event,
-                output_dir=context.output_dir,
             )
         except GraphCancelled:
             print("### Graph drained; restart already enqueued")

@@ -166,15 +166,8 @@ def read_xisf_image(filename: Path | str) -> np.ndarray:
 def update_xisf_header(filename: Path | str, metadata: dict[str, Any]) -> None:
     """Adds the given metadata to the file.
 
-    Keywords the header already carries are rewritten IN PLACE when the new
-    header fits the old one's length: the data blocks are not touched, so a
-    240 MB master is not read and written again to change sixteen characters,
-    and a clone of another file (`file_io.links.clone_or_copy`) keeps sharing
-    that file's blocks. A new keyword, or a value the header has no room for,
-    rewrites the file.
+    filename and dest_filename can be the same.
     """
-    if _patched_in_place(Path(filename), metadata):
-        return
     xisf = XISF(filename)
     image = xisf.read_image(0)
     file_meta = xisf.get_file_metadata()
@@ -193,40 +186,6 @@ def update_xisf_header(filename: Path | str, metadata: dict[str, Any]) -> None:
         image_metadata=ims_meta[0],
         xisf_metadata=file_meta,
     )
-
-
-_SIGNATURE = b"XISF0100"
-_HEADER_AT = 16          # signature (8), header length (4), reserved (4)
-
-
-def _patched_in_place(filename: Path, metadata: dict[str, Any]) -> bool:
-    """Rewrite the values of keywords already in the header, padding the XML
-    with spaces to its old length so every data block stays where it is.
-    False when a keyword is new or repeated, or the header would grow."""
-    import html
-    with open(filename, "r+b") as f:
-        if f.read(8) != _SIGNATURE:
-            return False
-        length = struct.unpack("<I", f.read(4))[0]
-        f.read(4)
-        header = f.read(length)
-        for key, value in metadata.items():
-            tags = list(re.finditer(rb'<FITSKeyword\b[^>]*\bname="%s"[^>]*>' % re.escape(key.encode()), header))
-            if len(tags) != 1:
-                return False
-            tag = tags[0]
-            patched, n = re.subn(rb'\bvalue="[^"]*"',
-                                 b'value="' + html.escape(str(value), quote=True).encode() + b'"',
-                                 tag.group(0), count=1)
-            if n != 1:
-                return False
-            header = header[:tag.start()] + patched + header[tag.end():]
-        end = header.rfind(b"</xisf>")
-        if end < 0 or len(header) > length:
-            return False
-        f.seek(_HEADER_AT)
-        f.write(header[:end] + b" " * (length - len(header)) + header[end:])
-    return True
 
 
 def write_xisf_image(
