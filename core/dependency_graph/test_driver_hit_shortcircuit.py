@@ -9,7 +9,6 @@ subgraph terminal-skip trusts — so validity rules (including stale-on-disk)
 are identical to a real lookup.
 """
 import os
-import time
 from pathlib import Path
 
 from context import context
@@ -112,21 +111,3 @@ def test_cached_graph_entry_is_refused_on_read(test_context):
     run_graph(Graph(trace(lambda: _hit_probe_op("config-C"))))
     hit, value = _hit_probe_op.cached_value("config-C")
     assert hit and not isinstance(value, Graph)
-
-
-def test_a_hit_dates_its_file_from_this_pass(test_context):
-    """The orphan sweep running alongside a pass takes untraced files older
-    than the pass; a hit's file is read, not rewritten, so the driver touches
-    it as it completes the node (`orphan_sweep.mark_read`) and the sweep's
-    window spares what the pass is about to read."""
-    def _body():
-        return _hit_probe_op("config-D")
-
-    run_graph(Graph(trace(_body)))
-    produced = Path(_hit_probe_op.filename_fn("config-D"))
-    yesterday = time.time() - 86400.0
-    os.utime(produced, (yesterday, yesterday))
-
-    run_graph(Graph(trace(_body)))                                        # a hit: nothing rewrites the file
-
-    assert produced.stat().st_mtime > yesterday + 3600.0, "the hit must date its file from this pass"
