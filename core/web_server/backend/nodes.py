@@ -148,6 +148,14 @@ def summarize(settings: dict, folder_nodes: list[dict], reports: list[dict],
     for r in reports:
         for problem in r.get("problems") or []:
             folders.append(("blocker", f"{r.get('host')} has not joined the cluster. {problem}"))
+    # The output volume's free-space floor (`cache.disk_guard`), as the head
+    # sees the volume: the run loop pauses below it.
+    head = next((n for n in folder_nodes if n.get("head") and n.get("output_dir")), None)
+    if head is not None:
+        from cache import disk_guard
+        verdict = disk_guard.readiness(head["output_dir"].get("free_gb"))
+        if verdict is not None:
+            folders.append((verdict[0], f"{head['output_dir']['path']}{where(head)}: {verdict[1]}"))
 
     tools: list[tuple[str, str]] = []
     if tools_nodes is None:

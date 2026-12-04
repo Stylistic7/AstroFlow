@@ -57,10 +57,13 @@ from file_io.sidecar import sidecar_path_for
 
 def _siblings_of(primary: str) -> list[Path]:
     """Sidecar + tile-pyramid paths derived from a primary file path (included
-    unconditionally so a live primary's siblings are never swept)."""
+    unconditionally so a live primary's siblings are never swept). A format
+    the tile route maps (`file_io.mapped_image`) has no pyramid, so one found
+    beside it is a leftover from before it was mapped."""
+    from file_io.mapped_image import serves_from_file
     from previews.create_tile_pyramid import pyramid_path_for
     p = Path(primary)
-    return [sidecar_path_for(p), pyramid_path_for(p)]
+    return [sidecar_path_for(p)] if serves_from_file(p) else [sidecar_path_for(p), pyramid_path_for(p)]
 
 
 def _pinned_versions() -> set[str]:
@@ -115,8 +118,9 @@ def _cart_items(ctx) -> "list[tuple]":
     return sorted(items)
 
 
-def item_paths(ctx) -> "dict[tuple, list[str]]":
-    """Every cart item's traced output paths, item by item.
+def item_entries(ctx) -> "dict[tuple, list[tuple[str, str, bool, bool]]]":
+    """Every cart item's traced outputs, item by item, as `(path, op, final,
+    ephemeral)`.
 
     Traced STRICTLY: an unresolvable cart item raises `TraceResolutionError`
     rather than silently dropping out — a dropped item would condemn all of
@@ -125,18 +129,61 @@ def item_paths(ctx) -> "dict[tuple, list[str]]":
     """
     from dependency_graph.trace_paths import traced_paths_for
 
-    return {item: [str(e["path"]) for e in traced_paths_for(item, recompute=True, strict=True) if e.get("path")]
+    # An entry that does not say is a product: over-pinning is the safe
+    # direction for a deletion authority.
+    return {item: [(str(e["path"]), e.get("op_name") or Path(e["path"]).parent.name,
+                    bool(e.get("is_final", True)), bool(e.get("is_ephemeral", False)))
+                   for e in traced_paths_for(item, recompute=True, strict=True) if e.get("path")]
             for item in _cart_items(ctx)}
 
 
-def live_set(ctx, paths: "dict[tuple, list[str]] | None" = None) -> set[str]:
-    """Every path the trace says should exist (`paths`: `item_paths`, traced
-    here when not given), each primary's siblings, plus version-log pins."""
-    primaries = {p for ps in (item_paths(ctx) if paths is None else paths).values() for p in ps}
+def item_paths(ctx, entries: "dict | None" = None) -> "dict[tuple, list[str]]":
+    """Every cart item's traced output paths, item by item (`item_entries`
+    without the classification)."""
+    entries = item_entries(ctx) if entries is None else entries
+    return {item: [path for path, *_ in es] for item, es in entries.items()}
+
+
+# Ops whose outputs are read after the pass without being a pipeline's final
+# (a final is a display tap, which neither is): the sky's regions, which the
+# viewer reads through the manifest, and the per-system fringe frame the
+# Night-Sky Flats panel shows.
+KEPT_OPS = frozenset({"coadd_region", "build_sky_flat"})
+
+
+def accumulating(ctx, entries: dict) -> set:
+    """The cart items that keep their intermediates: the STARRED ones (the
+    planner's stars, `planner_stars`: what is shot and so re-stacked every
+    night), every sky (rebuilt from those stacks every night), and any item
+    whose finals are not all on disk yet — it is still building, and its
+    intermediates are the work in progress."""
+    stars = {tuple(str(x) for x in s) for s in (getattr(ctx, "planner_stars", None) or [])}
+    out = set()
+    for item, es in entries.items():
+        if (item[0], item[1]) in stars or item[0] == "sky":
+            out.add(item)
+        elif any(final and not os.path.exists(path) for path, _, final, _ in es):
+            out.add(item)
+    return out
+
+
+def live_set(ctx, entries: "dict | None" = None) -> set[str]:
+    """Every path that must survive, each primary's siblings, plus version-log
+    pins. A PRODUCT — a `final=True` output, or one of `KEPT_OPS` — is live
+    whenever any item's trace names it. An INTERMEDIATE is live only through
+    an item that is `accumulating`: starred, a sky, or still building. A
+    finished, unstarred item keeps its products and gives up its working
+    values; should it ever re-key, they come back for one pass and go again.
+    Only the starred items gain new frames night after night, so only they
+    need their intermediates kept for speed (2026-12-03)."""
+    entries = item_entries(ctx) if entries is None else entries
+    keep_all = accumulating(ctx, entries)
     live: set[str] = set()
-    for p in primaries:
-        live.add(p)
-        live.update(str(s) for s in _siblings_of(p))
+    for item, es in entries.items():
+        for path, op, final, _ in es:
+            if final or op in KEPT_OPS or item in keep_all:
+                live.add(path)
+                live.update(str(s) for s in _siblings_of(path))
     live |= _pinned_versions()
     return live
 
@@ -185,6 +232,18 @@ def session_start(session_dir: "str | None" = None) -> float:
     if not m:
         raise RuntimeError(f"cannot tell when the app booted from {session_dir!r}")
     return datetime.datetime.strptime(m.group(1), "%Y-%m-%d_%H-%M-%S").timestamp()
+
+
+def spare_since(ctx) -> float:
+    """The epoch before which an untraced file is a leftover, not a write in
+    flight: the current pass's start (`pass_started_at`, set by the state actor
+    as it launches a graph), or the boot before any pass began, less the clock
+    margin. A pass drains before the next begins, so nothing older than its
+    start is still being written — which lets the sweep take what a pass that
+    died on a full disk left behind, without a restart (2026-12-03: 134 GB of
+    partials and scope interiors waited on one)."""
+    started = getattr(ctx, "pass_started_at", None) or session_start()
+    return started - CLOCK_MARGIN_S
 
 
 def walk_and_classify(
@@ -251,16 +310,18 @@ def sweep(ctx, delete: bool = False, include: "set[str] | None" = None,
     delete. Every file under `output_dir` would classify as an orphan, and
     "nothing is live" is a misconfiguration signal, never license to wipe the
     output tree. Callers get `skipped_empty_live=True` and zero deletions."""
-    paths = item_paths(ctx)
-    live = live_set(ctx, paths)
+    entries = item_entries(ctx)
+    paths = item_paths(ctx, entries)
+    live = live_set(ctx, entries)
     if not live:
         return {
             "orphans": [], "by_dir": {}, "live_count": 0,
             "reclaimable_bytes": 0, "deleted": 0, "skipped_empty_live": True,
-            "spared": [], "scope_gc_leaks": {}, "footprints": footprints(paths),
+            "spared": [], "scope_gc_leaks": {}, "footprints": footprints(paths), "released": [0, 0],
         }
     orphans, by_dir, spared = walk_and_classify(ctx.output_dir, live, include, spare_since)
-    leaks = scope_gc_leaks(orphans)
+    leaks = scope_gc_leaks(orphans, {op for es in entries.values() for _, op, _, ephemeral in es if ephemeral})
+    released = {p for p, _ in orphans} & {path for es in entries.values() for path, *_ in es}
     deleted = 0
     if delete:
         for path, _ in orphans:
@@ -279,26 +340,21 @@ def sweep(ctx, delete: bool = False, include: "set[str] | None" = None,
         "spared": spared,
         "scope_gc_leaks": leaks,
         "footprints": footprints(paths),
+        # Traced intermediates of finished, unstarred items that this sweep took.
+        "released": [len(released), sum(sz for p, sz in orphans if p in released)],
     }
 
 
-# Ops whose outputs live INSIDE a `delete_intermediates` scope. The scope is
-# responsible for reclaiming them when its terminal completes, so one showing up
-# as an orphan means that GC did not run — a bug to fix, not litter to sweep.
-# (Measured 2026-08-17: 458 leaked `place_image` files from runs predating the
-# 2026-08-11 scope GC. `crop_panel` was clean, which is what proves the
-# machinery works when it runs.)
-SCOPE_INTERIOR_OPS = frozenset({"place_image", "crop_panel", "autostretch_panel"})
-
-
-def scope_gc_leaks(orphans: "list[tuple[str, int]]") -> "dict[str, list[int]]":
-    """`{op: [count, bytes]}` for orphans that a scope GC should already have
-    reclaimed. Reported separately so a GC regression is visible rather than
-    silently absorbed by the sweep."""
+def scope_gc_leaks(orphans: "list[tuple[str, int]]", ephemeral_ops: set) -> "dict[str, list[int]]":
+    """`{op: [count, bytes]}` for orphans of ops the runtime reclaims in-run
+    (`@node(ephemeral=True)`, as the traces report them): one surfacing here
+    means that reclaim did not run — a pass that died, a graph that never
+    concluded — a thing to see, not litter to absorb. (Measured 2026-08-17:
+    458 leaked `place_image` files from runs predating the 2026-08-11 scope GC.)"""
     out: dict[str, list[int]] = {}
     for path, sz in orphans:
         op = os.path.basename(os.path.dirname(path))
-        if op in SCOPE_INTERIOR_OPS:
+        if op in ephemeral_ops:
             b = out.setdefault(op, [0, 0])
             b[0] += 1
             b[1] += sz

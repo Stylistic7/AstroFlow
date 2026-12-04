@@ -455,6 +455,7 @@ def _walk_and_resolve_filenames_tagged(graph) -> list[dict]:
             "op_name": str,        # producer's __name__ (e.g. "stack_files")
             "identity": dict,      # {field_name: stable_hash_of_arg}
             "is_final": bool,      # producer's `_final` attribute
+            "is_ephemeral": bool,  # producer's `_ephemeral` attribute: reclaimed in-run
             "display": str|None,   # the tap's `display=`; None = not a tap
             "filter": ...,
             "object_type": str|None,   # URL type of the ROUTING entity
@@ -486,6 +487,7 @@ def _walk_and_resolve_filenames_tagged(graph) -> list[dict]:
             # TERMINAL's finality (see `present_terminal`).
             "is_final": bool(getattr(n, "_final", False)
                              or getattr(n.task, "_final", False)),
+            "is_ephemeral": bool(getattr(n.task, "_ephemeral", False)),
             **taps_by_node.get(n, no_tap),
         })
     return out

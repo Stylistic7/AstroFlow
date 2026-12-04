@@ -1,6 +1,6 @@
 """Zoom-level pages of a servable image, shared by the tile server and the
-server-side finish baker: a stored TIFF pyramid page, or an XISF master
-shrunk on the fly from its memory map."""
+server-side finish baker: a stored TIFF pyramid page, or an XISF or FITS
+master shrunk on the fly from its memory map (`file_io.mapped_image`)."""
 import os
 import threading
 
@@ -16,10 +16,10 @@ _vips_page_cache_lock = threading.Lock()
 def _get_vips_page(path: str, page: int):
     """The image for one zoom level.
 
-    TIFF: the stored pyramid page. XISF: there IS no stored pyramid — the
-    master is memory-mapped and shrunk by 2**page on the fly, which measured
+    TIFF: the stored pyramid page. XISF and FITS: there IS no stored pyramid —
+    the master is memory-mapped and shrunk by 2**page on the fly, which measured
     FASTER than reading a pyramid page off disk (0.4-0.9 ms/tile vs 1-6 ms)
-    while costing 0 GB and no build time. See `file_io/xisf_mmap`.
+    while costing 0 GB and no build time. See `file_io/mapped_image`.
 
     The cache holds the mapping alive alongside the image: `new_from_memory`
     does not take ownership, so dropping the buffer under a live vips image is
@@ -33,8 +33,9 @@ def _get_vips_page(path: str, page: int):
             img, cached_mtime, _keep = cached
             if cached_mtime == current_mtime:
                 return img
-        if str(path).lower().endswith(".xisf"):
-            from file_io.xisf_mmap import open_vips
+        from file_io.mapped_image import serves_from_file
+        if serves_from_file(path):
+            from file_io.mapped_image import open_vips
             base, keep = open_vips(path)
             img = base if page == 0 else base.shrink(2 ** page, 2 ** page)
         else:
@@ -45,13 +46,13 @@ def _get_vips_page(path: str, page: int):
 
 
 def _pyramid_levels(path: str) -> int:
-    """Number of zoom levels. TIFF reports its stored pages; XISF has none
-    stored, so the count is derived from geometry exactly as
+    """Number of zoom levels. TIFF reports its stored pages; a mapped XISF or
+    FITS has none stored, so the count is derived from geometry exactly as
     `tiffsave(pyramid=True)` would — the viewer's zoom range must not depend on
     the storage format."""
     base = _get_vips_page(path, 0)
-    if str(path).lower().endswith(".xisf"):
-        from file_io.xisf_mmap import pyramid_levels
+    from file_io.mapped_image import pyramid_levels, serves_from_file
+    if serves_from_file(path):
         return pyramid_levels(base.width, base.height)
     try:
         return int(base.get("n-pages"))

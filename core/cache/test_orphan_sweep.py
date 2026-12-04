@@ -36,16 +36,24 @@ def _ctx(tmp_path, cart=(), mosaics=None):
 
 def _fake_trace(monkeypatch, by_item):
     """`{item: [paths]}`; an item absent from the map raises, exercising the
-    strict-refusal floor."""
+    strict-refusal floor. A bare path is a FINAL (a product); an entry may be
+    a dict with `is_final` False for an intermediate."""
     import dependency_graph.trace_paths as tp
+    from pathlib import Path
 
     def fake(item, *a, **kw):
         key = tuple(item)
         if key not in by_item:
             raise TraceResolutionError(f"cannot resolve {key!r}")
-        return [{"path": p} for p in by_item[key]]
+        return [e if isinstance(e, dict) else {"path": e, "op_name": Path(e).parent.name, "is_final": True, "is_ephemeral": False}
+                for e in by_item[key]]
 
     monkeypatch.setattr(tp, "traced_paths_for", fake)
+
+
+def _intermediate(path, ephemeral: bool = False) -> dict:
+    from pathlib import Path
+    return {"path": str(path), "op_name": Path(path).parent.name, "is_final": False, "is_ephemeral": ephemeral}
 
 
 def _no_pins(monkeypatch):
@@ -148,15 +156,16 @@ def test_version_log_pins_survive(tmp_path, monkeypatch):
 
 
 def test_scope_interior_orphans_are_reported_as_a_gc_bug(tmp_path, monkeypatch):
-    """A `delete_intermediates` subgraph cleans up after itself, so an interior
-    surfacing here means that GC did not run. Report it rather than absorbing
-    it silently (458 leaked `place_image` files, 2026-08-17)."""
+    """An ephemeral op's outputs are reclaimed in-run, so one surfacing here
+    means that reclaim did not run. Report it rather than absorbing it silently
+    (458 leaked `place_image` files, 2026-08-17). Which ops are ephemeral is
+    what the traces say."""
     _no_pins(monkeypatch)
     interior = tmp_path / "Processed" / "place_image"
     interior.mkdir(parents=True)
     leaked = interior / "leaked.tiff"
     leaked.write_bytes(b"y" * 100)
-    _fake_trace(monkeypatch, {("target", "t1", "P"): ["/o/a.tiff"]})
+    _fake_trace(monkeypatch, {("target", "t1", "P"): ["/o/a.tiff", _intermediate(interior / "traced.tiff", ephemeral=True)]})
 
     ctx = _ctx(tmp_path, cart=[("target", "t1", "P")])
     report = orphan_sweep.sweep(ctx, delete=False)
@@ -196,3 +205,124 @@ def test_the_boot_is_read_from_the_ray_session_name():
     assert start == datetime.datetime(2026, 11, 5, 16, 15, 14).timestamp()
     with pytest.raises(RuntimeError):
         orphan_sweep.session_start("/tmp/ray")
+
+
+def test_the_sweep_takes_what_an_earlier_pass_left_but_spares_this_pass(tmp_path, monkeypatch):
+    """The spare window is the PASS, not the boot: a partial file a node left
+    when the disk filled during the last pass goes at this pass's sweep, while
+    what this pass's running nodes are writing stays."""
+    import os
+    import time
+
+    _no_pins(monkeypatch)
+    out = tmp_path / "Processed" / "an_op"
+    out.mkdir(parents=True)
+    live_file, stranded, in_flight = out / "keep.tiff", out / ".dead.partial.1.tiff", out / ".live.partial.2.tiff"
+    for f in (live_file, stranded, in_flight):
+        f.write_bytes(b"x" * 10)
+    pass_start = time.time() - 600.0
+    os.utime(stranded, (pass_start - 3600.0, pass_start - 3600.0))        # the previous pass, after the boot
+    monkeypatch.setattr(orphan_sweep, "session_start", lambda *a: pass_start - 86400.0)
+    _fake_trace(monkeypatch, {("target", "t1", "P"): [str(live_file)]})
+    ctx = _ctx(tmp_path, cart=[("target", "t1", "P")])
+    ctx.pass_started_at = pass_start
+
+    report = orphan_sweep.sweep(ctx, delete=True, spare_since=orphan_sweep.spare_since(ctx))
+
+    assert live_file.exists() and in_flight.exists() and not stranded.exists()
+    assert report["deleted"] == 1
+
+
+def test_the_window_is_the_boot_before_any_pass_began(tmp_path, monkeypatch):
+    monkeypatch.setattr(orphan_sweep, "session_start", lambda *a: 1000.0)
+    assert orphan_sweep.spare_since(_ctx(tmp_path)) == 1000.0 - orphan_sweep.CLOCK_MARGIN_S
+
+
+# ── intermediates live only through the items that accumulate ───────────
+
+def _tree(tmp_path, *names):
+    out = tmp_path / "Processed"
+    paths = []
+    for n in names:
+        f = out / n
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x" * 10)
+        paths.append(f)
+    return paths
+
+
+def test_a_finished_unstarred_item_keeps_its_products_and_gives_up_its_working_values(tmp_path, monkeypatch):
+    _no_pins(monkeypatch)
+    final, inter, inter_sidecar = _tree(tmp_path, "merge/final.tiff", "bxt_channel/work.tiff", "bxt_channel/work.tiff.json")
+    _fake_trace(monkeypatch, {("mosaic", "m1", "P"): [str(final), _intermediate(inter)]})
+    ctx = _ctx(tmp_path, cart=[("mosaic", "m1", "P")])
+
+    report = orphan_sweep.sweep(ctx, delete=True)
+
+    assert final.exists() and not inter.exists() and not inter_sidecar.exists()
+    assert report["released"] == [1, 10]
+
+
+def test_a_starred_item_keeps_its_working_values(tmp_path, monkeypatch):
+    _no_pins(monkeypatch)
+    final, inter = _tree(tmp_path, "merge/final.tiff", "bxt_channel/work.tiff")
+    _fake_trace(monkeypatch, {("mosaic", "m1", "P"): [str(final), _intermediate(inter)]})
+    ctx = _ctx(tmp_path, cart=[("mosaic", "m1", "P")])
+    ctx.planner_stars = [["mosaic", "m1"]]
+
+    report = orphan_sweep.sweep(ctx, delete=True)
+
+    assert final.exists() and inter.exists() and report["deleted"] == 0
+
+
+def test_a_working_value_shared_with_a_starred_item_stays(tmp_path, monkeypatch):
+    """A panel in two mosaics: the unstarred one may be finished, the starred
+    one still reads the panel's SXT every night."""
+    _no_pins(monkeypatch)
+    f1, f2, inter = _tree(tmp_path, "merge/a.tiff", "merge/b.tiff", "sxt_channel/panel.tiff")
+    _fake_trace(monkeypatch, {("mosaic", "done", "P"): [str(f1), _intermediate(inter)],
+                              ("mosaic", "live", "P"): [str(f2), _intermediate(inter)]})
+    ctx = _ctx(tmp_path, cart=[("mosaic", "done", "P"), ("mosaic", "live", "P")])
+    ctx.planner_stars = [["mosaic", "live"]]
+
+    orphan_sweep.sweep(ctx, delete=True)
+
+    assert inter.exists()
+
+
+def test_an_item_still_building_keeps_everything(tmp_path, monkeypatch):
+    """A final not yet on disk means the item is mid-rebuild: its
+    intermediates are the work in progress, not litter."""
+    _no_pins(monkeypatch)
+    (inter,) = _tree(tmp_path, "bxt_channel/work.tiff")
+    missing_final = tmp_path / "Processed" / "merge" / "not_yet.tiff"
+    _fake_trace(monkeypatch, {("mosaic", "m1", "P"): [str(missing_final), _intermediate(inter)]})
+    ctx = _ctx(tmp_path, cart=[("mosaic", "m1", "P")])
+
+    orphan_sweep.sweep(ctx, delete=True)
+
+    assert inter.exists()
+
+
+def test_a_sky_counts_as_starred(tmp_path, monkeypatch):
+    """The skies are rebuilt from the starred stacks every night, so they keep
+    the post-processed masters they read."""
+    _no_pins(monkeypatch)
+    manifest, master = _tree(tmp_path, "publish_sky/h.fits", "post_stack_calibrate/m.xisf")
+    _fake_trace(monkeypatch, {("sky", "sky-H", "P"): [str(manifest), _intermediate(master)]})
+    ctx = _ctx(tmp_path, cart=[("sky", "sky-H", "P")])
+
+    orphan_sweep.sweep(ctx, delete=True)
+
+    assert master.exists()
+
+
+def test_a_kept_op_is_a_product_whatever_names_it(tmp_path, monkeypatch):
+    _no_pins(monkeypatch)
+    final, fringe = _tree(tmp_path, "merge/final.tiff", "build_sky_flat/system.xisf")
+    _fake_trace(monkeypatch, {("mosaic", "m1", "P"): [str(final), _intermediate(fringe)]})
+    ctx = _ctx(tmp_path, cart=[("mosaic", "m1", "P")])
+
+    orphan_sweep.sweep(ctx, delete=True)
+
+    assert fringe.exists()

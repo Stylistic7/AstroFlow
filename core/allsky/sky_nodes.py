@@ -130,7 +130,9 @@ def coadd_region(sky: Sky, filter: str, region: int, order: int, offsets: SkyOff
                  *masters: ImageMetadata, out: FitsFilePath) -> Produced:
     """Every tile of one region the masters reaching it cover, by proper
     coaddition, with the region's pyramid, in one FITS; a region none lands on
-    is written with no tiles."""
+    is written with no tiles. The viewer reads the regions themselves
+    (`allsky.manifest_map`), so the sweep keeps them as products
+    (`orphan_sweep.KEPT_OPS`), never as working values."""
     used, opened = [], []
     for meta in masters:
         m = open_master(meta)

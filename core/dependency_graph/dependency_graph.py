@@ -4,6 +4,8 @@ import threading
 from functools import reduce
 from operator import add
 import time
+
+from cache import disk_guard
 from typing import Callable, Any
 
 from cache.types import NeverRun
@@ -538,6 +540,7 @@ def run_graph(
     debug: bool = False,
     drain_event: "threading.Event | None" = None,
     preflight: bool = True,
+    output_dir: "str | None" = None,
 ) -> tuple[Any, "RunStats"]:
     num_nodes_run: int = 0
     last_status_time: float = 0
@@ -638,6 +641,13 @@ def run_graph(
     def _draining() -> bool:
         return bool(drain_event and drain_event.is_set())
 
+    # The output volume's free-space floor (`cache.disk_guard`): below it no
+    # new node is admitted and the loop waits for space instead of completions.
+    guard = disk_guard.Guard(output_dir) if output_dir else None
+
+    def _paused() -> bool:
+        return guard is not None and guard.paused()
+
     # No eager sample: a pass with no heavy task never samples at all (phase-1
     # metadata stays on the cheap path). The first gated task triggers a refresh
     # via `_maybe_refresh_snapshot` (last_mem_sample starts at 0 → always due).
@@ -681,6 +691,7 @@ def run_graph(
             while (
                 ready_cache
                 and not _draining()
+                and not _paused()
                 and len(pending) < MAX_IN_FLIGHT
             ):
                 rt, node = ready_cache.pop()
@@ -790,6 +801,9 @@ def run_graph(
                 ready_cache.extend(reversed(retained))
 
             if not pending:
+                if ready_cache and _paused() and not _draining():
+                    time.sleep(disk_guard.POLL_S)      # the floor holds: wait for space, not for a completion
+                    continue
                 break
 
             k = min(WAIT_BATCH, len(pending))

@@ -50,10 +50,11 @@ class TestViewableGating:
         m = _tiff(tmp_path / "u.tiff", "uint8")
         assert viewable_from_master(m) == m
 
-    def test_non_tiff_master_without_a_pyramid_is_not_viewable(self, tmp_path):
+    def test_a_fits_master_serves_itself_like_an_xisf(self, tmp_path):
+        """Mapped formats (`file_io.mapped_image`) have no pyramid to wait for."""
         m = tmp_path / "m.fits"
-        m.write_bytes(b"not really a fits")
-        assert viewable_from_master(m) is None
+        m.write_bytes(b"SIMPLE  =                    T" + b" " * 2850)
+        assert viewable_from_master(m) == m
 
     def test_none_and_missing_are_not_viewable(self, tmp_path):
         assert viewable_from_master(None) is None

@@ -516,8 +516,9 @@ def _pyramid_is_the_payload(source: Path) -> bool:
         It also keeps the rc-astro inputs planar: `crop_panel` feeds BXT/SXT/NXT
         as CLI tools whose tiled-TIFF support is unverified, and PixInsight —
         measured 2026-08-17 — silently returns ZERO windows on tiled input.
-      * NON-TIFF payloads (FITS) keep a sibling pyramid; a TIFF pyramid cannot
-        be the payload for a format the pipeline must hand to other tools.
+      * NON-TIFF payloads (FITS, XISF) have no pyramid at all: the tile route
+        maps them (`file_io/mapped_image`), and a TIFF pyramid cannot be the
+        payload for a format the pipeline must hand to other tools.
         (XISF needs no pyramid at all — see `file_io/xisf_mmap`.)
     """
     from previews.create_tile_pyramid import needs_display_pyramid

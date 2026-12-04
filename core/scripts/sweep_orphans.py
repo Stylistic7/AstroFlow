@@ -41,7 +41,7 @@ def main() -> None:
         if args.include else None
     )
     context.output_dir                                   # connects to the cluster: the session is known from here
-    spare_since = orphan_sweep.session_start() - orphan_sweep.CLOCK_MARGIN_S
+    spare_since = orphan_sweep.spare_since(context)
 
     report = orphan_sweep.sweep(context, delete=args.delete, include=include, spare_since=spare_since)
     orphans, by_dir, spared = report["orphans"], report["by_dir"], report["spared"]
@@ -50,8 +50,8 @@ def main() -> None:
         print(f"--include scope: {sorted(include)}")
     print(f"{len(orphans)} orphans, {report['reclaimable_bytes'] / 1e9:.2f} GB reclaimable.")
     print(f"Live set: {report['live_count']} paths.")
-    print(f"Spared {len(spared)} untraced files, {sum(sz for _, sz in spared) / 1e9:.2f} GB, modified since the app "
-          f"booted ({datetime.datetime.fromtimestamp(spare_since + orphan_sweep.CLOCK_MARGIN_S):%Y-%m-%d %H:%M}): "
+    print(f"Spared {len(spared)} untraced files, {sum(sz for _, sz in spared) / 1e9:.2f} GB, modified since the pass "
+          f"began ({datetime.datetime.fromtimestamp(spare_since + orphan_sweep.CLOCK_MARGIN_S):%Y-%m-%d %H:%M}): "
           "in flight.\n")
 
     print(f"{'op directory':<55}  {'live #':>7}  {'live GB':>8}  {'orph #':>7}  {'orph GB':>8}")

@@ -145,3 +145,13 @@ def test_readiness_answers_503_while_the_cache_lock_is_held(client, monkeypatch)
     monkeypatch.setattr(nodes, "last_tools_check", busy)
     r = c.get("/api/readiness")
     assert r.status_code == 503 and "busy" in r.get_json()["error"]
+
+
+def test_the_output_volume_s_floor_speaks_through_the_folders_entry():
+    """The run loop pauses below the floor (`cache.disk_guard`); the drawer says so, from the head's view."""
+    head = _node("studio", head=True, output_dir={"path": "/Volumes/Out", "ok": True, "problem": "", "free_gb": 43.0})
+    s = nodes.summarize(SETTINGS, [head], [], [], {"complete": True, "folders": {}}, NAMES)
+    assert s["folders"]["level"] == "blocker"
+    assert s["folders"]["items"] == ["/Volumes/Out: 43 GB free, below the 100 GB floor: processing is paused until space is freed"]
+    roomy = _node("studio", head=True, output_dir={"path": "/Volumes/Out", "ok": True, "problem": "", "free_gb": 900.0})
+    assert nodes.summarize(SETTINGS, [roomy], [], [], {"complete": True, "folders": {}}, NAMES)["folders"] == {"level": "ok", "items": []}

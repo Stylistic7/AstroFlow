@@ -121,11 +121,12 @@ def _exact_stats(path: str) -> "list | None":
     """EXACT full-resolution per-band stats (2026-10-04,
     `previews.display_stats`). A pyramidal TIFF carries them in its sidecar,
     measured when the pyramid was written (a gigapixel mosaic is never read
-    whole here). An XISF master is small and has no pyramid, so it is
+    whole here). An XISF or FITS master is small and has no pyramid, so it is
     measured on the fly from its memory map. None when a TIFF has no valid
     stored stats (built before them, or the measurement failed)."""
+    from file_io.mapped_image import serves_from_file
     from previews.display_stats import display_stats, stored_display_stats
-    if not path.lower().endswith(".xisf"):
+    if not serves_from_file(path):
         return stored_display_stats(Path(path))
     return display_stats(_get_vips_page(path, 0))
 
@@ -142,8 +143,9 @@ def _per_channel_linear_stats(path, star_paths=()):
             return os.path.getmtime(os.fspath(q))
         except OSError:
             return 0
+    from file_io.mapped_image import serves_from_file
     p = os.fspath(path)
-    stored = None if p.lower().endswith(".xisf") else _exact_stats(p)
+    stored = None if serves_from_file(p) else _exact_stats(p)
     key = (p, _mt(p), stored is not None,
            tuple((os.fspath(q), _mt(q)) for q in star_paths))
     with _stats_lock:
