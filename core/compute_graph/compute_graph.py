@@ -766,8 +766,10 @@ def sweep_orphans() -> None:
     after every cart entry is traced, alongside the
     pipelines that have started. Head-pinned: the output volume is local
     there. Files written since this pass started are in flight and spared
-    (`orphan_sweep.spare_since`), which is what makes running beside the
-    pipelines safe; what an earlier pass left behind is taken. A cart item
+    (`orphan_sweep.spare_since`), and a file a pipeline's cache hit has
+    already read is touched to this pass (`orphan_sweep.mark_read`), which is
+    what makes running beside the pipelines safe; what an earlier pass left
+    behind is taken. A cart item
     that does not trace skips the sweep for this pass, never the pass.
     Per-entry footprints go to the context for the cart's removal note."""
     from cache import orphan_sweep

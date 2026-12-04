@@ -238,6 +238,75 @@ def test_the_window_is_the_boot_before_any_pass_began(tmp_path, monkeypatch):
     assert orphan_sweep.spare_since(_ctx(tmp_path)) == 1000.0 - orphan_sweep.CLOCK_MARGIN_S
 
 
+def test_a_file_a_cache_hit_read_this_pass_is_spared(tmp_path, monkeypatch):
+    """A placement a killed scope left is untraced and older than this pass,
+    so the sweep would take it — but this pass's merge holds it as a cache
+    hit. The hit touched the file and its sidecar (`mark_read`), so the
+    window spares them; its untouched neighbour goes."""
+    import os
+    import time
+
+    _no_pins(monkeypatch)
+    out = tmp_path / "Processed" / "place_image"
+    out.mkdir(parents=True)
+    live_file = tmp_path / "Processed" / "an_op" / "keep.tiff"
+    live_file.parent.mkdir()
+    live_file.write_bytes(b"x" * 10)
+    held, held_sidecar, left = out / "held.tiff", out / "held.tiff.json", out / "left.tiff"
+    pass_start = time.time() - 600.0
+    for f in (held, held_sidecar, left):
+        f.write_bytes(b"x" * 10)
+        os.utime(f, (pass_start - 3600.0, pass_start - 3600.0))          # the previous pass wrote them
+    _fake_trace(monkeypatch, {("target", "t1", "P"): [str(live_file)]})
+    ctx = _ctx(tmp_path, cart=[("target", "t1", "P")])
+    ctx.pass_started_at = pass_start
+
+    assert orphan_sweep.mark_read(types.SimpleNamespace(filename=held)) == [held, held_sidecar]
+    report = orphan_sweep.sweep(ctx, delete=True, spare_since=orphan_sweep.spare_since(ctx))
+
+    assert held.exists() and held_sidecar.exists() and not left.exists()
+    assert report["deleted"] == 1
+    assert {p for p, _ in report["spared"]} == {str(held), str(held_sidecar)}
+
+
+def test_mark_read_takes_a_bare_path_and_tolerates_a_missing_sidecar(tmp_path):
+    f = tmp_path / "a.tiff"
+    f.write_bytes(b"x")
+    assert orphan_sweep.mark_read(f) == [f]                               # no sidecar: the primary alone
+    assert orphan_sweep.mark_read({"not": "a file"}) == []                # a result without a file
+
+
+def test_a_file_read_between_the_walk_and_the_unlink_is_kept(tmp_path, monkeypatch):
+    """The walk classifies thousands of files, then the unlink runs over them
+    seconds later; a hit that touches one in between must still hold it, so
+    the unlink reads the mtime again."""
+    import time
+
+    _no_pins(monkeypatch)
+    out = tmp_path / "Processed" / "place_image"
+    out.mkdir(parents=True)
+    live_file = tmp_path / "Processed" / "an_op" / "keep.tiff"
+    live_file.parent.mkdir()
+    live_file.write_bytes(b"x" * 10)
+    late = out / "late.tiff"
+    late.write_bytes(b"x" * 10)                                           # touched after the walk: fresh now
+    pass_start = time.time() - 600.0
+    real = orphan_sweep.walk_and_classify
+
+    def classified_before_the_touch(*a, **kw):
+        orphans, by_dir, spared = real(*a, **kw)
+        return orphans + [(str(late), 10)], by_dir, [s for s in spared if s[0] != str(late)]
+
+    monkeypatch.setattr(orphan_sweep, "walk_and_classify", classified_before_the_touch)
+    _fake_trace(monkeypatch, {("target", "t1", "P"): [str(live_file)]})
+    ctx = _ctx(tmp_path, cart=[("target", "t1", "P")])
+
+    report = orphan_sweep.sweep(ctx, delete=True, spare_since=pass_start)
+
+    assert late.exists() and report["deleted"] == 0 and report["orphans"] == []
+    assert str(late) in {p for p, _ in report["spared"]}
+
+
 # ── intermediates live only through the items that accumulate ───────────
 
 def _tree(tmp_path, *names):

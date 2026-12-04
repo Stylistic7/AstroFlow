@@ -220,6 +220,13 @@ def _complete_if_cached(rt, node) -> bool:
 
     Any probe failure returns False and the node dispatches normally: the
     short-circuit is an optimization, never load-bearing for correctness.
+
+    A hit's file is read, not rewritten, so it keeps the date of the pass
+    that wrote it — and the orphan sweep running alongside this pass takes
+    untraced files older than the pass, scope interiors among them. The hit
+    touches the file (`orphan_sweep.mark_read`) so the sweep's window spares
+    what this pass is about to read. Display taps are left alone: they are
+    traced and live, never swept, and their mtime keys the viewer's caches.
     """
     probe = getattr(node.task, "cached_value", None)
     if probe is None:
@@ -230,6 +237,9 @@ def _complete_if_cached(rt, node) -> bool:
         return False
     if not hit:
         return False
+    if getattr(node.task, "_display", None) is None:
+        from cache.orphan_sweep import mark_read
+        mark_read(value)
     rt.node_completed(node, value)
     return True
 

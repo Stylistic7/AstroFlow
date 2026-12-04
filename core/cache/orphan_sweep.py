@@ -43,8 +43,9 @@ when its own trace lands).
 `scripts/sweep_orphans.py` is the dry-run report and a manual run. The
 auto-run variant of 2026-08 deleted in-flight tail intermediates because the
 live-set trace resolved PARTIALLY; the trace is strict now, and what a
-running node writes is spared by its age (`walk_and_classify`). `ctx`
-supplies `shopping_cart` / `mosaics` / `output_dir`.
+running node writes is spared by its age (`walk_and_classify`), and what a
+cache hit hands a running node is dated to this pass as it is read
+(`mark_read`). `ctx` supplies `shopping_cart` / `mosaics` / `output_dir`.
 """
 from __future__ import annotations
 
@@ -246,6 +247,32 @@ def spare_since(ctx) -> float:
     return started - CLOCK_MARGIN_S
 
 
+def mark_read(result) -> list[Path]:
+    """A cache hit handed `result` to this pass: touch its file and sidecar so
+    they date from this pass and the window spares them.
+
+    A hit is read, never rewritten, so its file keeps the date of the pass
+    that wrote it. An untraced one — a scope interior the scope that made it
+    never concluded, because it failed or the app stopped under it — is then
+    older than this pass, and the sweep running alongside takes it between
+    the hit and the read (2026-12-04: 75a1's G and S placements, hit at
+    20:21, swept at 20:22, read by their merges at 20:25 and 23:14, which
+    died on them). Returns the paths touched; a result without a file, or a
+    file already gone, touches nothing."""
+    from cache.reclaim import _master_path
+    primary = _master_path(result)
+    if primary is None:
+        return []
+    touched: list[Path] = []
+    for path in (primary, sidecar_path_for(primary)):
+        try:
+            os.utime(path)
+        except OSError:
+            continue  # no sidecar for this result, or the file is already gone
+        touched.append(path)
+    return touched
+
+
 def walk_and_classify(
     output_dir: "str | Path | None", live: set[str],
     include: "set[str] | None" = None, spare_since: "float | None" = None,
@@ -299,10 +326,13 @@ def sweep(ctx, delete: bool = False, include: "set[str] | None" = None,
     deleted, skipped_empty_live, spared, scope_gc_leaks}`. The version-log pin
     keeps every logged version out of the orphan set, and `live_set` traces
     strict so an unresolvable cart item raises (never silently drops from the
-    live set). Safe while the graph runs when `spare_since` is the app's boot:
-    every traced output is live before it exists, and what a running node
-    writes untraced — scratch, a partial file — is newer than the boot and
-    spared (`walk_and_classify`); a later sweep takes it if it is still an
+    live set). Safe while the graph runs when `spare_since` is the pass's
+    start: every traced output is live before it exists, what a running node
+    writes untraced — scratch, a partial file — is newer than the pass and
+    spared (`walk_and_classify`), and what a cache hit handed a running node
+    was touched as it was read (`mark_read`). The unlink reads the mtime
+    again: the walk classifies thousands of files, and a hit can land
+    between its stat and the unlink. A later sweep takes what is still an
     orphan then.
 
     Defensive floor: if the live set resolves EMPTY (empty cart + empty
@@ -320,16 +350,23 @@ def sweep(ctx, delete: bool = False, include: "set[str] | None" = None,
             "spared": [], "scope_gc_leaks": {}, "footprints": footprints(paths), "released": [0, 0],
         }
     orphans, by_dir, spared = walk_and_classify(ctx.output_dir, live, include, spare_since)
-    leaks = scope_gc_leaks(orphans, {op for es in entries.values() for _, op, _, ephemeral in es if ephemeral})
-    released = {p for p, _ in orphans} & {path for es in entries.values() for path, *_ in es}
     deleted = 0
     if delete:
-        for path, _ in orphans:
+        held: list[tuple[str, int]] = []
+        for path, size in orphans:
             try:
+                if spare_since is not None and os.stat(path).st_mtime >= spare_since:
+                    held.append((path, size))  # read or rewritten since the walk classified it
+                    continue
                 os.unlink(path)
                 deleted += 1
             except OSError:
                 pass  # already gone / raced — fine
+        if held:
+            spared = spared + held
+            orphans = [o for o in orphans if o not in held]
+    leaks = scope_gc_leaks(orphans, {op for es in entries.values() for _, op, _, ephemeral in es if ephemeral})
+    released = {p for p, _ in orphans} & {path for es in entries.values() for path, *_ in es}
     return {
         "orphans": orphans,
         "by_dir": by_dir,
