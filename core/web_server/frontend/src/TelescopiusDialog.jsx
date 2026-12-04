@@ -5,7 +5,6 @@ import {
   DialogContent,
   IconButton,
   Box,
-  Typography,
   Snackbar,
   Button,
 } from "@mui/material";
@@ -13,7 +12,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import { CopyToClipboard } from "react-copy-to-clipboard";
 
-import { ra_to_hms, dec_to_dms } from "./units.js";
+import { paneLine, paneText } from "./telescopius.js";
 
 const monospaceSx = {
   fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
@@ -33,7 +32,7 @@ function paneLineForStack(stack, pane, center = stack.center) {
   const rotation_angle = (stack.rotation_angle * 180.0) / Math.PI;
   const pane_width = (stack.image_scale * stack.width_pixels) / 60.0;
   const pane_height = (stack.image_scale * stack.height_pixels) / 60.0;
-  return `Pane ${pane + 1}, ${ra_to_hms(ra)}, ${dec_to_dms(dec)}, ${rotation_angle.toFixed(1)}, ${pane_width.toFixed(2)}, ${pane_height.toFixed(2)}, 20%, 1, 1`;
+  return paneLine(`Pane ${pane + 1}`, ra, dec, rotation_angle, pane_width, pane_height);
 }
 
 function paneLineForTarget(stacks, targets, target_id, pane) {
@@ -41,8 +40,6 @@ function paneLineForTarget(stacks, targets, target_id, pane) {
   const stack = stacks[target.stack_ids[0]];
   return paneLineForStack(stack, pane, target.stable_center);
 }
-
-const HEADER = "Pane, RA, DEC, Position Angle (East), Pane width (arcmins), Pane height (arcmins), Overlap, Row, Column";
 
 /**
  * Generates Telescopius-compatible pane text for a mosaic or a single stack.
@@ -58,12 +55,12 @@ export default function TelescopiusDialog({ open, onClose, stacks, targets, mosa
 
   const text = useMemo(() => {
     if (stack) {
-      return [HEADER, paneLineForStack(stack, 0)].join("\n");
+      return paneText([paneLineForStack(stack, 0)]);
     }
     if (mosaic && targets && stacks) {
       // The Mosaic's own panel order, so "Pane N" is polygon "N" in the viewer.
       const lines = mosaic.panel_target_ids.map((tid, i) => paneLineForTarget(stacks, targets, tid, i));
-      return [HEADER, ...lines].join("\n");
+      return paneText(lines);
     }
     return null;
   }, [stacks, targets, mosaic, stack]);

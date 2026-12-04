@@ -1,16 +1,20 @@
 // Night-Sky Flats: the "eternal" cleaned night-sky flats each rig has, per
-// filter (`GET /api/sky_flats`), and a button that writes a night-sky flat
-// plan into the rig's ASIAir (`POST /api/sky_flats/plan`). Plans are five
+// filter (`GET /api/sky_flats`), and a plan dialog. A plan is five
 // "SkyFlat <filter> <field> <n>" panes around a blank field chosen for the
-// night (`GET /api/sky_flats/fields`, core/stacks/sky_flat_plans.py); frames
-// shot under those names become a night-sky flat without anyone promoting
-// them.
-import React, { useCallback, useEffect, useState } from 'react';
+// night (`GET /api/sky_flats/fields`, core/stacks/sky_flat_plans.py); the
+// dialog shows the picked field's panes as Telescopius pane lines to copy,
+// and can write the plan into the rig's ASIAir (`POST /api/sky_flats/plan`).
+// Frames shot under those names become a night-sky flat without anyone
+// promoting them.
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  Radio, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography,
+  Radio, Snackbar, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import { CopyToClipboard } from 'react-copy-to-clipboard';
 import { PanelPage, PanelSection, PanelStatus, rigName } from './PanelPage.jsx';
+import { paneLine, paneText } from './telescopius.js';
 
 const FILTER_NAMES = { H: 'Hα', S: 'SII', O: 'OIII', L: 'L', R: 'R', G: 'G', B: 'B' };
 const day = (s) => (s ? new Date(s).toISOString().slice(0, 10) : '—');
@@ -88,32 +92,40 @@ function PlanDialog({ open, onClose, rig, row }) {
   const [date, setDate] = useState(todayLocal());
   const [ranking, setRanking] = useState(null);
   const [fieldId, setFieldId] = useState(null);
-  const [preview, setPreview] = useState(null);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!open) return;
-    setRanking(null); setPreview(null); setResult(null); setError(null);
-    const q = new URLSearchParams({ rig: rig.key, exposure_s: row.exposure_s, frames_per_pane: row.frames_per_pane, date });
+    setRanking(null); setResult(null); setError(null);
+    const q = new URLSearchParams({ rig: rig.key, filter: row.filter, exposure_s: row.exposure_s,
+      frames_per_pane: row.frames_per_pane, date });
     fetch(`/api/sky_flats/fields?${q}`)
       .then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(t))))
       .then((d) => { setRanking(d); setFieldId(d.fields[0]?.id ?? null); })
       .catch((e) => setError(String(e)));
-  }, [open, rig.key, row.exposure_s, row.frames_per_pane, date]);
+  }, [open, rig.key, row.filter, row.exposure_s, row.frames_per_pane, date]);
 
-  const send = async (dryRun) => {
+  // The plan as Telescopius pane lines for the field picked, filled as soon
+  // as the ranking lands and again whenever the field or the night changes.
+  // A sky flat has no framing to keep, so the position angle is 0.
+  const field = ranking?.fields.find((f) => f.id === fieldId);
+  const text = useMemo(() => field && paneText(field.panes.map((p) =>
+    paneLine(p.name, p.ra_deg, p.dec_deg, 0, 60 * rig.fov_deg[0], 60 * rig.fov_deg[1]))), [field, rig.fov_deg]);
+
+  const send = async () => {
     setBusy(true); setError(null);
     try {
       const r = await fetch('/api/sky_flats/plan', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rig: rig.key, filter: row.filter, exposure_s: row.exposure_s,
-          frames_per_pane: row.frames_per_pane, field_id: fieldId, date, dry_run: dryRun }),
+          frames_per_pane: row.frames_per_pane, field_id: fieldId, date }),
       });
       const d = await r.json().catch(async () => ({ description: await r.text() }));
       if (!r.ok) throw new Error(d.description || `${r.status}`);
-      if (dryRun) setPreview(d); else setResult(d);
+      setResult(d);
     } catch (e) {
       setError(String(e.message || e));
     } finally {
@@ -154,7 +166,7 @@ function PlanDialog({ open, onClose, rig, row }) {
             </TableHead>
             <TableBody>
               {ranking.fields.map((f) => (
-                <TableRow key={f.id} hover selected={f.id === fieldId} onClick={() => { setFieldId(f.id); setPreview(null); }} sx={{ cursor: 'pointer' }}>
+                <TableRow key={f.id} hover selected={f.id === fieldId} onClick={() => setFieldId(f.id)} sx={{ cursor: 'pointer' }}>
                   <TableCell padding="checkbox"><Radio size="small" checked={f.id === fieldId} /></TableCell>
                   <TableCell sx={{ fontFamily: 'monospace' }}>{f.id}</TableCell>
                   <TableCell sx={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -173,12 +185,18 @@ function PlanDialog({ open, onClose, rig, row }) {
             </TableBody>
           </Table>
         )}
-        {preview && (
+        {text && (
           <Box sx={{ mt: 2 }}>
-            <Typography variant="subtitle2">Plan “{preview.plan_name}”</Typography>
-            <Typography variant="caption" color="text.secondary" component="div" sx={{ fontFamily: 'monospace', whiteSpace: 'pre' }}>
-              {preview.targets.map((t) => `${t.name.padEnd(28)} RA ${t.ra_deg.toFixed(4)}°  Dec ${t.dec_deg.toFixed(4)}°  (J2000)`).join('\n')}
-            </Typography>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 0.5 }}>
+              <Typography variant="subtitle2">Telescopius panes · {field.id} · night of {date}</Typography>
+              <CopyToClipboard text={text} onCopy={() => setCopied(true)}>
+                <Button size="small" startIcon={<ContentCopyIcon />}>Copy</Button>
+              </CopyToClipboard>
+            </Stack>
+            <Box component="pre" sx={{ m: 0, p: 1.5, borderRadius: 1, bgcolor: 'background.default',
+              fontFamily: 'monospace', fontSize: 12, lineHeight: 1.5, whiteSpace: 'pre', overflowX: 'auto' }}>
+              {text}
+            </Box>
           </Box>
         )}
         {result && (
@@ -190,11 +208,11 @@ function PlanDialog({ open, onClose, rig, row }) {
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>{result ? 'Done' : 'Cancel'}</Button>
-        <Button disabled={!fieldId || busy || !!result} onClick={() => send(true)}>Preview</Button>
-        <Button variant="contained" disabled={!fieldId || busy || !preview || !!result} onClick={() => send(false)}>
+        <Button variant="contained" disabled={!fieldId || busy || !!result} onClick={send}>
           Add to ASIAir
         </Button>
       </DialogActions>
+      <Snackbar open={copied} autoHideDuration={3000} onClose={() => setCopied(false)} message="Copied" />
     </Dialog>
   );
 }

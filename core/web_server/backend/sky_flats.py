@@ -5,12 +5,14 @@ a button that writes the plan into the rig's ASIAir.
     far (with the quality the build recorded) and the exposure the rig
     usually uses in that filter.
   * `GET  /api/sky_flats/fields` — the blank fields best placed for a rig on
-    a night (`stacks/sky_flat_plans.rank_fields`).
-  * `POST /api/sky_flats/plan` — five SkyFlat panes around a field for one
-    filter and exposure, previewed with `dry_run`, otherwise ADDED to the
-    rig's ASIAir as a new, disabled plan beside whatever is armed (enabling it
-    is a tap on the tablet). Frames shot under those pane names group into one
-    Stack that is a night-sky flat source without anyone promoting it.
+    a night (`stacks/sky_flat_plans.rank_fields`), each with its five SkyFlat
+    panes for the filter asked, which the panel shows as Telescopius pane
+    lines the moment a field is picked, without the ASIAir.
+  * `POST /api/sky_flats/plan` — those five panes around a field for one
+    filter and exposure, ADDED to the rig's ASIAir as a new, disabled plan
+    beside whatever is armed (enabling it is a tap on the tablet). Frames shot
+    under those pane names group into one Stack that is a night-sky flat
+    source without anyone promoting it.
 
 Everything is read from the UI summaries and the device list — no stack is
 loaded on a request.
@@ -120,21 +122,33 @@ def _night(arg: str | None) -> _dt.date:
     return local.date()
 
 
+def _panes(filt: str, field: dict, short_side_deg: float) -> list[tuple[str, float, float]]:
+    """The five `(name, ra_deg, dec_deg)` panes of a sky-flat plan: the names
+    the frames will carry and the J2000 centres around the field."""
+    from stacks.sky_flat_plans import pane_centres, pane_names
+    return [(name, ra, dec)
+            for name, (ra, dec) in zip(pane_names(filt, field["id"]), pane_centres(field, short_side_deg))]
+
+
 @sky_flats_bp.route("/api/sky_flats/fields")
 def ranked_fields():
     from planner.inventory import site
-    from stacks.sky_flat_plans import plan_minutes, rank_fields
+    from stacks.sky_flat_plans import field_of_view_deg, plan_minutes, rank_fields
     rig = _rig(request.args.get("rig", ""))
+    filt = str(request.args.get("filter") or "").strip()
+    if not filt:
+        abort(400, description="missing filter")
     exposure = float(request.args.get("exposure_s", DEFAULT_EXPOSURE_S))
     frames = int(request.args.get("frames_per_pane", DEFAULT_FRAMES_PER_PANE))
     night = _night(request.args.get("date"))
     lon, lat = site(context)
     minutes = plan_minutes(exposure, frames)
-    return jsonify({
-        "rig": rig["key"], "date": night.isoformat(), "plan_minutes": round(minutes),
-        "fields": rank_fields(rig["focal_mm"], rig["pixel_um"], tuple(rig["sensor"]),
-                              night, lon, lat, minutes),
-    })
+    _, short = field_of_view_deg(rig["focal_mm"], rig["pixel_um"], tuple(rig["sensor"]))
+    ranked = rank_fields(rig["focal_mm"], rig["pixel_um"], tuple(rig["sensor"]), night, lon, lat, minutes)
+    for f in ranked:
+        f["panes"] = [{"name": name, "ra_deg": round(ra, 5), "dec_deg": round(dec, 5)}
+                      for name, ra, dec in _panes(filt, f, short)]
+    return jsonify({"rig": rig["key"], "date": night.isoformat(), "plan_minutes": round(minutes), "fields": ranked})
 
 
 @sky_flats_bp.route("/api/sky_flats/plan", methods=["POST"])
@@ -142,9 +156,7 @@ def push_sky_flat_plan():
     from asiair.plan_push import ExposureRow, PlanTarget, build_plan, next_plan_id, push_plan, wheel_slots
     from asiair.rpc_session import AsiairSession
     from asiair.rsa_sign import default_key_path
-    from stacks.sky_flat_plans import (
-        PANES, field_by_id, field_of_view_deg, pane_centres, pane_names, plan_minutes,
-    )
+    from stacks.sky_flat_plans import PANES, field_by_id, field_of_view_deg, plan_minutes
 
     body = request.get_json(force=True)
     rig = _rig(body.get("rig", ""))
@@ -162,7 +174,7 @@ def push_sky_flat_plan():
     night = _night(body.get("date"))
     _, short = field_of_view_deg(rig["focal_mm"], rig["pixel_um"], tuple(rig["sensor"]))
     targets = [PlanTarget(name, ra, dec, (ExposureRow(filt, exposure, frames),))
-               for name, (ra, dec) in zip(pane_names(filt, field["id"]), pane_centres(field, short))]
+               for name, ra, dec in _panes(filt, field, short)]
     name = f"AstroFlow sky flat {filt} {field['id']} {night.isoformat()}"
     summary = {"rig": rig["key"], "filter": filt, "field": field, "panes": PANES,
                "frames": PANES * frames, "exposure_s": exposure,
@@ -183,13 +195,11 @@ def push_sky_flat_plan():
         existing = session.call("get_plan") or []
         like = next((p for p in existing if p.get("enable")), existing[0] if existing else None)
         plan = build_plan(next_plan_id(session), name, targets, slots, night, like=like)
-        if body.get("dry_run", True):
-            return jsonify({"dry_run": True, "plan_name": name, **summary})
         try:
             result = push_plan(session, plan)
         except RuntimeError as e:
             abort(502, description=str(e))
-    return jsonify({"dry_run": False, "plan_name": name, **summary, **result})
+    return jsonify({"plan_name": name, **summary, **result})
 
 
 @sky_flats_bp.route("/api/sky_flats/<sky_flat_id>/thumbnail.png")
