@@ -35,13 +35,15 @@ def _merge_target_channel_narrow(args, kwargs):
 
 def publish_single_master(src: Path, out: XisfFilePath) -> Produced:
     """n=1: a channel is just its single master. The output type is XISF, so
-    a raw byte copy is correct ONLY when the master is already XISF; a FITS
-    master (a Siril stack, `post_process_stack_oss`) copied into a .xisf name
-    has no XISF signature and crashes the downstream metadata read, so it is
-    converted (FITS keywords, incl. STBLHASH/FILTER, are preserved)."""
+    the master's bytes serve as they are ONLY when it is already XISF — as a
+    clone, sharing the master's blocks (`file_io.links.clone_or_copy`), since
+    a channel's pixels are its master's; a FITS master (a Siril stack,
+    `post_process_stack_oss`) copied into a .xisf name has no XISF signature
+    and crashes the downstream metadata read, so it is converted (FITS
+    keywords, incl. STBLHASH/FILTER, are preserved)."""
     if src.suffix.lower() == ".xisf":
-        import shutil
-        shutil.copyfile(src, out)
+        from file_io.links import clone_or_copy
+        clone_or_copy(src, out)
     else:
         from file_io.conversion import convert_fits_to_xisf
         convert_fits_to_xisf(src, out)

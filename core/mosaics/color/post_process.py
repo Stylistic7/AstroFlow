@@ -209,7 +209,7 @@ def _sxt_channel_narrow(args, kwargs):
     return (target, filter, (mock, config.sxt, INPUT), channel), kwargs
 
 
-@node(cache_key_narrow=_bxt_channel_narrow, auto_memory=True, resources={"gpu_slots": 1})
+@node(cache_key_narrow=_bxt_channel_narrow, auto_memory=True, resources={"gpu_slots": 1}, ephemeral=True)
 def bxt_channel(
     target: Target, filter: str, config: ProcessingConfig, channel: ImageMetadata, *, out: TiffFilePath,
 ) -> Produced:
@@ -223,7 +223,13 @@ def bxt_channel(
     corner of the next, so canvas-level correction can't match both).
     Its output is unsolved: correction shifts the geometry, so
     `native_star_separation` re-solves it in its own node (outside this
-    task's GPU slot), and `place_image` projects from that WCS."""
+    task's GPU slot), and `place_image` projects from that WCS.
+
+    Ephemeral: a working value nothing displays, read only by this panel's
+    `sxt_channel` and `stars_channel` and a minute on a GPU slot to make
+    again, so its file goes when the pipeline's graph concludes
+    (`graph_runtime._reclaim_ephemerals`) instead of holding ~70 MB per
+    panel and filter for good."""
     if config.development_settings.mock_pixinsight:
         _write_mono_tiff(out, _mono(channel), filter)
     else:
