@@ -8,6 +8,7 @@ thus changed no ref hash, invalidated nothing, and every cached Run went on
 serving paths that no longer existed; every WBPP stack died on
 FileNotFoundError and it took three rounds of manual eviction to clear.
 """
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +40,17 @@ def test_hashing_the_dict_alone_is_blind_to_a_move():
 def test_identity_moves_with_the_files():
     assert _library_identity(_library("/Volumes/Astro/Raw")) != \
         _library_identity(_library("/Volumes/AstroRaw/Raw"))
+
+
+def test_identity_follows_the_header():
+    """A card written after the fact (FILTER=H on frames shot with the wheel
+    disconnected, 2026-12-05) moves no content hash and no path."""
+    a = _library("/Volumes/AstroRaw/Raw")
+    b = MetadataDict({
+        h: replace(m, header={**m.header, "FILTER": "H"}) for h, m in a.items()
+    })
+    assert hash_list([a]) == hash_list([b])
+    assert _library_identity(a) != _library_identity(b)
 
 
 def test_identity_is_order_independent():

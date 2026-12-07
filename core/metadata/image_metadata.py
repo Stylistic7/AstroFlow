@@ -16,6 +16,7 @@ from dependency_graph import Graph
 from context import context
 from decorators.decorators import node, measure_performance
 from cache.context_ref import ContextRef
+from hashing import hash_list
 from decisions.settings import DevelopmentSettings
 
 log = structlog.get_logger()
@@ -460,7 +461,8 @@ def _read_and_analyze_pixels(
 # listing (2026-09-05 night, placement was luck-of-the-scheduler).
 def _library_identity(metadata: dict) -> tuple:
     """What a consumer of the library dict actually depends on: WHICH frames
-    (content hash) and WHERE they are (absolute path).
+    (content hash), WHERE they are (absolute path) and WHAT THEIR HEADERS
+    SAY (a digest of the header cards).
 
     `hash_list([metadata])` sees only the first half — `make_hashable`
     collapses each `ImageMetadata` to its own `content_hash`, which is
@@ -474,8 +476,18 @@ def _library_identity(metadata: dict) -> tuple:
     re-run once and rebuild Runs with live paths, while `stack_files`
     (keyed on path-independent content hashes) keeps its key and not one
     master rebuilds.
+
+    The header digest closes the same hole from the other side. A card
+    written after the fact — 26 frames of the 2026-12-05 night whose filter
+    wheel had disconnected were given FILTER=H by hand — moves the file's
+    mtime, so the scan re-measures the sidecar and the dir piece rebuilds,
+    but it moves no content hash: without the digest every
+    `identify_stacks` group hit its cache and the frames stayed
+    filter-less for good. ~50 µs per frame, a few seconds per pass.
     """
-    return tuple(sorted((h, str(m.filename)) for h, m in metadata.items()))
+    return tuple(sorted(
+        (h, str(m.filename), hash_list([m.header])) for h, m in metadata.items()
+    ))
 
 
 @node(num_cpus=0.25, resources={"diskcache": 0.001})
