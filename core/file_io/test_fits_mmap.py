@@ -92,3 +92,14 @@ def test_the_sweep_counts_no_pyramid_beside_a_mapped_master(mono):
     from cache.orphan_sweep import _siblings_of
     path, _ = mono
     assert [p.suffix for p in _siblings_of(str(path))] == [".json"]
+
+
+def test_a_compressed_product_is_not_mappable_but_still_opens(tmp_path):
+    from file_io.fits_file_io import write_fits_image
+    path = tmp_path / "compressed.fits"
+    pixels = np.random.default_rng(3).random((40, 60), np.float32)
+    write_fits_image(path, pixels, {"FILTER": "H"})
+    assert can_mmap(path) is False
+    img, keep = open_vips(path)
+    assert (img.width, img.height) == (60, 40)
+    assert np.allclose(img.numpy().squeeze(), pixels, atol=0.05)     # quantised: within an eighth of the noise

@@ -51,8 +51,9 @@ def publish_single_master(src: Path, out: Path) -> Produced:
         from file_io.conversion import convert_fits_to_xisf
         convert_fits_to_xisf(src, out)
     else:
-        from file_io.conversion import convert_xisf_to_fits
-        convert_xisf_to_fits(src, out)
+        from file_io.fits_file_io import write_fits_image
+        from file_io.generic import read_header, read_image
+        write_fits_image(out, read_image(src), read_header(src))
     return Produced(out)
 
 

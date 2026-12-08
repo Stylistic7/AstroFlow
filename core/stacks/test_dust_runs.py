@@ -127,7 +127,7 @@ def test_a_scaled_flat_variant_carries_the_epoch_s_motes(tmp_path):
 
     rng = np.random.default_rng(0)
     flat = (1.0 + 0.02 * rng.standard_normal((192, 256))).astype(np.float32)
-    src = tmp_path / "flat.xisf"
+    src = tmp_path / "flat.fits"
     write_master_flat(flat, src, {"FILTER": "O", "STBLHASH": "fid", "IMAGETYP": "Master Flat"})
     model = MoteModel.of((Mote(100.0, 80.0, 40.0, (0.1, 0.1, 0.08, 0.05, 0.02, 0.0)),), epoch="e")
     gain = FlatGain(k=1.5, flat_id="fid", fit_json="{}")
@@ -139,8 +139,12 @@ def test_a_scaled_flat_variant_carries_the_epoch_s_motes(tmp_path):
     plain = norm(np.asarray(read_image(out["fid"]), np.float32).squeeze())
     variant = norm(np.asarray(read_image(out[f"fid:{model.content_hash}"]), np.float32).squeeze())
     scaled = apply_gain(flat, 1.5)
-    assert np.allclose(plain, norm(scaled), atol=5e-4)
-    assert np.allclose(variant, norm(scaled * render_motes(model, flat.shape, BLOCK)), atol=5e-4)
+    # the stored flat is quantised to a quarter of its own noise (0.02 here),
+    # so what comes back differs from `flat` by up to an eighth of it, and
+    # the gain of 1.5 scales that difference with everything else
+    tol = 0.02 / 8 * 1.5 * 1.3
+    assert np.allclose(plain, norm(scaled), atol=tol)
+    assert np.allclose(variant, norm(scaled * render_motes(model, flat.shape, BLOCK)), atol=tol)
     assert variant[80, 100] < plain[80, 100] * 0.92 and np.isclose(variant[10, 10], plain[10, 10], atol=2e-3)
 
 

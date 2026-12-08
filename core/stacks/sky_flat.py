@@ -87,7 +87,7 @@ from calibration.calibration_frames import focal_length_of
 from decisions.decisions import BinaryChoice, DecisionType
 from decorators import node
 from file_io.generic import read_header, read_image
-from file_io.types import Produced, XisfFilePath
+from file_io.types import FitsFilePath, Produced
 from hashing import hash_list, hash_list_int
 from metadata.classes import ImageMetadata, MetadataDict
 from stacks.composite_stack import CalibrationStack, CalibrationStacksDict, RunsDict
@@ -330,7 +330,7 @@ def sky_flat_master_path(stable_hash, output_dir=None) -> Path | None:
     out = Path(output_dir) / "build_sky_flat"
     if not out.is_dir():
         return None
-    for f in sorted(out.glob("*.xisf")):
+    for f in sorted(out.glob("*.fits")):
         try:
             if str(read_header(f).get("STBLHASH")) == str(stable_hash):
                 return f
@@ -470,7 +470,7 @@ def combine_sky_flat(
 
 
 def write_sky_flat(response: np.ndarray, dest, keywords: dict) -> None:
-    """Write the flat as a WBPP-ready Master Flat XISF.
+    """Write the flat as a Master Flat (FITS, tile-compressed).
 
     `response` is the ZERO-MEAN modulation `M`; what lands on disk is
     `(1 + M) * 0.5` — multiplicative, median 0.5, byte-identical in
@@ -483,13 +483,9 @@ def write_sky_flat(response: np.ndarray, dest, keywords: dict) -> None:
     amplitude. That is not a hypothetical: it shipped, and was caught only by
     comparing the normalised rms (0.00681) against the map's own (0.00341).
     """
-    from xisf import XISF
+    from file_io.fits_file_io import write_fits_image
     r = ((1.0 + np.asarray(response, np.float64)) * 0.5).astype(np.float32)
-    fits_keywords = {k: [{"value": str(v), "comment": ""}]
-                     for k, v in keywords.items() if v is not None}
-    Path(dest).parent.mkdir(parents=True, exist_ok=True)
-    XISF.write(str(dest), r[..., None], creator_app="AstroFlow night-sky flat",
-               image_metadata={"FITSKeywords": fits_keywords, "XISFProperties": {}})
+    write_fits_image(dest, r, keywords)
 
 
 def read_sky_flat(path) -> np.ndarray:
@@ -511,7 +507,7 @@ def read_sky_flat(path) -> np.ndarray:
 # rejection leaked 16k residuals; removing them properly exposed this.
 @node(num_cpus=4, display="Fringe Frame", resources={"diskcache": 0.001})
 def build_sky_flat(
-    sky_flat: SkyFlatStack, dark: ImageMetadata | None, *, out: XisfFilePath,
+    sky_flat: SkyFlatStack, dark: ImageMetadata | None, *, out: FitsFilePath,
 ) -> Produced:
     """The blank-sky residual for one promoted stack.
 

@@ -43,7 +43,7 @@ from decorators import node
 from dependency_graph import Graph
 from file_io.generic import read_header
 from file_io.sidecar import get_section
-from file_io.types import Produced, XisfFilePath
+from file_io.types import FitsFilePath, Produced
 from hashing import hash_list, hash_list_int
 from metadata.classes import FrameHash, ImageMetadata, MetadataDict
 from metadata.image_types import is_light_frame, is_master
@@ -391,7 +391,7 @@ def _standing_flat(dest: Path, star_flat: StarFlatStack) -> tuple[np.ndarray, st
     read after."""
     from file_io.generic import read_declared_content_hash, read_image
     best: tuple[float, Path] | None = None
-    for path in Path(dest).parent.glob("[!.]*.xisf"):      # never an in-flight scratch file
+    for path in Path(dest).parent.glob("[!.]*.fits"):      # never an in-flight scratch file
         if path == Path(dest):
             continue
         try:
@@ -428,7 +428,7 @@ def _pointing_of_sub(members: list[Path]) -> dict[int, int]:
 
 
 def solve_and_write(star_flat: StarFlatStack, dest, *, cells=CELLS, mag_window=MAG_WINDOW) -> dict:
-    """Solve the group, write `dest` as a WBPP-ready Master Flat XISF
+    """Solve the group, write `dest` as a Master Flat (FITS)
     carrying the star flat's STBLHASH, and return the quality metrics — the
     node records them in its sidecar (`SECTION`); `good` there is
     informational (UI, logs) — the gate itself is applied in
@@ -531,7 +531,7 @@ def solve_and_write(star_flat: StarFlatStack, dest, *, cells=CELLS, mag_window=M
 # so adding this does NOT re-key the 91 existing masters.
 @node(num_cpus=4, display="Star Flat", resources={"diskcache": 0.001}, declares_identity=True)
 def build_star_flat(star_flat: StarFlatStack, cells: tuple, mag_window: tuple, *,
-                    out: XisfFilePath) -> Produced:
+                    out: FitsFilePath) -> Produced:
     """The group's master flat (see `solve_and_write`). The solve settings
     are arguments so they sit in the cache key: a new cell size or window
     rebuilds every master by itself.

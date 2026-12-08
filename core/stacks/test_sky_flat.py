@@ -106,7 +106,7 @@ def test_the_flat_is_stored_MULTIPLICATIVELY(tmp_path):
     """
     g = _pattern(amp=0.02)
     g = g - np.median(g)        # what `combine_sky_flat` actually emits
-    dest = tmp_path / "skyflat.xisf"
+    dest = tmp_path / "skyflat.fits"
     write_sky_flat(g.astype(np.float32), dest, {"IMAGETYP": "Master Flat", "FILTER": "H"})
 
     from file_io.generic import read_image
@@ -121,13 +121,13 @@ def test_the_flat_is_stored_MULTIPLICATIVELY(tmp_path):
     )
 
 
-def test_the_flat_survives_the_xisf_round_trip(tmp_path):
+def test_the_flat_survives_the_fits_round_trip(tmp_path):
     """`read_sky_flat` returns the zero-mean modulation back, by normalising
     on the median rather than trusting a recorded pedestal — so it reads a
     master written here or any other flat."""
     g = _pattern()
     g = g - np.median(g)
-    dest = tmp_path / "skyflat.xisf"
+    dest = tmp_path / "skyflat.fits"
     write_sky_flat(g.astype(np.float32), dest, {"IMAGETYP": "Master Flat", "FILTER": "H"})
     back = read_sky_flat(dest)
     assert back.shape == g.shape

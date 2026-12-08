@@ -267,13 +267,13 @@ def with_scaled_flats(cal_by_id: dict, gains, tmp, models=()) -> dict:
         keywords = {key: hdr[key] for key in ("FILTER", "INSTRUME", "FOCALLEN", "XBINNING", "YBINNING",
                                               "EXPOSURE", "EXPTIME", "SFLATSUB", "SFLATCEL") if key in hdr}
         keywords.update({"IMAGETYP": "Master Flat", "STBLHASH": g.flat_id, "SFLATK": round(g.k, 4)})
-        dest = Path(tmp) / f"scaled_flat_{g.flat_id}.xisf"
+        dest = Path(tmp) / f"scaled_flat_{g.flat_id}.fits"
         scaled = apply_gain(np.asarray(read_image(src)).squeeze(), g.k)
-        write_master_flat(scaled, dest, keywords)
+        write_master_flat(scaled, dest, keywords, compress=False)       # scratch for the stacker
         out[g.flat_id] = dest
         for model in models:
-            variant = Path(tmp) / f"scaled_flat_{g.flat_id}_{model.content_hash}.xisf"
+            variant = Path(tmp) / f"scaled_flat_{g.flat_id}_{model.content_hash}.fits"
             write_master_flat(scaled * render_motes(model, scaled.shape, BLOCK), variant,
-                              {**keywords, "DUSTMDL": model.content_hash})
+                              {**keywords, "DUSTMDL": model.content_hash}, compress=False)
             out[f"{g.flat_id}:{model.content_hash}"] = variant
     return out

@@ -11,7 +11,7 @@ import numpy as np
 from astropy.io import fits
 
 from file_io.master_integration import read_master_integration_seconds
-from stacks.stacking.siril import STACK_OPTIONS, _calibration_script, _gather, _stack_script
+from stacks.stacking.siril import COMPRESS, STACK_OPTIONS, _calibration_script, _gather, _stack_script
 from stacks.types import StackIdDependency
 
 
@@ -59,7 +59,7 @@ def test_runs_calibrate_with_their_own_masters_then_stack_as_one_sequence():
                               str(lights / "b0.fit"), str(lights / "b1.fit")])
     script = _stack_script(all_dir, tmp, 7.25)
     assert "setcpu 8\nset core.mem_mode=1\nset core.mem_amount=7.2\n" in script and "merge" not in script
-    assert f"stack r_light {STACK_OPTIONS} -out={tmp}/master" in script
+    assert f"{COMPRESS}\nstack r_light {STACK_OPTIONS} -out={tmp}/master" in script
     assert "register light\n" in script and "-transf" not in script   # Siril's default homography
 
 

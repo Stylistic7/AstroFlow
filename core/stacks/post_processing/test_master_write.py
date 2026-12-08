@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
+from file_io.fits_file_io import image_hdu, is_compressed
 from file_io.generic import read_header, read_image
 from file_io.xisf_file_io import write_xisf_image
 from stacks.post_processing.graxpert_stack import _write_master_like
@@ -19,7 +20,9 @@ def _check(out: Path, pixels: np.ndarray) -> None:
     h = read_header(out)
     assert h["FILTER"] == "OIII" and str(h["STBLHASH"]) == "1234567890123456" and h["STACKCNT"] == 3
     assert "CTYPE1" not in h and "CRPIX1" not in h and "A_ORDER" not in h
-    assert fits.getheader(out)["BITPIX"] == -32
+    assert is_compressed(out)
+    with fits.open(out) as hdul:
+        assert image_hdu(hdul).header["BITPIX"] == -32
 
 
 def test_a_fits_master_keeps_its_keywords(tmp_path):
@@ -45,6 +48,15 @@ def test_mock_mode_carries_the_pixels_through(tmp_path):
     fits.writeto(src, pixels, fits.Header(_KEYWORDS))
     _write_master_like(src, tmp_path / "out.fits", None)
     _check(tmp_path / "out.fits", pixels)
+
+
+def test_a_tool_bound_copy_is_plain(tmp_path):
+    src = tmp_path / "master.fits"
+    pixels = np.arange(12, dtype=np.float32).reshape(3, 4)
+    fits.writeto(src, pixels, fits.Header(_KEYWORDS))
+    _write_master_like(src, tmp_path / "plain.fits", pixels, compress=False)
+    with fits.open(tmp_path / "plain.fits") as hdul:
+        assert len(hdul) == 1 and np.array_equal(hdul[0].data, pixels) and hdul[0].header["FILTER"] == "OIII"
 
 
 def test_a_shape_change_is_refused(tmp_path):

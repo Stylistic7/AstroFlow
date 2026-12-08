@@ -78,6 +78,13 @@ SIRIL_CPUS = 6
 # worst 20% by wFWHM (-filter-wfwhm=80%) lost depth; two-pass registration
 # gave sharper stars (2.09 px vs 2.19) but revealed less (18.7%).
 STACK_OPTIONS = "rej w 3 3 -norm=addscale -output_norm -weight=wfwhm"
+# The master is a quantised, Rice-coded FITS as every product is
+# (`file_io.fits_file_io`: step = noise/4, dithered, zeros exact), written by
+# Siril itself. Siril keeps the compression setting as a PREFERENCE between
+# runs, so every script states it in full, right before the stack, and the
+# file Siril then writes ends in `.fz`.
+COMPRESS = "setcompress 1 -type=rice 4"
+MASTER = "master.fit.fz"
 
 
 def siril_cli() -> str:
@@ -284,7 +291,7 @@ def _stack_script(all_dir: Path, tmp: Path, mem_gb: float, image_type: str = "li
     if image_type != "light":
         norm = "-norm=mul" if image_type == "flat" else "-nonorm"
         return "\n".join(head + [
-            f"link cal -out={tmp}/reg", f"cd {tmp}/reg",
+            f"link cal -out={tmp}/reg", f"cd {tmp}/reg", COMPRESS,
             f"stack cal rej w 3 3 {norm} -out={tmp}/master", "close"]) + "\n"
     return "\n".join(head + [
         f"link light -out={tmp}/reg", f"cd {tmp}/reg",
@@ -297,7 +304,7 @@ def _stack_script(all_dir: Path, tmp: Path, mem_gb: float, image_type: str = "li
         # and photometric scatter 20-45% worse). A stack whose bright, starved
         # pre-dawn frames derail it shows as an SPFC refusal; quarantine that
         # run (Fish on the Platter B: dropping one spring night, scatter 0.29 -> 0.09).
-        "register light", "seqapplyreg light -framing=min -interp=la",
+        "register light", "seqapplyreg light -framing=min -interp=la", COMPRESS,
         f"stack r_light {STACK_OPTIONS} -out={tmp}/master", "close"]) + "\n"
 
 
@@ -397,7 +404,7 @@ def integrate_with_siril(
         if site_models:
             log.info("Sky glow subtracted from the subs", stack=str(stack), **glow)
         _run_siril(tmp, "stack.ssf", _stack_script(all_dir, tmp, _memory_budget_gb(), stack.image_type))
-        master = tmp / "master.fit"
+        master = tmp / MASTER
         assert master.exists(), f"Siril wrote no master for {stack}"
         shutil.move(master, out)                # a copy when the scratch is on another volume
     import json

@@ -23,7 +23,6 @@ import node_settings
 from third_party_tools import tool_path
 from file_io.conversion import convert_xisf_to_fits
 from file_io.cygwin import cygwin_path
-from file_io.links import link_or_copy
 from file_io.sidecar import get_section, set_section, sidecar_path_for
 from units import Degrees, Radians, ArcsecondsPerPixel
 _PLATESOLUTION_SCHEMA = "astroflow.platesolution.v2"
@@ -140,7 +139,8 @@ def _solve_field(
         if suffix == ".xisf":
             convert_xisf_to_fits(filename, dest_filename)
         elif suffix in (".fits", ".fit", ".fts"):
-            link_or_copy(filename, dest_filename)
+            from file_io.fits_file_io import plain_copy
+            plain_copy(filename, dest_filename)      # solve-field reads a primary HDU only
         else:
             from file_io.generic import read_image
             pixels = np.asarray(read_image(Path(filename)), np.float32)

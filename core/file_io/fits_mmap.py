@@ -7,6 +7,10 @@ region): measured 0.2 ms for a native tile and 40 ms for the coarsest zoom
 level from the page cache, 28 and 270 ms from a cold SSD. Until 2026-12-03
 every FITS display tap carried a tiled TIFF pyramid for this — 1,266 of them,
 272 GB, more than the masters they displayed. See `file_io/mapped_image`.
+
+A tile-compressed product (`file_io.fits_file_io`, 2026-12-08) has no raw
+block to map: `open_vips` decompresses it into memory once, and the page cache
+keeps a bounded number of those open (`previews.pyramid_pages`).
 """
 from __future__ import annotations
 

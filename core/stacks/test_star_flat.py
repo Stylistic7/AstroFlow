@@ -163,7 +163,7 @@ def test_solve_adaptive_picks_the_finest_cell_every_cell_can_fill():
 def test_solve_and_write_makes_a_wbpp_master_and_passes_the_gate(tmp_path):
     paths = _write_synthetic_subs(tmp_path, 30)
     sf = _star_flat(members=[Path(p).stem for p in paths], member_files=tuple(paths), width_pixels=W, height_pixels=H)
-    dest = tmp_path / "out" / "flat.xisf"
+    dest = tmp_path / "out" / "flat.fits"
     # the synthetic detector holds only 12 cells at 256 px — too few for the split-half
     q = _built(sf, dest, cells=(128,))
     assert q["good"] and q["n_subs"] == 30 and q["cell"] == 128 and q["per_cell_uncertainty"] < GATE_UNCERTAINTY_MAX
@@ -183,7 +183,7 @@ def test_solve_and_write_makes_a_wbpp_master_and_passes_the_gate(tmp_path):
 def test_solve_and_write_rejects_a_sparse_group(tmp_path):
     paths = _write_synthetic_subs(tmp_path, 5)
     sf = _star_flat(members=[Path(p).stem for p in paths], member_files=tuple(paths), width_pixels=W, height_pixels=H)
-    q = _built(sf, tmp_path / "flat.xisf")
+    q = _built(sf, tmp_path / "flat.fits")
     assert q["good"] is False and q["n_subs"] == 5
 
 
@@ -191,15 +191,15 @@ def test_gate_keeps_only_good_masters(tmp_path):
     good = _write_synthetic_subs(tmp_path / "g", 30); bad = _write_synthetic_subs(tmp_path / "b", 5)
     sf_good = _star_flat(members=[Path(p).stem for p in good], member_files=tuple(good), width_pixels=W, height_pixels=H, stable_hash="good")
     sf_bad = _star_flat(members=[Path(p).stem for p in bad], member_files=tuple(bad), width_pixels=W, height_pixels=H, stable_hash="bad")
-    _built(sf_good, tmp_path / "good.xisf", cells=(128,)); _built(sf_bad, tmp_path / "bad.xisf")
+    _built(sf_good, tmp_path / "good.fits", cells=(128,)); _built(sf_bad, tmp_path / "bad.fits")
     cands = StarFlatCandidates({StackHash("good"): sf_good, StackHash("bad"): sf_bad})
     rule = dict(min_subs=MIN_SUBS, min_split_half=MIN_SPLIT_HALF, max_uncertainty=GATE_UNCERTAINTY_MAX)
-    kept = gate(cands, [tmp_path / "good.xisf", tmp_path / "bad.xisf"], **rule)
+    kept = gate(cands, [tmp_path / "good.fits", tmp_path / "bad.fits"], **rule)
     assert isinstance(kept, StarFlats) and list(kept) == ["good"]
-    assert list(gate(cands, [tmp_path / "good.xisf"], **{**rule, "max_uncertainty": 0.0001})) == []
+    assert list(gate(cands, [tmp_path / "good.fits"], **{**rule, "max_uncertainty": 0.0001})) == []
     # the graph's collector receives each built master as its ImageMetadata
     from stacks.star_flat import mint_star_flats
-    masters = [dataclasses.replace(_meta(0, image_type="Master Flat"), filename=tmp_path / n) for n in ("good.xisf", "bad.xisf")]
+    masters = [dataclasses.replace(_meta(0, image_type="Master Flat"), filename=tmp_path / n) for n in ("good.fits", "bad.fits")]
     minted = mint_star_flats._function(cands, MIN_SUBS, MIN_SPLIT_HALF, GATE_UNCERTAINTY_MAX, *masters)
     assert list(minted) == ["good"]
 
@@ -275,7 +275,7 @@ def test_preview_of_a_star_flat_is_its_master_and_never_builds_one(tmp_path, mon
     preview = pc.get_subframe_for_calibration_stack.__wrapped__          # past the functools cache
     monkeypatch.setattr(sfm, "star_flat_master_path", lambda s: None)
     assert preview(StackHash("sf1"), 200) == (None, None)               # not built yet: no flat, no build
-    dest = tmp_path / "flat.xisf"
+    dest = tmp_path / "flat.fits"
     _built(sf, dest)
     monkeypatch.setattr(sfm, "star_flat_master_path", lambda s: dest)
     _, image = preview(StackHash("sf1"), 200)
@@ -326,7 +326,7 @@ def test_master_path_reads_the_written_files_metadata(tmp_path, monkeypatch):
     quietly returned None, so a star-flat preview either 500'd or served an
     uncorrected frame with no sign that anything went wrong (2026-09-08).
     """
-    dest = tmp_path / "flat.xisf"
+    dest = tmp_path / "flat.fits"
     sf = _star_flat()
     # Exactly the shape a producer node hands its consumers: the written
     # file's ImageMetadata, whose path lives in `filename`.
@@ -380,7 +380,7 @@ def test_fit_body_then_scaled_flat_in_scratch_on_the_runtime_types(tmp_path, mon
     rng = np.random.default_rng(7)
     from scipy.ndimage import gaussian_filter
     f = gaussian_filter(rng.standard_normal((h, w)), 60); f = 1 + 0.012 * (f - f.mean()) / f.std()
-    flat_path = tmp_path / "group_flat.xisf"
+    flat_path = tmp_path / "group_flat.fits"
     write_master_flat(f.astype(np.float32), flat_path, {"IMAGETYP": "Master Flat", "FILTER": "S",
                                                          "INSTRUME": "ZWO ASI6200MM Pro", "STBLHASH": "1234567890123456"})
     dark_path = tmp_path / "dark.fit"
@@ -432,17 +432,17 @@ def test_a_rebuilt_flat_keeps_its_identity_until_it_really_changes(tmp_path):
     sf = _star_flat(members=[Path(p).stem for p in paths], member_files=tuple(paths),
                     width_pixels=W, height_pixels=H)
     out = tmp_path / "flats"
-    q1 = _built(sf, out / "a.xisf", cells=(128,))
-    first = read_declared_content_hash(out / "a.xisf")
+    q1 = _built(sf, out / "a.fits", cells=(128,))
+    first = read_declared_content_hash(out / "a.fits")
     assert first and q1["good"] and "carried_forward" not in q1
-    assert read_call_hash(out / "a.xisf") is None           # the FRAMEWORK stamps that, not the body
+    assert read_call_hash(out / "a.fits") is None           # the FRAMEWORK stamps that, not the body
 
     # the same data again: same pixels, so the same declared identity
-    q2 = _built(sf, out / "b.xisf", cells=(128,))
+    q2 = _built(sf, out / "b.fits", cells=(128,))
     assert q2["carried_forward"] is True and q2["change_vs_standing"] <= STAR_FLAT_CHANGE
-    assert read_declared_content_hash(out / "b.xisf") == first
-    a = np.asarray(read_image(out / "a.xisf"), np.float64).squeeze()
-    b = np.asarray(read_image(out / "b.xisf"), np.float64).squeeze()
+    assert read_declared_content_hash(out / "b.fits") == first
+    a = np.asarray(read_image(out / "a.fits"), np.float64).squeeze()
+    b = np.asarray(read_image(out / "b.fits"), np.float64).squeeze()
     np.testing.assert_array_equal(a, b)                     # bit-identical: it wrote the standing pixels
 
     # a genuinely different flat publishes a new identity
@@ -455,8 +455,8 @@ def test_a_rebuilt_flat_keeps_its_identity_until_it_really_changes(tmp_path):
              t[:, 4], t[:, 5], t[:, 6], t[:, 7]]), {"engine": "test"})
     moved = _star_flat(members=[Path(p).stem for p in other], member_files=tuple(other),
                        width_pixels=W, height_pixels=H)
-    q3 = _built(moved, out / "c.xisf", cells=(128,))
-    assert read_declared_content_hash(out / "c.xisf") is not None
+    q3 = _built(moved, out / "c.fits", cells=(128,))
+    assert read_declared_content_hash(out / "c.fits") is not None
 
 
 def test_a_group_with_no_photometry_builds_a_flat_of_ones(tmp_path):
@@ -474,9 +474,9 @@ def test_a_group_with_no_photometry_builds_a_flat_of_ones(tmp_path):
         paths.append(str(p))                       # no star_photometry section at all
     sf = _star_flat(members=[Path(p).stem for p in paths], member_files=tuple(paths),
                     width_pixels=W, height_pixels=H)
-    q = _built(sf, tmp_path / "flat.xisf")
+    q = _built(sf, tmp_path / "flat.fits")
     assert q["good"] is False and q["n_subs"] == 0 and "no member sub" in q["reason"]
-    img = np.asarray(read_image(tmp_path / "flat.xisf"), np.float64).squeeze()
+    img = np.asarray(read_image(tmp_path / "flat.fits"), np.float64).squeeze()
     assert img.shape == (H, W) and np.allclose(img, np.median(img))   # featureless
 
 
@@ -492,7 +492,7 @@ def test_a_mote_model_adds_a_flat_variant_carrying_its_shadows(tmp_path):
     from stacks.starflat import write_master_flat
     h, w = 400, 600
     flat_id = "f" * 16
-    flat_path = tmp_path / "flat.xisf"
+    flat_path = tmp_path / "flat.fits"
     write_master_flat(np.ones((h, w), np.float32), flat_path, {"IMAGETYP": "Master Flat", "STBLHASH": flat_id})
     model = MoteModel.of([Mote(300.0, 200.0, 48.0, (0.2, 0.2, 0.1, 0.05, 0.0))], epoch="rig/O:1", final=True, error=0.0)
     scratch = tmp_path / "scratch"; scratch.mkdir()

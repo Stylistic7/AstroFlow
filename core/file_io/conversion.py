@@ -62,10 +62,11 @@ def convert_fits_to_xisf(
     if metadata is None:
         metadata = {}
 
-    fits = pyfits.open(str(fits_filename))
-    header = fits[0].header
-    image = np.expand_dims(fits[0].data, -1)
-    fits.close()
+    from file_io.fits_file_io import image_hdu
+    with pyfits.open(str(fits_filename), memmap=False) as hdul:
+        hdu = image_hdu(hdul)                 # plain or tile-compressed alike
+        header = hdu.header.copy()
+        image = np.expand_dims(np.asarray(hdu.data), -1)
 
     # astropy reads FITS in FITS-standard big-endian (e.g. '>f4'), but
     # XISF.write only accepts native byte order. Normalize (no-op for data

@@ -42,7 +42,25 @@ def _get_vips_page(path: str, page: int):
             img, keep = pyvips.Image.tiffload(
                 path, page=page, unlimited=True), None
         _vips_page_cache[key] = (img, current_mtime, keep)
+        _bound_in_memory()
         return img
+
+
+# A mapped product costs the cache nothing; a tile-compressed FITS is
+# decompressed into RAM on open (a 60 Mpx master is 240 MB), so only this many
+# such products stay open, the least recently opened leaving first.
+_IN_MEMORY_PRODUCTS = 6
+
+
+def _bound_in_memory() -> None:
+    import numpy as np
+    held: list[str] = []
+    for (path, _page), (_img, _mtime, keep) in _vips_page_cache.items():
+        if type(keep) is np.ndarray and path not in held:
+            held.append(path)
+    for path in held[:-_IN_MEMORY_PRODUCTS] if len(held) > _IN_MEMORY_PRODUCTS else []:
+        for key in [k for k in _vips_page_cache if k[0] == path]:
+            del _vips_page_cache[key]
 
 
 def _pyramid_levels(path: str) -> int:

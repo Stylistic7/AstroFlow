@@ -147,3 +147,21 @@ def test_pixinsight_recipe_opens_portable_copies_with_unchanged_view_ids(tmp_pat
     assert copy != src and not needs_planar(copy)
     js = generate_open_images_js([src], {src: copy})
     assert f'ImageWindow.open("{copy}")' in js and view_id_for(src) in js
+
+
+def test_rc_astro_gets_a_plain_copy_of_a_compressed_fits(tmp_path):
+    from astropy.io import fits as pyfits
+
+    from file_io.fits_file_io import write_fits_image
+    from rc_astro_cli import _portable
+    src, td = tmp_path / "chan.fits", tmp_path / "td"
+    td.mkdir()
+    pixels = np.random.default_rng(5).random((30, 50), np.float32)
+    write_fits_image(src, pixels, {"FILTER": "O"})
+    copy = _portable(src, td)
+    assert copy.stem == src.stem and copy.parent == td / "input"
+    with pyfits.open(copy) as hdul:
+        assert len(hdul) == 1 and np.allclose(hdul[0].data, pixels, atol=0.05) and hdul[0].header["FILTER"] == "O"
+    plain = tmp_path / "plain.fits"
+    write_fits_image(plain, pixels, compress=False)
+    assert _portable(plain, td) == plain

@@ -102,13 +102,19 @@ def _move(produced: Path, dest: Path) -> None:
 
 
 def _portable(image: Path, td: Path) -> Path:
-    """`image` as rc-astro reads it: the file itself, or, for a tiled or zstd
-    TIFF (its TIFF reader takes stripped none/deflate/LZW only, and AstroFlow
-    writes zstd), a stripped uncompressed copy in rc-astro's scratch. The
-    copy keeps the input's stem (products are named after it), in a
-    subdirectory `_locate` never globs. The pixels and the grid are the
+    """`image` as rc-astro reads it: the file itself, or a copy in rc-astro's
+    scratch it can read — stripped and uncompressed for a tiled or zstd TIFF
+    (its TIFF reader takes stripped none/deflate/LZW only, and AstroFlow
+    writes zstd), a plain primary HDU for a tile-compressed FITS (it reads no
+    other). The copy keeps the input's stem (products are named after it), in
+    a subdirectory `_locate` never globs. The pixels and the grid are the
     input's own (see `INPUT`)."""
+    from file_io.fits_file_io import is_compressed, plain_copy
     from file_io.planar import needs_planar, write_planar
+    if image.suffix.lower() in (".fits", ".fit") and is_compressed(image):
+        copy = td / "input" / f"{image.stem}.fits"
+        copy.parent.mkdir()
+        return plain_copy(image, copy)
     if not needs_planar(image):
         return image
     copy = td / "input" / f"{image.stem}.tiff"

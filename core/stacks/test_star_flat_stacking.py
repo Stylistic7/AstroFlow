@@ -32,7 +32,7 @@ from metadata.classes import ImageMetadata
 from testing import copy_testdata_frames, make_synthetic_frames
 
 K_TRUE = 1.3
-STAR_FLAT_ID = "1234567890123456"     # an all-digit hash: the XISF reader must keep it a str
+STAR_FLAT_ID = "1234567890123456"     # an all-digit hash: every reader must keep it a str
 
 
 def _pedestal(path) -> int:
@@ -190,7 +190,7 @@ def test_scaled_star_flat_runs_into_stack_files_on_real_frames(test_context, tmp
 
     pattern = _sensor_pattern((6388, 9576))
     stack, dark, subs = _identify_orion_with_darks(pattern)
-    flat_meta = _write_star_flat(pattern, tmp_path / "group_flat.xisf", stack)
+    flat_meta = _write_star_flat(pattern, tmp_path / "group_flat.fits", stack)
     config = _config()
 
     # Phase 1: the fit node as a graph TERMINAL, so its value can be read.

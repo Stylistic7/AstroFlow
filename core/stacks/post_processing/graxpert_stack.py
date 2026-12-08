@@ -136,9 +136,9 @@ def post_stack_calibrate(
     REFUSED loudly: something is wrong with it, and known-bad data must
     not merge; quarantine or reshoot.
 
-    The output is FITS, the master's own descriptive keywords carried over
-    (2026-12-08: the linear stage writes FITS; XISF is for the nodes that
-    hand a file to PixInsight).
+    The output is FITS, tile-compressed, the master's own descriptive keywords
+    carried over (2026-12-08: the linear stage writes FITS; XISF is for the
+    nodes that hand a file to PixInsight).
 
     The output describes itself: its sidecar carries the `analysis` section
     measured on the CALIBRATED pixels (noise, PSF, visibility — what a
@@ -268,7 +268,7 @@ def calibrate_master(
             for_graxpert = gain_true
             if nodata.any():
                 for_graxpert = np.where(nodata, np.median(gain_true[~nodata]), gain_true)
-            _write_master_like(Path(master.filename), gx_in, for_graxpert)
+            _write_master_like(Path(master.filename), gx_in, for_graxpert, compress=False)   # GraXpert reads a primary HDU
             del for_graxpert
             run_background_extraction(
                 gx_in, gx_out,
@@ -317,49 +317,46 @@ def calibrate_master(
                               REPAIR_SECTION: repair})
 
 
-# FITS cards that describe the FITS container or its WCS, not the picture:
-# astropy derives the container's from the array, and the output's solution
-# comes from the pipeline (`inherit_plate_solution`, or the plate-solve node),
-# never from the master's header.
-_FITS_STRUCTURE = ("SIMPLE", "BITPIX", "NAXIS", "EXTEND", "BZERO", "BSCALE", "END")
+# The master's WCS cards stay behind: the output's solution comes from the
+# pipeline (`inherit_plate_solution`, or the plate-solve node), never from the
+# master's header. Container cards are the FITS writer's business.
 _FITS_WCS = ("CTYPE", "CRPIX", "CRVAL", "CDELT", "CUNIT", "CD1_", "CD2_", "PC1_", "PC2_",
              "A_", "B_", "AP_", "BP_", "LONPOLE", "LATPOLE", "EQUINOX", "RADESYS", "WCSAXES",
              "PLTSOLVD", "IMAGEW", "IMAGEH")
 
 
-def _write_master_like(source: Path, dest: Path, pixels: "np.ndarray | None") -> None:
+def _write_master_like(source: Path, dest: Path, pixels: "np.ndarray | None", *, compress: bool = True) -> None:
     """Write `dest` as a FITS master carrying `source`'s descriptive keywords
     — `source` being a FITS master such as Siril's, or an XISF one from
     PixInsight or a shared folder — with `pixels` swapped in. `pixels=None`
-    (mock mode) carries the source's own pixels through."""
+    (mock mode) carries the source's own pixels through. Tile-compressed, as
+    every product is, unless the file is for a tool that reads a primary HDU
+    only (`compress=False`)."""
     from astropy.io import fits
 
-    from file_io.generic import read_image
+    from file_io.fits_file_io import image_hdu, write_fits_image
 
     if source.suffix.lower() == ".xisf":
         from file_io.conversion import convert_xisf_to_fits
         with tempfile.TemporaryDirectory(prefix="xisf_master_") as td:
             as_fits = Path(td) / "master.fits"
             convert_xisf_to_fits(source, as_fits)
-            _write_master_like(as_fits, dest, pixels)
+            _write_master_like(as_fits, dest, pixels, compress=compress)
         return
 
-    header = fits.getheader(source)
-    if pixels is None:
-        pixels = np.asarray(read_image(source), np.float32).squeeze()
-    else:
-        shape = (int(header["NAXIS2"]), int(header["NAXIS1"]))
-        if tuple(pixels.shape) != shape:
-            # A shape change would silently corrupt the WCS, so refuse rather
-            # than write a master whose astrometry no longer matches its pixels.
-            raise ValueError(
-                f"GraXpert changed the image shape: {shape} -> {pixels.shape}; refusing to write {dest}")
+    with fits.open(source, memmap=False) as hdul:
+        hdu = image_hdu(hdul)
+        header = hdu.header.copy()
+        shape = tuple(int(n) for n in hdu.shape if n != 1)
+        if pixels is None:
+            pixels = np.asarray(hdu.data, np.float32).squeeze()
+    if tuple(pixels.shape) != shape:
+        # A shape change would silently corrupt the WCS, so refuse rather
+        # than write a master whose astrometry no longer matches its pixels.
+        raise ValueError(
+            f"GraXpert changed the image shape: {shape} -> {pixels.shape}; refusing to write {dest}")
     kept = fits.Header()
     for card in header.cards:
-        k = card.keyword
-        if not k or k in ("COMMENT", "HISTORY") or k.startswith(_FITS_STRUCTURE) or k.startswith(_FITS_WCS):
-            continue
-        kept.append(card, end=True)
-    Path(dest).parent.mkdir(parents=True, exist_ok=True)
-    fits.PrimaryHDU(np.asarray(pixels, np.float32), header=kept).writeto(
-        dest, overwrite=True, output_verify="silentfix")
+        if card.keyword and card.keyword not in ("COMMENT", "HISTORY") and not card.keyword.startswith(_FITS_WCS):
+            kept.append(card, end=True)
+    write_fits_image(dest, pixels, kept, compress=compress)

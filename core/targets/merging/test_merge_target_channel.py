@@ -134,6 +134,7 @@ def test_oss_n1_xisf_master_is_converted_to_fits(tmp_path):
                      {"FILTER": "H", "STBLHASH": "1234567890123456"})
     out = FitsFilePath(str(tmp_path / "channel.fits"))
     publish_single_master(xisf_path, out)
-    hdr = fits.getheader(out)
+    from file_io.fits_file_io import is_compressed, read_fits_header
+    hdr = read_fits_header(out)
     assert hdr["FILTER"] == "H" and str(hdr["STBLHASH"]) == "1234567890123456"
-    assert np.allclose(fits.getdata(out), 0.3)
+    assert is_compressed(out) and np.allclose(fits.getdata(out), 0.3)

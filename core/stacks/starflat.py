@@ -304,23 +304,21 @@ def etalon_only(response: np.ndarray, *, large_scale_px: float = 1000.0) -> np.n
     return out / np.median(out)
 
 
-def write_master_flat(response: np.ndarray, out_path, keywords: dict) -> None:
-    """Write `response` as a WBPP-ready Master Flat XISF from scratch.
+def write_master_flat(response: np.ndarray, out_path, keywords: dict, *, compress: bool = True) -> None:
+    """Write `response` as a Master Flat: a FITS, tile-compressed unless it is
+    scratch for a tool that reads a primary HDU only (`compress=False`).
 
-    WBPP recognises a pre-built master by its IMAGETYP ('Master Flat') and
-    applies it directly (no integration, no 3-frame minimum — the same
-    detection that makes `write_master_flat_xisf`'s template clones work,
-    2026-09-06). The response is scaled to a median of 0.5 so a float32
-    image stays inside PixInsight's nominal [0, 1]; ImageCalibration's flat
-    scaling divides by the flat's own mean, so the level is immaterial.
-    `keywords` are FITS keywords (name -> value); None values are skipped.
+    Siril takes it as `-flat=`; WBPP recognises a pre-built master by its
+    IMAGETYP ('Master Flat') and applies it directly (no integration, no
+    3-frame minimum — the same detection that makes `write_master_flat_xisf`'s
+    template clones work, 2026-09-06). The response is scaled to a median of
+    0.5 so a float32 image stays inside the nominal [0, 1]; a flat is divided
+    by its own mean on use, so the level is immaterial. `keywords` are FITS
+    keywords (name -> value); None values are skipped.
     """
-    from xisf import XISF
+    from file_io.fits_file_io import write_fits_image
     r = np.asarray(response, dtype=np.float32)
-    r = r / float(np.median(r)) * 0.5
-    fits_keywords = {k: [{"value": str(v), "comment": ""}] for k, v in keywords.items() if v is not None}
-    XISF.write(str(out_path), r[..., None].astype(np.float32), creator_app="AstroFlow star flat",
-               image_metadata={"FITSKeywords": fits_keywords, "XISFProperties": {}})
+    write_fits_image(out_path, r / float(np.median(r)) * 0.5, keywords, compress=compress)
 
 
 def write_master_flat_xisf(response: np.ndarray, template_master_flat: str, out_path: str) -> None:

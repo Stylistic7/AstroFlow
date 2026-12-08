@@ -110,13 +110,19 @@ class Step:
 
 def _pi_readable(path: Path, dest_dir: Path) -> Path:
     """`path` as PixInsight can open it: a zstd or tiled TIFF gets a stripped
-    uncompressed copy; everything else (XISF, FITS, a stripped deflate TIFF)
-    opens as-is."""
+    uncompressed copy, a tile-compressed FITS a plain primary-HDU one;
+    everything else (XISF, a plain FITS, a stripped deflate TIFF) opens
+    as-is."""
+    from file_io.fits_file_io import is_compressed, plain_copy
     from file_io.planar import needs_planar, write_planar
+    path = Path(path)
+    if path.suffix.lower() in (".fits", ".fit") and is_compressed(path):
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        return plain_copy(path, dest_dir / path.name)
     if not needs_planar(path):
         return path
     dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / Path(path).name
+    dest = dest_dir / path.name
     write_planar(path, dest)
     return dest
 
