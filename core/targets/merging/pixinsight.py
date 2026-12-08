@@ -33,18 +33,26 @@ def _merge_target_channel_narrow(args, kwargs):
     return (target, filter, stacks, narrowed, *masters), kwargs
 
 
-def publish_single_master(src: Path, out: XisfFilePath) -> Produced:
-    """n=1: a channel is just its single master. The output type is XISF, so
-    a raw byte copy is correct ONLY when the master is already XISF; a FITS
-    master (a Siril stack, `post_process_stack_oss`) copied into a .xisf name
-    has no XISF signature and crashes the downstream metadata read, so it is
-    converted (FITS keywords, incl. STBLHASH/FILTER, are preserved)."""
-    if src.suffix.lower() == ".xisf":
+_FORMAT = {".fit": "fits", ".fits": "fits", ".xisf": "xisf"}
+
+
+def publish_single_master(src: Path, out: Path) -> Produced:
+    """n=1: a channel is just its single master, in the channel's own format
+    (FITS on the open-source path, XISF on PixInsight's). A byte copy when the
+    master already has that format; a conversion otherwise, FITS keywords
+    (STBLHASH, FILTER, ...) preserved — the bytes of one format under the
+    other's name have no valid signature and crash the downstream metadata
+    read."""
+    src_format, out_format = _FORMAT[src.suffix.lower()], _FORMAT[Path(out).suffix.lower()]
+    if src_format == out_format:
         import shutil
         shutil.copyfile(src, out)
-    else:
+    elif out_format == "xisf":
         from file_io.conversion import convert_fits_to_xisf
         convert_fits_to_xisf(src, out)
+    else:
+        from file_io.conversion import convert_xisf_to_fits
+        convert_xisf_to_fits(src, out)
     return Produced(out)
 
 

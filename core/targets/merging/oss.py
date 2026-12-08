@@ -29,7 +29,7 @@ import structlog
 
 from decisions.settings import ProcessingConfig
 from decorators import node
-from file_io.types import Produced, XisfFilePath
+from file_io.types import FitsFilePath, Produced
 from metadata.classes import ImageMetadata
 from metadata.visibility import _background
 from stacks.composite_stack import Stack
@@ -147,7 +147,7 @@ def hdr_combine(images: list[np.ndarray], wcss: list, noises: list[float]) -> tu
 def hdr_merge_masters(
     target: Target, filter: str, stacks: tuple[Stack, ...],
     config: ProcessingConfig,
-    *masters, out: XisfFilePath,
+    *masters, out: FitsFilePath,
 ) -> Produced:
     """`hdr_combine` of raw, plate-solved per-stack masters, given longest
     exposure first (`stacks` in the same order). The output is on the first
@@ -160,7 +160,7 @@ def hdr_merge_masters(
 
     from file_io.generic import read_image
     from metadata.visibility import _noise
-    from stacks.post_processing.graxpert_stack import _write_pixels_preserving_metadata
+    from stacks.post_processing.graxpert_stack import _write_master_like
 
     assert len(masters) >= 2 and len(stacks) == len(masters), (len(stacks), len(masters))
     images = [np.asarray(read_image(m.filename), np.float32).squeeze() for m in masters]
@@ -170,7 +170,7 @@ def hdr_merge_masters(
     for entry, stack in zip(report["masters"], stacks):
         entry.update(stack=str(stack.stable_hash), exposure=float(stack.exposure))
 
-    _write_pixels_preserving_metadata(Path(masters[0].filename), out, combined)
+    _write_master_like(Path(masters[0].filename), out, combined)
     log.info("HDR target-channel merge", target=target.stable_hash, filter=filter,
              masters=len(images), all_saturated=report["all_saturated_fraction"])
     return Produced(out, sections={HDR_SECTION: report})
@@ -193,7 +193,7 @@ def _calibrate_channel_narrow(args, kwargs):
 )
 def calibrate_channel(
     target: Target, filter: str, stacks: tuple[Stack, ...],
-    config: ProcessingConfig, merged: ImageMetadata, *, out: XisfFilePath,
+    config: ProcessingConfig, merged: ImageMetadata, *, out: FitsFilePath,
 ) -> Produced:
     """The HDR-combined channel made merge-ready: `post_stack_calibrate`'s
     SPFC gain, GraXpert and pedestal, once for the whole channel."""
@@ -208,7 +208,7 @@ def calibrate_channel(
 def merge_target_channel_oss(
     target: Target, filter: str, stacks: tuple[Stack, ...],
     config: ProcessingConfig,
-    master, *, out: XisfFilePath,
+    master, *, out: FitsFilePath,
 ) -> Produced:
     """A one-stack channel: that stack's post-processed master, as is."""
     return publish_single_master(Path(master.filename), out)

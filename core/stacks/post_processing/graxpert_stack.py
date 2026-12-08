@@ -45,7 +45,7 @@ import structlog
 
 from decorators import node
 from decisions.settings import ProcessingConfig
-from file_io.types import Produced, XisfFilePath
+from file_io.types import FitsFilePath, Produced
 from metadata.classes import ImageMetadata
 from stacks.composite_stack import Stack
 
@@ -107,14 +107,15 @@ _COUNTS_ABOVE = 2.0
     auto_memory=True,
 )
 def post_stack_calibrate(
-    stack: Stack, config: ProcessingConfig, master: ImageMetadata, *, out: XisfFilePath,
+    stack: Stack, config: ProcessingConfig, master: ImageMetadata, *, out: FitsFilePath,
 ) -> Produced:
-    """Post-stacking calibration: the WBPP master made merge-ready.
+    """Post-stacking calibration: the stacked master made merge-ready.
 
     ONE persisted artifact per stack (Stylistic7, 2026-09-01 — no cached copy
-    whose only delta is a scalar divide): Gaia gain division (SPFC — the
-    pipeline's only externally ground-truthed step; gains BEFORE
-    backgrounds), then GraXpert background extraction (gated by
+    whose only delta is a scalar divide): the pixels that carry no value
+    repaired or declared no data (`repair.repair_nodata`, 2026-12-08), Gaia
+    gain division (SPFC — the pipeline's only externally ground-truthed step;
+    gains BEFORE backgrounds), then GraXpert background extraction (gated by
     `config.background_extraction`), then the sky pinned to the shared
     pedestal.
 
@@ -135,27 +136,28 @@ def post_stack_calibrate(
     REFUSED loudly: something is wrong with it, and known-bad data must
     not merge; quarantine or reshoot.
 
-    Pixels are written back into a copy of the gain-true XISF so FITS
-    keywords and the astrometric solution survive (without that,
-    compute_image_metadata would re-solve from scratch).
+    The output is FITS, the master's own descriptive keywords carried over
+    (2026-12-08: the linear stage writes FITS; XISF is for the nodes that
+    hand a file to PixInsight).
 
     The output describes itself: its sidecar carries the `analysis` section
     measured on the CALIBRATED pixels (noise, PSF, visibility — what a
-    coadd weights by; see `metadata.master_analysis`), and NOISE00 is that
+    coadd weights by; see `metadata.master_analysis`), NOISE00 is that
     noise, not the integration's, which the gain just rescaled (2026-10-22:
     every calibrated master carried its pre-gain NOISE00, 15x too high on
-    an RC71 master, 150x on an FLT156 one)."""
+    an RC71 master, 150x on an FLT156 one), and the `repair` section counts
+    the pixels filled and the no-data pixels kept."""
     return calibrate_master(master, stack.filter, f"stack {stack.stable_hash}", config, out)
 
 
 def calibrate_master(
     master: ImageMetadata, filter: str, subject: str, config: ProcessingConfig,
-    out: XisfFilePath,
+    out: FitsFilePath,
 ) -> Produced:
     """`post_stack_calibrate`'s work on any linear master with a plate
     solution — one stack's, or a target channel HDR-combined from several
-    (`targets.merging.oss.calibrate_channel`): SPFC gain, GraXpert, pedestal.
-    `subject` names the master in errors and logs."""
+    (`targets.merging.oss.calibrate_channel`): no-data repair, SPFC gain,
+    GraXpert, pedestal. `subject` names the master in errors and logs."""
     if master.plate_solution is None:
         # compute_image_metadata already raises when solve-field fails on
         # a light frame, so a master with no solution here is an upstream
@@ -167,15 +169,15 @@ def calibrate_master(
 
     mock = config.development_settings.mock_pixinsight
     if mock:
-        _write_pixels_preserving_metadata(Path(master.filename), out, None)
+        _write_master_like(Path(master.filename), out, None)
         return Produced(out)
 
     from astropy.io import fits as pyfits
     from astropy.wcs import WCS
 
-    from file_io.conversion import convert_xisf_to_fits
     from file_io.generic import read_image
     from photometry.harvest import spfc_scale
+    from stacks.post_processing.repair import CONCERN_PX, REPAIR_SECTION, repair_nodata
 
     image = np.asarray(read_image(Path(master.filename))).astype(np.float32)
     if image.ndim == 3:
@@ -192,6 +194,22 @@ def calibrate_master(
             f"{Path(master.filename).name} peaks at {peak:.6g}, not within 0-1; read as 16-bit "
             "counts (divided by 65535) before flux calibration.", peak=peak)
         image = image / np.float32(65535)
+    # Pixels with no value — NaN, or the exact zero Siril's output
+    # normalisation leaves on the darkest pixel of every stack — are filled
+    # from their neighbours now, before any star is measured; the rotated-in
+    # corners of a registered frame stay no data (zero) and are kept out of
+    # GraXpert's sight below.
+    image, nodata, repair = repair_nodata(image)
+    if repair["repaired_px"]:
+        log.info("no-data pixels repaired", subject=subject, **repair)
+    if repair["repaired_px"] > CONCERN_PX:
+        import concerns
+        concerns.warn(
+            "Repaired pixels",
+            f"{Path(master.filename).name}: {repair['repaired_px']} pixels carried no value (NaN "
+            f"or exact zero; {repair['repaired_regions']} regions, the largest "
+            f"{repair['largest_repaired_px']} px) and were filled from their neighbours before "
+            f"calibration.", **{k: repair[k] for k in ("repaired_px", "repaired_regions", "largest_repaired_px")})
     hdr = master.plate_solution.header
     wcs = WCS(pyfits.Header({
         k: v for k, v in hdr.items()
@@ -236,44 +254,31 @@ def calibrate_master(
             "reference": float(_SPFC_REFERENCE_SCALE), "engine": "astroflow-xp"}
 
     with tempfile.TemporaryDirectory(prefix="post_stack_calibrate_") as td:
-        gain_xisf = Path(td) / "gain_true.xisf"
-        # Gain-true pixels, written through the master's own XISF so FITS
-        # keywords and the astrometric solution survive (same contract the
-        # PI recipe had).
         gain_true = image * np.float32(gain)
         del image
-        # No tool downstream survives a NaN: GraXpert turned MDW field 1347
-        # (176 NaN pixels) into all NaN, and BlurXTerminator and
-        # StarXTerminator spread a few into whole panels. Holes go into
-        # GraXpert as sky and come out as exact zero, which is no data
-        # everywhere in the pipeline (a registered frame's rotated-in corners).
-        holes = ~np.isfinite(gain_true)
-        if holes.any():
-            import concerns
-            n = int(holes.sum())
-            concerns.warn(
-                "NaN pixels",
-                f"{Path(master.filename).name} has {n} pixels with no value (NaN, "
-                f"{n / holes.size:.2g} of the frame); they stay holes in every later step.",
-                nan_pixels=n)
-        gain_true[holes] = np.nanmedian(gain_true)
-        _write_pixels_preserving_metadata(Path(master.filename), gain_xisf, gain_true)
 
         corrected = None
         if config.background_extraction:
             from graxpert_cli import run_background_extraction
-            as_fits = Path(td) / "in.fits"
+            gx_in = Path(td) / "in.fits"
             gx_out = Path(td) / "corrected.fits"
-            convert_xisf_to_fits(gain_xisf, as_fits)
+            # GraXpert reads a zero region as the darkest sky there is and
+            # bends its model towards it, so the no-data corners go in as
+            # median sky and come back out as zero below.
+            for_graxpert = gain_true
+            if nodata.any():
+                for_graxpert = np.where(nodata, np.median(gain_true[~nodata]), gain_true)
+            _write_master_like(Path(master.filename), gx_in, for_graxpert)
+            del for_graxpert
             run_background_extraction(
-                as_fits, gx_out,
+                gx_in, gx_out,
                 smoothing=GRAXPERT_SMOOTHING,
                 correction=GRAXPERT_CORRECTION,
                 ai_version=GRAXPERT_AI_VERSION,
             )
             corrected = np.asarray(read_image(gx_out)).astype(np.float32)
             # GraXpert may emit an (H, W, 1) cube for a mono master —
-            # flatten so the buffer matches the XISF it goes back into.
+            # flatten so the buffer matches the master it goes back into.
             if corrected.ndim == 3 and corrected.shape[2] == 1:
                 corrected = corrected[:, :, 0]
 
@@ -282,7 +287,7 @@ def calibrate_master(
             raise ValueError(
                 f"post_stack_calibrate: GraXpert returned non-finite pixels for "
                 f"{subject} filter {filter} ({master.filename}).")
-        shipped[holes] = 0
+        shipped[nodata] = 0
 
         # Measured on the pixels that ship (the pedestal below is a constant).
         from metadata.master_analysis import measure_master, pixel_arcsec_of
@@ -291,15 +296,16 @@ def calibrate_master(
             stable_hash=str(master.stable_hash), filter=str(filter),
             integration_s=master.master_integration_s, pixel_arcsec=pixel_arcsec_of(hdr),
         )
+        # Equalize the sky to the shared pedestal — adjacent mosaic panels
+        # must land on the same baseline or the seam shows. Every pixel that
+        # carries data moves, sub-zero sky included; the no-data corners
+        # stay exact zero.
+        from stacks.post_processing.background_pedestal import apply_background_pedestal
+        valid = ~nodata
+        shipped[valid] = apply_background_pedestal(
+            shipped[valid], target=config.background_pedestal, mask_zeros=False)
         del gain_true, corrected
-        _write_pixels_preserving_metadata(gain_xisf, out, shipped)
-
-    # Equalize the sky to the shared pedestal — adjacent mosaic panels
-    # must land on the same baseline or the seam shows.
-    from stacks.post_processing.background_pedestal import (
-        apply_background_pedestal_to_xisf,
-    )
-    apply_background_pedestal_to_xisf(out, target=config.background_pedestal)
+        _write_master_like(Path(master.filename), out, shipped)
 
     log.info("post_stack_calibrate complete", subject=subject, filter=filter,
              gain=cert["reference"] / cert["scale"], n_stars=cert["n_stars"])
@@ -307,76 +313,53 @@ def calibrate_master(
     # SPFC band flux scaled by it, so any consumer can convert onward.
     return Produced(out, header={"PHOTREF": float(_SPFC_REFERENCE_SCALE),
                                  "NOISE00": analysis["noise_px"], "NOISEEST": "robust high-pass (AstroFlow)"},
-                    sections={"spfc_calibration": cert, "analysis": analysis})
+                    sections={"spfc_calibration": cert, "analysis": analysis,
+                              REPAIR_SECTION: repair})
 
 
-# FITS cards that describe the FITS container or its WCS, not the image: the
-# XISF writer derives its own geometry, and the output is re-solved by the
-# pipeline's plate-solve node (a FITS WCS is bottom-up; XISF is top-down).
+# FITS cards that describe the FITS container or its WCS, not the picture:
+# astropy derives the container's from the array, and the output's solution
+# comes from the pipeline (`inherit_plate_solution`, or the plate-solve node),
+# never from the master's header.
 _FITS_STRUCTURE = ("SIMPLE", "BITPIX", "NAXIS", "EXTEND", "BZERO", "BSCALE", "END")
 _FITS_WCS = ("CTYPE", "CRPIX", "CRVAL", "CDELT", "CUNIT", "CD1_", "CD2_", "PC1_", "PC2_",
              "A_", "B_", "AP_", "BP_", "LONPOLE", "LATPOLE", "EQUINOX", "RADESYS", "WCSAXES",
              "PLTSOLVD", "IMAGEW", "IMAGEH")
 
 
-def _fits_as_xisf_parts(source: Path) -> tuple:
-    """`(pixels, images_metadata, file_metadata)` for a FITS master (a
-    Siril stack), shaped like the xisf reader's, so the same writer applies:
-    pixels as `read_image` gives them (HxWx1), every descriptive keyword
-    carried as a FITS keyword of the XISF image."""
+def _write_master_like(source: Path, dest: Path, pixels: "np.ndarray | None") -> None:
+    """Write `dest` as a FITS master carrying `source`'s descriptive keywords
+    — `source` being a FITS master such as Siril's, or an XISF one from
+    PixInsight or a shared folder — with `pixels` swapped in. `pixels=None`
+    (mock mode) carries the source's own pixels through."""
     from astropy.io import fits
 
     from file_io.generic import read_image
+
+    if source.suffix.lower() == ".xisf":
+        from file_io.conversion import convert_xisf_to_fits
+        with tempfile.TemporaryDirectory(prefix="xisf_master_") as td:
+            as_fits = Path(td) / "master.fits"
+            convert_xisf_to_fits(source, as_fits)
+            _write_master_like(as_fits, dest, pixels)
+        return
+
     header = fits.getheader(source)
-    image = np.asarray(read_image(source), np.float32)
-    if image.ndim == 2:
-        image = image[:, :, None]
-    keywords = {}
+    if pixels is None:
+        pixels = np.asarray(read_image(source), np.float32).squeeze()
+    else:
+        shape = (int(header["NAXIS2"]), int(header["NAXIS1"]))
+        if tuple(pixels.shape) != shape:
+            # A shape change would silently corrupt the WCS, so refuse rather
+            # than write a master whose astrometry no longer matches its pixels.
+            raise ValueError(
+                f"GraXpert changed the image shape: {shape} -> {pixels.shape}; refusing to write {dest}")
+    kept = fits.Header()
     for card in header.cards:
         k = card.keyword
         if not k or k in ("COMMENT", "HISTORY") or k.startswith(_FITS_STRUCTURE) or k.startswith(_FITS_WCS):
             continue
-        keywords[k] = [{"value": str(card.value), "comment": str(card.comment)}]
-    return image, [{"FITSKeywords": keywords}], {}
-
-
-def _write_pixels_preserving_metadata(
-    source: Path, dest: Path, pixels: "np.ndarray | None",
-) -> None:
-    """Write `source` (an XISF, or a FITS master such as Siril's) to `dest`
-    as XISF, swapping in `pixels` when given.
-
-    Same read-modify-write shape as
-    `background_pedestal.apply_background_pedestal_to_xisf`: the file and image
-    metadata come from the source, so FITS keywords and the astrometric
-    solution survive a correction that round-tripped through FITS.
-    `pixels=None` (mock mode) copies the master through untouched.
-    """
-    from xisf import XISF  # type: ignore
-
-    if source.suffix.lower() in (".fit", ".fits"):
-        image, ims_meta, file_meta = _fits_as_xisf_parts(source)
-    else:
-        xisf = XISF(str(source))
-        image = xisf.read_image(0)
-        file_meta = xisf.get_file_metadata()
-        ims_meta = xisf.get_images_metadata()
-        del xisf
-
-    if pixels is not None:
-        if pixels.shape != image.shape[:pixels.ndim]:
-            # A shape change would silently corrupt the WCS, so refuse rather
-            # than write a master whose astrometry no longer matches its pixels.
-            raise ValueError(
-                f"GraXpert changed the image shape: {image.shape} -> "
-                f"{pixels.shape}; refusing to write {dest}"
-            )
-        image = pixels.reshape(image.shape).astype(image.dtype, copy=False)
-
-    XISF.write(
-        str(dest),
-        image,
-        creator_app="AstroFlow",
-        image_metadata=ims_meta[0],
-        xisf_metadata=file_meta,
-    )
+        kept.append(card, end=True)
+    Path(dest).parent.mkdir(parents=True, exist_ok=True)
+    fits.PrimaryHDU(np.asarray(pixels, np.float32), header=kept).writeto(
+        dest, overwrite=True, output_verify="silentfix")

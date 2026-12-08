@@ -162,7 +162,7 @@ def test_master_calibration_raises_on_a_bad_solution(frame, monkeypatch, tmp_pat
     from testing.test_stacks import make_composite_stack
     stack = make_composite_stack(filter="H")
     config = ProcessingConfig(development_settings=DevelopmentSettings(mock_pixinsight=False))
-    monkeypatch.setattr(gs.post_stack_calibrate, "filename_fn", lambda *a: str(tmp_path / "out" / "m.xisf"), raising=False)
+    monkeypatch.setattr(gs.post_stack_calibrate, "filename_fn", lambda *a: str(tmp_path / "out" / "m.fits"), raising=False)
     monkeypatch.setattr("photometry.harvest.spfc_scale", lambda *a, **k: (_ for _ in ()).throw(AssertionError("photometry must not run")))
     with pytest.raises(ValueError, match="does not place the stars"):
         gs.post_stack_calibrate._function(stack, config, meta)

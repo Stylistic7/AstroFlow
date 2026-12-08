@@ -105,3 +105,35 @@ def test_n2_hdr_merge_restores_background_pedestal(tmp_path, monkeypatch):
     sky = float(np.median(merged[merged > 0]))
     assert abs(sky - DEFAULT_PEDESTAL) < 5e-4, (
         f"merged sky median {sky} not restored to pedestal {DEFAULT_PEDESTAL}")
+
+
+def test_oss_n1_fits_master_is_copied_byte_for_byte(tmp_path):
+    """The open-source channel is FITS: a FITS post-processed master IS the
+    channel, byte for byte."""
+    from astropy.io import fits
+
+    from file_io.types import FitsFilePath
+    from targets.merging.pixinsight import publish_single_master
+    src = tmp_path / "master.fits"
+    fits.writeto(src, np.full((16, 16), 0.3, np.float32),
+                 fits.Header({"FILTER": "H", "STBLHASH": "1234567890123456"}))
+    out = FitsFilePath(str(tmp_path / "channel.fits"))
+    publish_single_master(src, out)
+    assert Path(out).read_bytes() == src.read_bytes()
+
+
+def test_oss_n1_xisf_master_is_converted_to_fits(tmp_path):
+    """A master that is still XISF (PixInsight's, a shared folder's) is
+    converted, its keywords kept and the all-digit hash still a string."""
+    from astropy.io import fits
+
+    from file_io.types import FitsFilePath
+    from targets.merging.pixinsight import publish_single_master
+    xisf_path = tmp_path / "master.xisf"
+    write_xisf_image(xisf_path, np.full((16, 16, 1), 0.3, np.float32),
+                     {"FILTER": "H", "STBLHASH": "1234567890123456"})
+    out = FitsFilePath(str(tmp_path / "channel.fits"))
+    publish_single_master(xisf_path, out)
+    hdr = fits.getheader(out)
+    assert hdr["FILTER"] == "H" and str(hdr["STBLHASH"]) == "1234567890123456"
+    assert np.allclose(fits.getdata(out), 0.3)
