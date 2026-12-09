@@ -71,6 +71,9 @@ function bandValues(c, anchors, target, bounds, band) {
         sky: a.skyMedian ?? a.median,
         sigma: a.skySigma ?? a.sigma,
         high: a.high ?? a.p999 ?? a.p99,
+        // An all-zero band (a partial narrowband set's missing filter) is
+        // absent from the image; the framework's coverage trim skips it.
+        absent: (a.empty || c.empty) ? 1 : 0,
     };
 }
 
@@ -86,7 +89,7 @@ function identityTable(nBands) {
  * anchors, the starless stats when shipped. `boundsFor(seed, band)` is the
  * finish's declared `{lo, hi}` for the slider seeded by `seed` on `band` (see
  * `boundsOf`). Returns
- *   { bands: [{ black, white, mid, sky, sigma, high }, one per band],
+ *   { bands: [{ black, white, mid, sky, sigma, high, absent }, one per band],
  *     pooled: the same over every band, floor, star_white }
  * or null without stats. */
 export function seedTable(channelStats, colorspace, boundsFor = null, target = TARGET,

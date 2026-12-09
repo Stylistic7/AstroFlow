@@ -12,6 +12,7 @@ test('an empty band is left out of the pooled stretch and the coverage floor', (
   expect(withEmpty.pooled.black).toBeCloseTo(without.pooled.black, 9);
   expect(withEmpty.pooled.white).toBeCloseTo(without.pooled.white, 9);
   expect(withEmpty.floor).toBeGreaterThan(0);
+  expect(withEmpty.bands.map((b) => b.absent)).toEqual([1, 0, 0]);
 });
 
 test('a slider reads its band, a linked one the pool, and a mono image serves every band', () => {

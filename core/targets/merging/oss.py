@@ -197,8 +197,9 @@ def calibrate_channel(
 ) -> Produced:
     """The HDR-combined channel made merge-ready: `post_stack_calibrate`'s
     SPFC gain, GraXpert and pedestal, once for the whole channel."""
-    from stacks.post_processing.graxpert_stack import calibrate_master
-    return calibrate_master(merged, filter, f"target {target.stable_hash} {filter}", config, out)
+    from stacks.post_processing.graxpert_stack import GRAXPERT_HANDOFF, calibrate_master
+    return calibrate_master(merged, filter, f"target {target.stable_hash} {filter}", config, out,
+                            handoff=GRAXPERT_HANDOFF)
 
 
 @node(

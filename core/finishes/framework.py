@@ -378,6 +378,17 @@ TRIM_FLOOR = Param(
     name="trim_floor", builtin=True, seed="floor",
 )
 
+# Whether each band of the PRIMARY input is absent from the image altogether:
+# a partial narrowband set is zero-filled to S,H,O, and an all-zero band is
+# an absence, not a coverage gap. Measured, never shown (`kind="data"`): the
+# server seeds it from the band's stats, the viewer from the `empty` flag.
+# Without it a Hubble over an H+O target rendered black everywhere, the
+# zero S band reading as "no coverage" at every pixel (2026-12-09).
+ABSENT = tuple(
+    Param(0.0, 0.0, 1.0, step=1.0, label=f"{b} absent", name=f"absent_{b}",
+          builtin=True, kind="data", seed="absent", band=b)
+    for b in "rgb")
+
 # The built-in last-pass knob: paint clipped pixels so the user can see
 # what a finish's settings crush or blow out (Stylistic7, 2026-10-03). Off by
 # default, so previews and thumbnails are unaffected.
@@ -459,6 +470,7 @@ def _with_common_first_pass(fn, inputs: tuple, optional: tuple,
     def guarded(*srcs, **kwargs):
         trim = kwargs.pop(TRIM_RAGGED.name, TRIM_RAGGED.default)
         floor = kwargs.pop(TRIM_FLOOR.name, TRIM_FLOOR.default)
+        absent = {a.band: kwargs.pop(a.name, a.default) for a in ABSENT}
         show_clip = kwargs.pop(SHOW_CLIPPING.name, SHOW_CLIPPING.default)
         if colour:
             desat = kwargs.pop(BG_DESAT.name, BG_DESAT.default)
@@ -481,6 +493,10 @@ def _with_common_first_pass(fn, inputs: tuple, optional: tuple,
                 continue
             for b in sorted(reads.get(i) or ("b", "g", "r")):
                 band = getattr(srcs[i], b)
+                if i == 0:
+                    # An absent band of the primary says nothing about
+                    # coverage: lifted clear of the floor (branchless).
+                    band = band + absent[b]
                 lo = band if lo is None else minimum(lo, band)
         if lo is None:
             return out
@@ -522,6 +538,8 @@ def _with_common_first_pass(fn, inputs: tuple, optional: tuple,
     # uniform packing index) is untouched.
     guarded.__signature__ = sig.replace(parameters=[
         *sig.parameters.values(),
+        *(inspect.Parameter(a.name, inspect.Parameter.KEYWORD_ONLY, default=a)
+          for a in ABSENT),
         inspect.Parameter(TRIM_RAGGED.name,
                           inspect.Parameter.KEYWORD_ONLY,
                           default=TRIM_RAGGED),

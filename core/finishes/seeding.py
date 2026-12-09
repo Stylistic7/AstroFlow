@@ -72,10 +72,14 @@ def _measure(image: np.ndarray) -> tuple[list, dict]:
     sky_cut = float(np.percentile(lum_f, 60)) if lum_f.size > 100 else np.inf
     sky_mask = np.isfinite(lum) & (lum > 0) & (lum < sky_cut)
 
-    def one(c):
+    def one(c, absent=0.0):
         med, sigma, high = _stats(*_split(c, sky_mask))
-        return {"sky": med, "sigma": sigma, "high": high}
-    return [one(image[..., i]) for i in range(image.shape[-1])], one(image)
+        return {"sky": med, "sigma": sigma, "high": high, "absent": absent}
+    # A band without a single positive pixel is absent from the image (a
+    # partial narrowband set zero-filled to S,H,O), which the framework's
+    # coverage trim must know; the pooled image is never absent.
+    return ([one(image[..., i], 0.0 if np.any(image[..., i] > 0) else 1.0)
+             for i in range(image.shape[-1])], one(image))
 
 
 def seed_table(composite: np.ndarray, anchors_from: np.ndarray | None = None,
@@ -86,7 +90,7 @@ def seed_table(composite: np.ndarray, anchors_from: np.ndarray | None = None,
     come from `anchors_from` when given, the starless primary, because that
     stretch never sees the stars.
 
-    {"bands": [{black, white, mid, sky, sigma, high}, one per band],
+    {"bands": [{black, white, mid, sky, sigma, high, absent}, one per band],
      "pooled": {the same, over every band},
      "floor": the coverage floor, "star_white": the mean of the bands' whites}
     """

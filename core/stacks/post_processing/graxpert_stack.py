@@ -147,12 +147,25 @@ def post_stack_calibrate(
     every calibrated master carried its pre-gain NOISE00, 15x too high on
     an RC71 master, 150x on an FLT156 one), and the `repair` section counts
     the pixels filled and the no-data pixels kept."""
-    return calibrate_master(master, stack.filter, f"stack {stack.stable_hash}", config, out)
+    return calibrate_master(master, stack.filter, f"stack {stack.stable_hash}", config, out,
+                            handoff=GRAXPERT_HANDOFF)
+
+
+# The contract under which GraXpert is handed the image: every pixel inside
+# [0, 1], because GraXpert's loader min-max rescales the whole image when one
+# pixel sits outside it, and never undoes that (GraXpert 3.2.0a2,
+# astroimage.py). Named in both calibrating node bodies so a change to the
+# hand-off re-keys every calibration; recorded in the sidecar's certificate.
+GRAXPERT_HANDOFF = "unit-interval-1"
+
+# GraXpert must give back the image it was handed, less a smooth background:
+# its pixel noise is the input's. A ratio outside this band means it rescaled.
+_GRAXPERT_NOISE_BAND = (0.95, 1.05)
 
 
 def calibrate_master(
     master: ImageMetadata, filter: str, subject: str, config: ProcessingConfig,
-    out: FitsFilePath,
+    out: FitsFilePath, *, handoff: str = GRAXPERT_HANDOFF,
 ) -> Produced:
     """`post_stack_calibrate`'s work on any linear master with a plate
     solution — one stack's, or a target channel HDR-combined from several
@@ -177,7 +190,7 @@ def calibrate_master(
 
     from file_io.generic import read_image
     from photometry.harvest import spfc_scale
-    from stacks.post_processing.repair import CONCERN_PX, REPAIR_SECTION, repair_nodata
+    from stacks.post_processing.repair import CONCERN_PX, REPAIR_SECTION, clamp_to_unit, repair_nodata
 
     image = np.asarray(read_image(Path(master.filename))).astype(np.float32)
     if image.ndim == 3:
@@ -202,6 +215,11 @@ def calibrate_master(
     image, nodata, repair = repair_nodata(image)
     if repair["repaired_px"]:
         log.info("no-data pixels repaired", subject=subject, **repair)
+    # Compression dither leaves the pinned darkest pixel a hair below 0 and a
+    # saturated core a hair above 1; held back to the master's declared
+    # interval, the only edit this step makes to a pixel that carries a value.
+    image, clamped = clamp_to_unit(image, _crop_noise(image))
+    repair.update(clamped)
     if repair["repaired_px"] > CONCERN_PX:
         import concerns
         concerns.warn(
@@ -251,7 +269,8 @@ def calibrate_master(
             f"image is unusual. REFUSING to scale pixels by it."
         )
     cert = {"scale": scale, "n_stars": n_stars, "sigma": sigma,
-            "reference": float(_SPFC_REFERENCE_SCALE), "engine": "astroflow-xp"}
+            "reference": float(_SPFC_REFERENCE_SCALE), "engine": "astroflow-xp",
+            "handoff": handoff}
 
     with tempfile.TemporaryDirectory(prefix="post_stack_calibrate_") as td:
         gain_true = image * np.float32(gain)
@@ -268,6 +287,12 @@ def calibrate_master(
             for_graxpert = gain_true
             if nodata.any():
                 for_graxpert = np.where(nodata, np.median(gain_true[~nodata]), gain_true)
+            # A gain above 1 lifts a saturated core past 1; GraXpert sees the
+            # image scaled back into [0, 1] and its result is scaled up again —
+            # exact, the correction being a subtraction.
+            gx_scale = max(1.0, float(np.nanmax(for_graxpert)))
+            if gx_scale > 1.0:
+                for_graxpert = for_graxpert / np.float32(gx_scale)
             _write_master_like(Path(master.filename), gx_in, for_graxpert, compress=False)   # GraXpert reads a primary HDU
             del for_graxpert
             run_background_extraction(
@@ -281,6 +306,15 @@ def calibrate_master(
             # flatten so the buffer matches the master it goes back into.
             if corrected.ndim == 3 and corrected.shape[2] == 1:
                 corrected = corrected[:, :, 0]
+            if gx_scale > 1.0:
+                corrected *= np.float32(gx_scale)
+            ratio = _crop_noise(corrected) / max(_crop_noise(gain_true), 1e-30)
+            if not _GRAXPERT_NOISE_BAND[0] <= ratio <= _GRAXPERT_NOISE_BAND[1]:
+                raise ValueError(
+                    f"post_stack_calibrate: GraXpert returned {subject} filter {filter} "
+                    f"({master.filename}) with its pixel noise scaled by {ratio:.3f}; a background "
+                    f"subtraction leaves the noise alone, so GraXpert rescaled the image. "
+                    f"REFUSING to ship a master whose gain is not the certificate's.")
 
         shipped = corrected if corrected is not None else gain_true
         if not np.isfinite(shipped).all():
@@ -315,6 +349,17 @@ def calibrate_master(
                                  "NOISE00": analysis["noise_px"], "NOISEEST": "robust high-pass (AstroFlow)"},
                     sections={"spfc_calibration": cert, "analysis": analysis,
                               REPAIR_SECTION: repair})
+
+
+def _crop_noise(image: np.ndarray) -> float:
+    """The pixel noise of `image`, read off its central crop with the
+    estimator the `analysis` section uses (`metadata.visibility._noise`)."""
+    from metadata.master_analysis import NOISE_CROP
+    from metadata.visibility import _noise
+    h, w = image.shape
+    crop = image[max(0, h // 2 - NOISE_CROP // 2):h // 2 + NOISE_CROP // 2,
+                 max(0, w // 2 - NOISE_CROP // 2):w // 2 + NOISE_CROP // 2]
+    return _noise(np.where(np.isfinite(crop), crop, np.nan))
 
 
 # The master's WCS cards stay behind: the output's solution comes from the

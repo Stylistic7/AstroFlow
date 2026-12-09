@@ -210,6 +210,7 @@ class TestRegistry:
             # stock one — the framework's common first pass is injected here
             # too, so both run the identical traced path.
             assert [p.name for p in f.params if p.builtin] == [
+                "absent_r", "absent_g", "absent_b",
                 "trim_ragged", "trim_floor", "bg_desat", "bg_level", "show_clipping"]
             assert get_finish("Hubble") is not None, \
                 "a broken sibling file must not abort discovery"
@@ -233,9 +234,11 @@ class TestCommonFirstPass:
             builtin = [p for p in s["params"] if p.get("builtin")]
             colour = s["role"] is None
             assert [p["name"] for p in builtin] == (
-                ["trim_ragged", "trim_floor", "bg_desat", "bg_level", "show_clipping"] if colour
-                else ["trim_ragged", "trim_floor", "show_clipping"]), s["name"]
-            assert builtin[0]["kind"] == "toggle", s["name"]
+                ["absent_r", "absent_g", "absent_b", "trim_ragged", "trim_floor",
+                 "bg_desat", "bg_level", "show_clipping"] if colour
+                else ["absent_r", "absent_g", "absent_b", "trim_ragged", "trim_floor",
+                      "show_clipping"]), s["name"]
+            assert [p["kind"] for p in builtin[:4]] == ["data", "data", "data", "toggle"], s["name"]
             # LAST, so author param order — and therefore the uniform packing
             # index every author already depends on — is untouched.
             assert s["params"][-1]["name"] == "show_clipping", s["name"]
@@ -250,6 +253,26 @@ class TestCommonFirstPass:
         out = f.bake([nb, np.zeros_like(nb)], {"trim_ragged": 1.0})[0]
         assert out[0].max() > 0, "a fully covered pixel must survive"
         assert np.all(out[1:] == 0), "ragged pixels must go black"
+
+    def test_an_absent_band_is_not_a_coverage_gap(self):
+        """A target with no S filter is zero-filled to S,H,O. Seeded absent,
+        that band is skipped by the coverage test and the H+O picture renders;
+        a band that is merely zero at some pixels still trims those pixels."""
+        import numpy as np
+        f = self._hubble()
+        # four pixels wide: a (1, 3) band would read as a vec3 in the numpy bake
+        nb = np.array([[[0.0, 0.03, 0.02], [0.0, 0.03, 0.02], [0.0, 0.03, 0.02], [0.0, 0.0, 0.02]]],
+                      dtype=np.float32)
+        stars = np.zeros_like(nb)
+        from finishes.seeding import seed_table
+        seeded = f.seeds(seed_table(nb))
+        assert (seeded["absent_r"], seeded["absent_g"], seeded["absent_b"]) == (1.0, 0.0, 0.0)
+        flags = {k: seeded[k] for k in ("absent_r", "absent_g", "absent_b")}
+        out = f.bake([nb, stars], {**flags, "trim_ragged": 1.0})[0]
+        assert out[:3].max(axis=1).min() > 0, "the H+O picture must render without S"
+        assert np.all(out[3] == 0), "a pixel missing H is still ragged"
+        black = f.bake([nb, stars], {"trim_ragged": 1.0})[0]
+        assert np.all(black == 0), "unseeded, the zero band reads as no coverage everywhere"
 
     def test_toggle_off_restores_the_ragged_pixels(self):
         import numpy as np
