@@ -49,16 +49,27 @@ _EIGHT = np.ones((3, 3), bool)
 def repair_nodata(image: np.ndarray) -> tuple[np.ndarray, np.ndarray, dict]:
     """`(repaired, nodata, report)` for a 2-D master.
 
-    `repaired` is `image` with every invalid pixel (NaN, inf or exact zero)
-    filled from its neighbours, except the pixels of edge-touching regions at
-    least NODATA_MIN_PX big and NODATA_MIN_SIDE thick, which `nodata` marks and
-    `repaired` holds at exact zero. `image` is left as it was. Raises when more
-    than REFUSE_FRACTION of the frame would have to be invented."""
+    `repaired` is `image` with every invalid pixel (NaN, inf, exact zero, or
+    below zero) filled from its neighbours, except the pixels of edge-touching
+    regions at least NODATA_MIN_PX big and NODATA_MIN_SIDE thick, which
+    `nodata` marks and `repaired` holds at exact zero. `image` is left as it
+    was. Raises when more than REFUSE_FRACTION of the frame would have to be
+    invented.
+
+    A linear master has no negative flux, and a normalised one has its
+    darkest pixel pinned at 0, so a value below zero is a defect: a cold
+    pixel, a mote over-subtracted, or a near-zero value that quantised
+    compression dithered under. GraXpert's loader min-max rescales the whole
+    image when one pixel sits below 0 (2026-12-09), which is one more reason
+    none may reach it."""
     img = np.asarray(image)
     assert img.ndim == 2, img.shape
     finite = np.isfinite(img)
-    invalid = ~finite | (img == 0)
+    with np.errstate(invalid="ignore"):
+        negative = img < 0
+    invalid = ~finite | (img == 0) | negative
     report = {"nonfinite_px": int((~finite).sum()), "zero_px": int((img == 0).sum()),
+              "negative_px": int(negative.sum()),
               "repaired_px": 0, "repaired_regions": 0, "largest_repaired_px": 0,
               "nodata_px": 0, "nodata_regions": 0}
     if not invalid.any():
@@ -96,32 +107,6 @@ def repair_nodata(image: np.ndarray) -> tuple[np.ndarray, np.ndarray, dict]:
                       largest_repaired_px=int(sizes.max()))
     report.update(nodata_px=int(nodata.sum()), nodata_regions=len(nodata_labels))
     return repaired, nodata, report
-
-
-def clamp_below_zero(image: np.ndarray, noise: float) -> tuple[np.ndarray, dict]:
-    """`(clamped, report)`: `image` with its sub-zero pixels held at 0.
-
-    A normalised master has no value below 0 — Siril pins its darkest pixel
-    there — but quantised compression dithers every stored value by up to
-    half a quantisation step (a quarter of the tile's noise at q=4), so that
-    pixel comes back a hair under. GraXpert's loader min-max rescales the
-    WHOLE image when a single pixel sits below 0 (2026-12-09: 270 masters
-    shipped with their gain multiplied away), so the dither is clamped off
-    here. Only dither may be clamped: an excursion beyond `noise` is a master
-    with real negative values, and that is refused, not hidden. Values above
-    1 are legitimate (a saturated core after flat and gain corrections) and
-    are the hand-off's business, which scales them under 1 and back."""
-    img = np.asarray(image)
-    low = img < 0
-    excursion = float(-img[low].min(initial=0.0))
-    report = {"clamped_low_px": int(low.sum()), "clamp_excursion": excursion,
-              "clamp_tolerance": float(noise)}
-    if excursion > noise:
-        raise ValueError(
-            f"{int(low.sum())} pixels below 0, the farthest {excursion:.3g} under against a noise "
-            f"of {noise:.3g}; that is not compression dither but a master with negative values "
-            f"— refusing to clamp it")
-    return (np.where(low, 0.0, img).astype(img.dtype, copy=False) if low.any() else img), report
 
 
 def _is_nodata(lab: np.ndarray, label: int, box: tuple) -> bool:

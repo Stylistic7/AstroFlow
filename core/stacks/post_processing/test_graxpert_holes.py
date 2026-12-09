@@ -81,10 +81,8 @@ def test_defects_are_repaired_and_the_corner_stays_no_data(tmp_path, monkeypatch
     for y, x in ((70, 90), (30, 40), (0, 50), (0, 51), (0, 52)):
         assert abs(result[y, x] - 0.005) < 0.004                # repaired pixels sit at the pedestal's sky
     assert produced.sections[REPAIR_SECTION] == {
-        "nonfinite_px": 4, "zero_px": int(corner.sum()) + 1, "repaired_px": 5, "repaired_regions": 3,
-        "largest_repaired_px": 3, "nodata_px": int(corner.sum()), "nodata_regions": 1,
-        "clamped_low_px": 0, "clamp_excursion": 0.0,
-        "clamp_tolerance": produced.sections[REPAIR_SECTION]["clamp_tolerance"]}
+        "nonfinite_px": 4, "zero_px": int(corner.sum()) + 1, "negative_px": 0, "repaired_px": 5,
+        "repaired_regions": 3, "largest_repaired_px": 3, "nodata_px": int(corner.sum()), "nodata_regions": 1}
     assert warned == []
 
 
@@ -98,29 +96,34 @@ def test_a_large_repair_raises_a_concern(tmp_path, monkeypatch):
     assert produced.sections[REPAIR_SECTION]["repaired_px"] == 100
 
 
-def test_compression_dither_is_clamped_before_graxpert_sees_it(tmp_path, monkeypatch):
-    """The darkest pixel a quantised write left a hair below 0 is held at 0,
-    and a core above 1 — dither or a real value — reaches GraXpert scaled
-    under 1: its loader rescales the whole image on one such pixel (2026-12-09)."""
+def test_pixels_below_zero_are_repaired_and_a_core_above_one_reaches_graxpert_scaled(tmp_path, monkeypatch):
+    """A cold pixel at -0.01, a near-zero value dithered under by compression,
+    and a saturated core a flat gain lifted to 1.19: the negatives are filled
+    from their neighbours like any pixel without a value, the core is real and
+    reaches GraXpert scaled under 1 — its loader rescales the whole image on
+    one pixel outside [0, 1] (2026-12-09)."""
     pixels = _sky()
-    pixels[10, 10] = -2e-5
+    pixels[10, 10] = -0.0108
     pixels[11, 10] = -5e-6
-    pixels[60:62, 60:62] = 1.19          # a saturated core after a flat gain
+    pixels[60:62, 60:62] = 1.19
     produced, result, warned, seen = _calibrate(tmp_path, monkeypatch, pixels)
     assert seen["min"] >= 0.0 and seen["max"] <= 1.0
     rep = produced.sections[REPAIR_SECTION]
-    assert rep["clamped_low_px"] == 2
-    assert abs(rep["clamp_excursion"] - 2e-5) < 1e-6 and rep["clamp_tolerance"] > 2e-5
+    assert (rep["negative_px"], rep["repaired_px"]) == (2, 2)
+    for y, x in ((10, 10), (11, 10)):
+        assert abs(result[y, x] - 0.005) < 0.004                 # repaired pixels sit at the pedestal's sky
     assert abs((result[60, 60] - np.median(result)) - (1.19 - 0.01)) < 0.02   # scaled back, gain 1
     assert produced.sections["spfc_calibration"]["handoff"] == graxpert_stack.GRAXPERT_HANDOFF
-    assert np.isfinite(result).all() and warned == []
+    assert warned == []
 
 
-def test_a_master_with_negative_values_is_refused_not_clamped(tmp_path, monkeypatch):
+def test_a_negative_region_is_a_repair_with_a_concern_not_a_refusal(tmp_path, monkeypatch):
     pixels = _sky()
-    pixels[40:50, 40:50] = -0.02          # twenty sigma below zero: not dither
-    with pytest.raises(ValueError, match="not compression dither"):
-        _calibrate(tmp_path, monkeypatch, pixels)
+    pixels[40:50, 40:50] = -0.02
+    produced, result, warned, _ = _calibrate(tmp_path, monkeypatch, pixels)
+    assert not (result < 0).any()
+    assert [w[0] for w in warned] == ["Repaired pixels"]
+    assert produced.sections[REPAIR_SECTION]["negative_px"] == 100
 
 
 def test_a_gain_above_one_reaches_graxpert_inside_the_unit_interval(tmp_path, monkeypatch):

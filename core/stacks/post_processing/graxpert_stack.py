@@ -190,7 +190,7 @@ def calibrate_master(
 
     from file_io.generic import read_image
     from photometry.harvest import spfc_scale
-    from stacks.post_processing.repair import CONCERN_PX, REPAIR_SECTION, clamp_below_zero, repair_nodata
+    from stacks.post_processing.repair import CONCERN_PX, REPAIR_SECTION, repair_nodata
 
     image = np.asarray(read_image(Path(master.filename))).astype(np.float32)
     if image.ndim == 3:
@@ -207,19 +207,15 @@ def calibrate_master(
             f"{Path(master.filename).name} peaks at {peak:.6g}, not within 0-1; read as 16-bit "
             "counts (divided by 65535) before flux calibration.", peak=peak)
         image = image / np.float32(65535)
-    # Pixels with no value — NaN, or the exact zero Siril's output
-    # normalisation leaves on the darkest pixel of every stack — are filled
-    # from their neighbours now, before any star is measured; the rotated-in
-    # corners of a registered frame stay no data (zero) and are kept out of
-    # GraXpert's sight below.
+    # Pixels with no value — NaN, the exact zero Siril's output normalisation
+    # leaves on the darkest pixel of every stack, or a value below zero — are
+    # filled from their neighbours now, before any star is measured; the
+    # rotated-in corners of a registered frame stay no data (zero) and are
+    # kept out of GraXpert's sight below. Pixels above 1 are real and stay:
+    # the hand-off scales them under.
     image, nodata, repair = repair_nodata(image)
     if repair["repaired_px"]:
         log.info("no-data pixels repaired", subject=subject, **repair)
-    # Compression dither leaves the pinned darkest pixel a hair below 0; held
-    # back to 0, the only edit this step makes to a pixel that carries a value.
-    # Pixels above 1 are real and stay: the hand-off below scales them under.
-    image, clamped = clamp_below_zero(image, _crop_noise(image))
-    repair.update(clamped)
     if repair["repaired_px"] > CONCERN_PX:
         import concerns
         concerns.warn(

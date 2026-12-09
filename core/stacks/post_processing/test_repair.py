@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from stacks.post_processing.repair import (
-    NODATA_MIN_PX, REFUSE_FRACTION, clamp_below_zero, repair_nodata,
+    NODATA_MIN_PX, REFUSE_FRACTION, repair_nodata,
 )
 
 
@@ -25,8 +25,8 @@ def test_a_clean_master_passes_through_untouched():
     img = _sky()
     out, nodata, report = repair_nodata(img)
     assert np.array_equal(out, img) and not nodata.any()
-    assert report == {"nonfinite_px": 0, "zero_px": 0, "repaired_px": 0, "repaired_regions": 0,
-                      "largest_repaired_px": 0, "nodata_px": 0, "nodata_regions": 0}
+    assert report == {"nonfinite_px": 0, "zero_px": 0, "negative_px": 0, "repaired_px": 0,
+                      "repaired_regions": 0, "largest_repaired_px": 0, "nodata_px": 0, "nodata_regions": 0}
 
 
 def test_a_lone_zero_and_a_nan_are_filled_from_their_neighbours():
@@ -85,25 +85,11 @@ def test_a_master_that_is_mostly_holes_is_refused():
         repair_nodata(img)
 
 
-def test_dither_below_zero_is_clamped_and_counted():
+def test_pixels_below_zero_are_filled_like_zeros():
     img = _sky()
-    img[0, 0], img[1, 1], img[5, 5] = -3e-5, -1e-6, 1.19
-    out, report = clamp_below_zero(img, noise=1e-3)
-    assert out.min() == 0.0 and out[5, 5] == np.float32(1.19)            # above 1 is not this step's business
-    assert np.array_equal(out[2:, 2:], img[2:, 2:])                      # untouched elsewhere
-    assert report == {"clamped_low_px": 2, "clamp_excursion": pytest.approx(3e-5, rel=1e-3),
-                      "clamp_tolerance": 1e-3}
-
-
-def test_a_master_with_nothing_below_zero_is_returned_as_is():
-    img = _sky()
-    out, report = clamp_below_zero(img, noise=1e-3)
-    assert out is img
-    assert report == {"clamped_low_px": 0, "clamp_excursion": 0.0, "clamp_tolerance": 1e-3}
-
-
-def test_an_excursion_beyond_the_noise_is_refused():
-    img = _sky()
-    img[10, 10] = -0.01
-    with pytest.raises(ValueError, match="not compression dither"):
-        clamp_below_zero(img, noise=1e-3)
+    img[0, 0], img[4, 4], img[9, 9] = -3e-5, -0.02, 1.19
+    out, nodata, report = repair_nodata(img)
+    assert out.min() > 0 and out[9, 9] == np.float32(1.19)           # above 1 is a value
+    assert not nodata.any()
+    assert (report["negative_px"], report["repaired_px"], report["repaired_regions"]) == (2, 2, 2)
+    assert abs(out[4, 4] - 0.01) < 0.005                              # the neighbours' sky
