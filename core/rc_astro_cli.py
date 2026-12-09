@@ -58,11 +58,14 @@ TIMEOUT_S = 1800.0
 # What the wrapper does to an image before rc-astro sees it. In the rc-astro
 # nodes' cache keys (the `_*_narrow` hooks in mosaics/color/post_process.py),
 # because this module is a helper whose body is outside every key, and a
-# product made under another treatment must never be served: "native" is the
-# image at its own size, untouched (a format conversion aside). Until
-# 2026-11-17 it was padded to a 512 ladder ("reflect" from 11-13; zeros, and
-# unkeyed, before that) for a per-shape model cache rc-astro never had.
-INPUT = "native"
+# product made under another treatment must never be served. "tiff": the image
+# at its own size, untouched, handed over as a stripped TIFF whatever its
+# format — rc-astro reads a FITS bottom-up and writes its product top-down,
+# which turned every panel over for a day when the linear stage went to FITS
+# (2026-12-08). Before that "native" (the file itself, 11-17 to 12-08), and
+# until 2026-11-17 a padding to a 512 ladder ("reflect" from 11-13; zeros,
+# and unkeyed, before that) for a per-shape model cache rc-astro never had.
+INPUT = "tiff"
 
 
 def _run(subcommand_args: list[str], timeout: float | None) -> None:
@@ -105,16 +108,17 @@ def _portable(image: Path, td: Path) -> Path:
     """`image` as rc-astro reads it: the file itself, or a copy in rc-astro's
     scratch it can read — stripped and uncompressed for a tiled or zstd TIFF
     (its TIFF reader takes stripped none/deflate/LZW only, and AstroFlow
-    writes zstd), a plain primary HDU for a tile-compressed FITS (it reads no
-    other). The copy keeps the input's stem (products are named after it), in
-    a subdirectory `_locate` never globs. The pixels and the grid are the
-    input's own (see `INPUT`)."""
-    from file_io.fits_file_io import is_compressed, plain_copy
-    from file_io.planar import needs_planar, write_planar
-    if image.suffix.lower() in (".fits", ".fit") and is_compressed(image):
-        copy = td / "input" / f"{image.stem}.fits"
+    writes zstd), and a stripped TIFF for ANY FITS: rc-astro reads a FITS
+    bottom-up and writes its product top-down, against every other reader of
+    the file (`file_io.planar.write_planar_from_fits`). The copy keeps the
+    input's stem (products are named after it), in a subdirectory `_locate`
+    never globs. The pixels and the grid are the input's own (see `INPUT`)."""
+    from file_io.planar import needs_planar, write_planar, write_planar_from_fits
+    if image.suffix.lower() in (".fits", ".fit"):
+        copy = td / "input" / f"{image.stem}.tiff"
         copy.parent.mkdir()
-        return plain_copy(image, copy)
+        write_planar_from_fits(image, copy)
+        return copy
     if not needs_planar(image):
         return image
     copy = td / "input" / f"{image.stem}.tiff"

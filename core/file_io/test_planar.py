@@ -149,19 +149,32 @@ def test_pixinsight_recipe_opens_portable_copies_with_unchanged_view_ids(tmp_pat
     assert f'ImageWindow.open("{copy}")' in js and view_id_for(src) in js
 
 
-def test_rc_astro_gets_a_plain_copy_of_a_compressed_fits(tmp_path):
-    from astropy.io import fits as pyfits
-
-    from file_io.fits_file_io import write_fits_image
+def test_rc_astro_gets_a_tiff_in_array_order_for_any_fits(tmp_path):
+    """rc-astro reads a FITS bottom-up and writes top-down; a TIFF goes through
+    it unturned. So a FITS, plain or compressed, becomes a stripped TIFF whose
+    rows are the array's rows."""
+    from file_io.fits_file_io import read_fits_image, write_fits_image
     from rc_astro_cli import _portable
-    src, td = tmp_path / "chan.fits", tmp_path / "td"
+    td = tmp_path / "td"
     td.mkdir()
-    pixels = np.random.default_rng(5).random((30, 50), np.float32)
-    write_fits_image(src, pixels, {"FILTER": "O"})
-    copy = _portable(src, td)
-    assert copy.stem == src.stem and copy.parent == td / "input"
-    with pyfits.open(copy) as hdul:
-        assert len(hdul) == 1 and np.allclose(hdul[0].data, pixels, atol=0.05) and hdul[0].header["FILTER"] == "O"
-    plain = tmp_path / "plain.fits"
-    write_fits_image(plain, pixels, compress=False)
-    assert _portable(plain, td) == plain
+    ramp = 0.005 + 0.004 * np.arange(30, dtype=np.float32)[:, None] / 30 + np.zeros((30, 50), np.float32)
+    for name, compress in (("chan.fits", True), ("plain.fits", False)):
+        src = tmp_path / name
+        write_fits_image(src, ramp, {"FILTER": "O"}, compress=compress)
+        copy = _portable(src, td)
+        assert copy.suffix == ".tiff" and copy.stem == src.stem and copy.parent == td / "input" and not needs_planar(copy)
+        got = pyvips.Image.tiffload(str(copy)).numpy().astype(np.float32).squeeze()
+        assert got.shape == (30, 50) and np.array_equal(got, read_fits_image(src))
+        assert got[0].mean() < got[-1].mean()           # the array's row 0 is the TIFF's row 0
+        copy.unlink(); copy.parent.rmdir()
+
+
+def test_pixinsight_gets_xisf_for_any_fits(tmp_path):
+    from file_io.fits_file_io import read_fits_image, write_fits_image
+    from file_io.generic import read_image
+    from pix.recipe import _pi_readable
+    src = tmp_path / "m.fits"
+    write_fits_image(src, np.random.default_rng(7).random((20, 30), np.float32), {"FILTER": "H"})
+    copy = _pi_readable(src, tmp_path / "input0")
+    assert copy.suffix == ".xisf" and copy.stem == "m"
+    assert np.array_equal(np.asarray(read_image(copy), np.float32).squeeze(), read_fits_image(src))

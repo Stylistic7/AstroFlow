@@ -94,6 +94,27 @@ def write_planar(source: "str | Path", dest: "str | Path") -> None:
     if desc:
         out.set_type(pyvips.GValue.gstr_type, "image-description", desc)
 
+    _save_stripped(out, dest)
+
+
+def write_planar_from_fits(source: "str | Path", dest: "str | Path") -> None:
+    """`source`, a FITS plain or tile-compressed, as a stripped uncompressed
+    TIFF at `dest` in the array's own row order. rc-astro reads a FITS
+    bottom-up and writes its product top-down (2026-12-08: a ramp through
+    BXT and SXT came back inverted, and so did a day of panels), while a
+    TIFF goes through it unturned, so this is what it is handed."""
+    import numpy as np
+    import pyvips
+
+    from file_io.fits_file_io import read_fits_image
+    a = np.ascontiguousarray(np.squeeze(read_fits_image(source)).astype(np.float32))
+    assert a.ndim == 2, f"{source}: one plane expected, got {a.shape}"
+    _save_stripped(pyvips.Image.new_from_memory(a.tobytes(), a.shape[1], a.shape[0], 1, "float"), Path(dest))
+
+
+def _save_stripped(out, dest: Path) -> None:
+    """Save `out` at `dest` stripped and uncompressed, staged then renamed."""
+    import os
     staging = dest.with_suffix(f".{os.getpid()}.staging")
     try:
         # tile=False is the whole point: PixInsight reads stripped TIFF only.
