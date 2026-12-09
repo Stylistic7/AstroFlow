@@ -11,7 +11,7 @@ import numpy as np
 from astropy.io import fits
 
 from file_io.master_integration import read_master_integration_seconds
-from stacks.stacking.siril import COMPRESS, STACK_OPTIONS, _calibration_script, _gather, _stack_script
+from stacks.stacking.siril import COMPRESS, PLAIN, STACK_OPTIONS, _calibration_script, _gather, _stack_script
 from stacks.types import StackIdDependency
 
 
@@ -47,6 +47,7 @@ def test_runs_calibrate_with_their_own_masters_then_stack_as_one_sequence():
     run1 = _Run({str(k): _Meta(_fits(lights / f"b{k}.fit")) for k in range(2)})       # no calibration
     stack = _Stack({"r0": run0, "r1": run1})
     script = _calibration_script(stack, {"d1": dark, "f1": flat}, tmp)
+    assert script.splitlines()[2] == PLAIN and COMPRESS not in script     # calibrated frames stay exact
     assert f"calibrate r0 -dark={tmp}/r0_dark.fit -flat={tmp}/r0_flat.fit -prefix=pp_" in script
     assert "calibrate r1" not in script and "link r1" not in script   # nothing to calibrate
     # (not a bare "r1": the temp dir's random name can contain it — a 2026-10-12 flake)
@@ -161,3 +162,13 @@ def test_a_run_in_a_mote_epoch_calibrates_with_its_flat_variant():
     assert f"calibrate r1 -dark={tmp}/r1_dark.fit -flat={tmp}/r1_flat.fit -prefix=pp_" in script
     assert (tmp / "r0_flat.fit").resolve() == variant.resolve()      # the epoch's variant
     assert (tmp / "r1_flat.fit").resolve() == flat.resolve()         # the plain scaled flat
+
+
+def test_every_script_starts_plain_and_compresses_only_the_master(tmp_path):
+    """Siril remembers `setcompress` between runs, so each script sets it
+    off first and on only for the stack: intermediates exact, master compressed."""
+    tmp = tmp_path / "t"
+    for script in (_stack_script(tmp / "all", tmp, 4.0), _stack_script(tmp / "all", tmp, 4.0, "flat")):
+        lines = script.splitlines()
+        assert lines[2] == PLAIN and lines.count(COMPRESS) == 1
+        assert lines[lines.index(COMPRESS) + 1].startswith("stack ")

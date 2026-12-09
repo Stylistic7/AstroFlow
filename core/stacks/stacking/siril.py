@@ -81,8 +81,11 @@ STACK_OPTIONS = "rej w 3 3 -norm=addscale -output_norm -weight=wfwhm"
 # The master is a quantised, Rice-coded FITS as every product is
 # (`file_io.fits_file_io`: step = noise/4, dithered, zeros exact), written by
 # Siril itself. Siril keeps the compression setting as a PREFERENCE between
-# runs, so every script states it in full, right before the stack, and the
-# file Siril then writes ends in `.fz`.
+# runs — the last script's choice is the next script's start — so every
+# script opens with PLAIN (calibrated and registered frames stay exact and
+# fast) and says COMPRESS in full right before the stack, whose file then
+# ends in `.fz`.
+PLAIN = "setcompress 0"
 COMPRESS = "setcompress 1 -type=rice 4"
 MASTER = "master.fit.fz"
 
@@ -118,7 +121,7 @@ def _calibration_script(stack: BaseStack, cal_by_id: dict[str, Path], tmp: Path,
     `"<flat id>:<model hash>"` for a run in that epoch, when the stack
     carries it; every other run takes the flat as scaled."""
     assert " " not in str(tmp), tmp
-    lines = ["requires 1.4.0", "setext fit", f"setcpu {SIRIL_THREADS}"]
+    lines = ["requires 1.4.0", "setext fit", PLAIN, f"setcpu {SIRIL_THREADS}"]
     for i, (run_hash, run) in enumerate(stack.contents.items()):
         cal = {}
         model = (model_of_run or {}).get(run_hash)
@@ -149,7 +152,7 @@ def _calibration_script(stack: BaseStack, cal_by_id: dict[str, Path], tmp: Path,
             link_or_copy(m.filename, run_dir / Path(m.filename).name)
         lines += [f"cd {run_dir}", f"link r{i} -out={tmp}/proc", f"cd {tmp}/proc",   # Siril names it r{i}_
                   f"calibrate r{i} {args} -prefix=pp_"]
-    return "\n".join(lines) + "\n" if len(lines) > 3 else None
+    return "\n".join(lines) + "\n" if len(lines) > 4 else None
 
 
 def _models_of_runs(stack: BaseStack, config: ProcessingConfig, models: list) -> dict[str, str]:
@@ -286,7 +289,7 @@ def _stack_script(all_dir: Path, tmp: Path, mem_gb: float, image_type: str = "li
     integrated as they lie, flats scaled to a common level, bias and darks
     left unnormalised (Siril's own master recipes)."""
     assert " " not in str(tmp), tmp
-    head = ["requires 1.4.0", "setext fit", f"setcpu {SIRIL_THREADS}", "set core.mem_mode=1",
+    head = ["requires 1.4.0", "setext fit", PLAIN, f"setcpu {SIRIL_THREADS}", "set core.mem_mode=1",
             f"set core.mem_amount={mem_gb:.1f}", f"cd {all_dir}"]
     if image_type != "light":
         norm = "-norm=mul" if image_type == "flat" else "-nonorm"
