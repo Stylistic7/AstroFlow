@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from stacks.post_processing.repair import (
-    NODATA_MIN_PX, REFUSE_FRACTION, clamp_to_unit, repair_nodata,
+    NODATA_MIN_PX, REFUSE_FRACTION, clamp_below_zero, repair_nodata,
 )
 
 
@@ -85,25 +85,25 @@ def test_a_master_that_is_mostly_holes_is_refused():
         repair_nodata(img)
 
 
-def test_dither_outside_the_unit_interval_is_clamped_and_counted():
+def test_dither_below_zero_is_clamped_and_counted():
     img = _sky()
-    img[0, 0], img[1, 1], img[5, 5] = -3e-5, -1e-6, 1.00002
-    out, report = clamp_to_unit(img, noise=1e-3)
-    assert out.min() == 0.0 and out.max() == 1.0
-    assert np.array_equal(out[2:, 2:][:3, :3], img[2:, 2:][:3, :3])      # untouched elsewhere
-    assert report == {"clamped_low_px": 2, "clamped_high_px": 1,
-                      "clamp_excursion": pytest.approx(3e-5, rel=1e-3), "clamp_tolerance": 1e-3}
+    img[0, 0], img[1, 1], img[5, 5] = -3e-5, -1e-6, 1.19
+    out, report = clamp_below_zero(img, noise=1e-3)
+    assert out.min() == 0.0 and out[5, 5] == np.float32(1.19)            # above 1 is not this step's business
+    assert np.array_equal(out[2:, 2:], img[2:, 2:])                      # untouched elsewhere
+    assert report == {"clamped_low_px": 2, "clamp_excursion": pytest.approx(3e-5, rel=1e-3),
+                      "clamp_tolerance": 1e-3}
 
 
-def test_a_master_inside_the_interval_is_returned_as_is():
+def test_a_master_with_nothing_below_zero_is_returned_as_is():
     img = _sky()
-    out, report = clamp_to_unit(img, noise=1e-3)
+    out, report = clamp_below_zero(img, noise=1e-3)
     assert out is img
-    assert (report["clamped_low_px"], report["clamped_high_px"], report["clamp_excursion"]) == (0, 0, 0.0)
+    assert report == {"clamped_low_px": 0, "clamp_excursion": 0.0, "clamp_tolerance": 1e-3}
 
 
 def test_an_excursion_beyond_the_noise_is_refused():
     img = _sky()
     img[10, 10] = -0.01
     with pytest.raises(ValueError, match="not compression dither"):
-        clamp_to_unit(img, noise=1e-3)
+        clamp_below_zero(img, noise=1e-3)

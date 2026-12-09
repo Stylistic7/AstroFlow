@@ -190,7 +190,7 @@ def calibrate_master(
 
     from file_io.generic import read_image
     from photometry.harvest import spfc_scale
-    from stacks.post_processing.repair import CONCERN_PX, REPAIR_SECTION, clamp_to_unit, repair_nodata
+    from stacks.post_processing.repair import CONCERN_PX, REPAIR_SECTION, clamp_below_zero, repair_nodata
 
     image = np.asarray(read_image(Path(master.filename))).astype(np.float32)
     if image.ndim == 3:
@@ -215,10 +215,10 @@ def calibrate_master(
     image, nodata, repair = repair_nodata(image)
     if repair["repaired_px"]:
         log.info("no-data pixels repaired", subject=subject, **repair)
-    # Compression dither leaves the pinned darkest pixel a hair below 0 and a
-    # saturated core a hair above 1; held back to the master's declared
-    # interval, the only edit this step makes to a pixel that carries a value.
-    image, clamped = clamp_to_unit(image, _crop_noise(image))
+    # Compression dither leaves the pinned darkest pixel a hair below 0; held
+    # back to 0, the only edit this step makes to a pixel that carries a value.
+    # Pixels above 1 are real and stay: the hand-off below scales them under.
+    image, clamped = clamp_below_zero(image, _crop_noise(image))
     repair.update(clamped)
     if repair["repaired_px"] > CONCERN_PX:
         import concerns
@@ -287,9 +287,10 @@ def calibrate_master(
             for_graxpert = gain_true
             if nodata.any():
                 for_graxpert = np.where(nodata, np.median(gain_true[~nodata]), gain_true)
-            # A gain above 1 lifts a saturated core past 1; GraXpert sees the
-            # image scaled back into [0, 1] and its result is scaled up again —
-            # exact, the correction being a subtraction.
+            # A saturated core, or any master pixel a flat or gain correction
+            # lifted past 1, would make GraXpert rescale the whole image: it is
+            # handed the image scaled into [0, 1] and its result is scaled up
+            # again — exact, the correction being a subtraction.
             gx_scale = max(1.0, float(np.nanmax(for_graxpert)))
             if gx_scale > 1.0:
                 for_graxpert = for_graxpert / np.float32(gx_scale)

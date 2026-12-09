@@ -98,29 +98,30 @@ def repair_nodata(image: np.ndarray) -> tuple[np.ndarray, np.ndarray, dict]:
     return repaired, nodata, report
 
 
-def clamp_to_unit(image: np.ndarray, noise: float) -> tuple[np.ndarray, dict]:
-    """`(clamped, report)`: `image` held to [0, 1], the interval a normalised
-    master is declared to occupy.
+def clamp_below_zero(image: np.ndarray, noise: float) -> tuple[np.ndarray, dict]:
+    """`(clamped, report)`: `image` with its sub-zero pixels held at 0.
 
-    Quantised compression dithers every stored value by up to half a
-    quantisation step (a quarter of the tile's noise at q=4), so the darkest
-    pixel Siril pinned at 0 and a saturated core pinned at 1 come back a hair
-    outside the interval. GraXpert's loader min-max rescales the WHOLE image
-    when a single pixel sits outside [0, 1] (2026-12-09: 270 masters shipped
-    with their gain multiplied away), so the dither is clamped off here. Only
-    dither may be clamped: an excursion beyond `noise` is a master with real
-    negative or over-range values, and that is refused, not hidden."""
+    A normalised master has no value below 0 — Siril pins its darkest pixel
+    there — but quantised compression dithers every stored value by up to
+    half a quantisation step (a quarter of the tile's noise at q=4), so that
+    pixel comes back a hair under. GraXpert's loader min-max rescales the
+    WHOLE image when a single pixel sits below 0 (2026-12-09: 270 masters
+    shipped with their gain multiplied away), so the dither is clamped off
+    here. Only dither may be clamped: an excursion beyond `noise` is a master
+    with real negative values, and that is refused, not hidden. Values above
+    1 are legitimate (a saturated core after flat and gain corrections) and
+    are the hand-off's business, which scales them under 1 and back."""
     img = np.asarray(image)
-    low, high = img < 0, img > 1
-    excursion = float(max(-img[low].min(initial=0.0), img[high].max(initial=1.0) - 1.0))
-    report = {"clamped_low_px": int(low.sum()), "clamped_high_px": int(high.sum()),
-              "clamp_excursion": excursion, "clamp_tolerance": float(noise)}
+    low = img < 0
+    excursion = float(-img[low].min(initial=0.0))
+    report = {"clamped_low_px": int(low.sum()), "clamp_excursion": excursion,
+              "clamp_tolerance": float(noise)}
     if excursion > noise:
         raise ValueError(
-            f"{int(low.sum())} pixels below 0 and {int(high.sum())} above 1, the farthest "
-            f"{excursion:.3g} outside [0, 1] against a noise of {noise:.3g}; that is not "
-            f"compression dither but a master outside its declared range — refusing to clamp it")
-    return (np.clip(img, 0.0, 1.0) if low.any() or high.any() else img), report
+            f"{int(low.sum())} pixels below 0, the farthest {excursion:.3g} under against a noise "
+            f"of {noise:.3g}; that is not compression dither but a master with negative values "
+            f"— refusing to clamp it")
+    return (np.where(low, 0.0, img).astype(img.dtype, copy=False) if low.any() else img), report
 
 
 def _is_nodata(lab: np.ndarray, label: int, box: tuple) -> bool:
