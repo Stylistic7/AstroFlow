@@ -69,12 +69,29 @@ def read_fits_header(filename: Path | str, debug: bool = False) -> dict:
     return header
 
 
+def scaled_dtype(header) -> np.dtype:
+    """The dtype the pixels have once BZERO and BSCALE are applied, as astropy
+    applies them: a camera's BITPIX 16 with BZERO 32768 is unsigned 16-bit,
+    any other offset or scale makes a float, and no scaling leaves the raw
+    type. The raw type alone called every camera frame signed, and signed
+    frames are not fingerprinted for their hot pixels (2026-12-08)."""
+    bitpix = int(header["BITPIX"])
+    bzero, bscale = header.get("BZERO", 0), header.get("BSCALE", 1)
+    if bitpix < 0 or (bzero == 0 and bscale == 1):
+        return np.dtype(BITPIX2DTYPE[bitpix])
+    if bscale == 1:
+        if bitpix == 8 and bzero == -128:
+            return np.dtype(np.int8)
+        if bitpix in (16, 32, 64) and bzero == 1 << (bitpix - 1):
+            return np.dtype(f"uint{bitpix}")
+    return np.dtype(np.float64 if bitpix > 16 else np.float32)
+
+
 def read_fits_image_geometry(filename: Path) -> ImageGeometry:
     """From the headers alone: no pixel is read or decompressed."""
     with pyfits.open(filename, memmap=False, lazy_load_hdus=True) as hdul:
         hdu = image_hdu(hdul)
-        return ImageGeometry.from_shape_and_dtype(
-            tuple(hdu.shape), np.dtype(BITPIX2DTYPE[int(hdu.header["BITPIX"])]))
+        return ImageGeometry.from_shape_and_dtype(tuple(hdu.shape), scaled_dtype(hdu.header))
 
 
 def read_fits_image(filename: Path | str) -> np.ndarray:

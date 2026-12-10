@@ -72,6 +72,34 @@ def test_geometry_comes_from_the_header_alone(tmp_path, monkeypatch):
     monkeypatch.setattr(fits.CompImageHDU, "data", property(lambda self: pytest.fail("decompressed")))
     g = ff.read_fits_image_geometry(out)
     assert (g.width_pixels, g.height_pixels) == (97, 150)
+    assert g.dtype == np.float32
+
+
+def test_a_camera_frame_is_unsigned_sixteen_bit_from_the_header_alone(tmp_path, monkeypatch):
+    # A camera writes BITPIX 16 with BZERO 32768; the hot-pixel fingerprint
+    # wants exactly that unsigned type, and the header alone must say so.
+    out = tmp_path / "raw.fit"
+    fits.PrimaryHDU(data=np.full((6, 4), 40000, np.uint16)).writeto(out)
+    assert fits.getheader(out)["BZERO"] == 32768
+    monkeypatch.setattr(fits.PrimaryHDU, "data", property(lambda self: pytest.fail("pixels read")))
+    g = ff.read_fits_image_geometry(out)
+    assert (g.width_pixels, g.height_pixels, g.dtype) == (4, 6, np.uint16)
+
+
+@pytest.mark.parametrize("cards, dtype", [
+    ({"BITPIX": 16}, np.int16),
+    ({"BITPIX": 16, "BZERO": 32768}, np.uint16),
+    ({"BITPIX": 16, "BZERO": 32768, "BSCALE": 1.0}, np.uint16),
+    ({"BITPIX": 8, "BZERO": -128}, np.int8),
+    ({"BITPIX": 32, "BZERO": 2147483648}, np.uint32),
+    ({"BITPIX": 16, "BZERO": 100}, np.float32),
+    ({"BITPIX": 16, "BSCALE": 0.5}, np.float32),
+    ({"BITPIX": 32, "BSCALE": 2}, np.float64),
+    ({"BITPIX": -32, "BZERO": 1.5}, np.float32),
+    ({"BITPIX": -64}, np.float64),
+])
+def test_the_scaled_dtype_follows_the_fits_unsigned_convention(cards, dtype):
+    assert ff.scaled_dtype(cards) == np.dtype(dtype)
 
 
 def test_header_updates_land_in_the_image_header_and_keep_the_pixels(tmp_path):
