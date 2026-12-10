@@ -45,14 +45,17 @@ def _run(rid, folder, when=NIGHT, image_type="light"):
     )
 
 
-def _stack(sid, run, image_type):
+BODY = "body-a"
+
+
+def _stack(sid, run, image_type, body=BODY):
     return CalibrationStack(
         content_hash=sid, stable_hash=StackHash(sid), image_type=image_type,
         camera="cam", filter="H", mean_temperature=run.mean_temperature,
         exposure=run.exposure, integration=run.integration,
         oldest_date=run.oldest_date, newest_date=run.newest_date,
         state=frozendict(), contents=RunsDict({str(run.stable_hash): run}),
-        camera_id_hash=None, **SENSOR,
+        camera_id_hash=body, **SENSOR,
     )
 
 
@@ -61,13 +64,13 @@ def _flat(sid, folder, when):
     return _stack(sid, _run("r" + sid, folder, when, "flat"), "flat")
 
 
-def _sky_flat(sid, when):
+def _sky_flat(sid, when, body=BODY):
     return SkyFlatStack(
         content_hash=sid, stable_hash=StackHash(sid), image_type="flat",
         camera="cam", filter="H", mean_temperature=Celsius(-10.0),
         exposure=Seconds(300.0), integration=Seconds(0.0),
         oldest_date=when, newest_date=when, state=frozendict(),
-        contents=RunsDict(), camera_id_hash=None,
+        contents=RunsDict(), camera_id_hash=body,
         source_stack_id="src", member_files=("/a", "/b"), focal_length=1234.0,
         **SENSOR,
     )
@@ -78,9 +81,9 @@ def _no_concerns(monkeypatch):
     monkeypatch.setattr(concerns, "warn", lambda title, detail="", **f: None)
 
 
-def _default_flat(cal: dict) -> str:
+def _default_flat(cal: dict, body=BODY) -> str:
     run = _run("light", LIGHTS)
-    resolved = resolve_calibration(_stack("light", run, "light"), CalibrationStacksDict(cal), frozendict())
+    resolved = resolve_calibration(_stack("light", run, "light", body), CalibrationStacksDict(cal), frozendict())
     dep = resolved.contents["light"].dependencies["flat"]
     assert isinstance(dep, StackIdDependency)
     return dep.stack_id
@@ -120,3 +123,19 @@ def test_a_night_sky_flat_beats_the_flats_beside_the_lights():
         StackHash("beside"): _flat("beside", LIGHTS, NIGHT),
         StackHash("sky"): _sky_flat("sky", NIGHT - datetime.timedelta(days=100)),
     }) == "sky"
+
+
+def test_another_bodys_night_sky_flat_is_never_chosen():
+    # Its etalon is an interferogram of the other sensor's window: the flat
+    # beside the lights wins even though a night-sky flat is on offer.
+    assert _default_flat({
+        StackHash("beside"): _flat("beside", LIGHTS, NIGHT),
+        StackHash("sky"): _sky_flat("sky", NIGHT, body="body-b"),
+    }) == "beside"
+
+
+def test_a_stack_of_unknown_body_gets_no_night_sky_flat():
+    assert _default_flat({
+        StackHash("beside"): _flat("beside", LIGHTS, NIGHT),
+        StackHash("sky"): _sky_flat("sky", NIGHT),
+    }, body=None) == "beside"

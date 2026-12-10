@@ -291,28 +291,37 @@ def resolve_calibration(
         return min(cand, key=lambda c: c[1:])[2] if cand else None
 
     def _sky_flat_for(run: Run):
-        """The nearest NIGHT-SKY flat in time for this run's optical train.
+        """The nearest NIGHT-SKY flat in time for this run's optical train
+        and THIS camera body.
 
-        Matched exactly like any other flat — same sensor geometry, same
-        filter, same train, preferring the same camera — because that is
-        what it is. What sets it apart is its ILLUMINANT: lit by the night
-        sky's emission lines, it captures the sensor's etalon at the same
+        Matched like any other flat — same sensor geometry, same filter,
+        same train — and, unlike any other flat, REQUIRING the same camera
+        body by hot-pixel id. What sets it apart is its ILLUMINANT: lit by
+        the night sky's emission lines, it captures the etalon at the same
         spectral weighting the lights see it, which a panel or twilight flat
         (continuum) cannot. Hence its place at the TOP of the flat ladder.
+        That etalon is an interferogram of one sensor's own window, so
+        another body's night-sky flat is wrong by construction, where another
+        body's vignetting flat is a tolerable fallback: on 2026-12-05 the
+        first night-sky flat of one body displaced the other body's own flat
+        library on a 2024 pane and printed its arcs there. A stack whose
+        body is unknown gets none and takes the rest of the ladder.
 
         Nothing selects one that a user did not create: `cal_stacks` carries
         a night-sky flat only where a Stack was explicitly promoted."""
+        if cam_id is None:
+            return None
         run_focal = focal_length_of(run)
         cand = [
             (s.oldest_date, sid, s) for sid, s in cal_stacks.items()
             if getattr(s, "kind", None) == "sky"
+            and s.camera_id_hash == cam_id
             and s.filter == run.filter
             and sensor_of(s) == sensor_of(run)
             and same_optical_train(run_focal, getattr(s, "focal_length", None))
         ]
         if not cand:
             return None
-        cand = _prefer_same_camera(cand, cam_id, lambda c: c[2].camera_id_hash)
         mid = _midpoint_s(run.oldest_date, run.newest_date)
         return min(cand, key=lambda c: abs(
             _midpoint_s(c[2].oldest_date, c[2].newest_date) - mid))[1]
