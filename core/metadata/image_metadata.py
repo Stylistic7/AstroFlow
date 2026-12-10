@@ -174,6 +174,12 @@ def scatter_compute_image_metadata(*filenames_in: list[Path]) -> Graph:
                 "library sidecars missing — recomputing", dir=str(dir),
                 missing=len(missing_sidecar), listed=len(record.listing),
             )
+            # The op cache does not get to answer for these. The sidecar is
+            # the canonical store; a cache hit hands back the old record
+            # without rewriting it, and the sidecar-sourced library never
+            # sees the frame again (244 frames stayed invisible, 2026-12-09).
+            for rel in missing_sidecar:
+                compute_image_metadata.invalidate(root / rel)
         dir_nodes = {
             (compute_image_metadata, root / rel)
             for rel in (*added, *missing_sidecar)

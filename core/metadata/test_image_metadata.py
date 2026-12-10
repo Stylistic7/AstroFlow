@@ -218,3 +218,23 @@ def test_a_touched_file_never_loses_its_sidecar(test_context):
 
     assert sidecar.exists(), "the scatter DELETED a sidecar — never do this"
     assert sidecar.read_bytes() == before, "the sidecar was rewritten"
+
+
+def test_a_frame_whose_sidecar_is_gone_is_recomputed(test_context):
+    """The sidecar is the canonical store. A listed frame with no sidecar is
+    recomputed even though the op cache still holds its record: a hit there
+    hands back the old record without rewriting the sidecar, and under the
+    sidecar-sourced library the frame is gone for good. 244 frames whose
+    sidecars were removed so they would be rebuilt stayed invisible that
+    way (2026-12-09)."""
+    input_dir = context.input_dirs[0]
+    made = make_synthetic_frames(number=2, dest_dir=input_dir)
+    run_graph(compute_graph_fragment())          # sidecars written, cache warm
+
+    sidecar = sidecar_path_for(Path(made[0]))
+    assert sidecar.exists(), "precondition: the frame has a sidecar"
+    sidecar.unlink()
+
+    run_graph(compute_graph_fragment())
+    assert sidecar.exists(), "served from the op cache, never recomputed"
+    assert len(get_filenames_in_cache()) == 2
