@@ -180,6 +180,10 @@ def scatter_compute_image_metadata(*filenames_in: list[Path]) -> Graph:
             # sees the frame again (244 frames stayed invisible, 2026-12-09).
             for rel in missing_sidecar:
                 compute_image_metadata.invalidate(root / rel)
+            # Nor does the folder's piece: it is keyed on the listing, which
+            # names only the frames, and it was last built from the sidecars
+            # as they were. The rebuilt ones must be read.
+            build_dir_library.invalidate(record.dir, record.fingerprint, record.listing)
         dir_nodes = {
             (compute_image_metadata, root / rel)
             for rel in (*added, *missing_sidecar)

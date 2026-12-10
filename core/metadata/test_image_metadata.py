@@ -10,7 +10,10 @@ from testing import make_synthetic_frames
 from metadata.image_metadata import (
     scatter_compute_image_metadata,
     load_library_now,
+    compute_image_metadata,
+    build_dir_library,
 )
+from metadata.library_scan import load_record
 from metadata.classes import MetadataDict
 from file_io.sidecar import sidecar_path_for
 
@@ -234,6 +237,14 @@ def test_a_frame_whose_sidecar_is_gone_is_recomputed(test_context):
     sidecar = sidecar_path_for(Path(made[0]))
     assert sidecar.exists(), "precondition: the frame has a sidecar"
     sidecar.unlink()
+
+    # Building the scan graph drops both cache entries: the frame's record,
+    # and the folder's piece, which is keyed on a listing that names only
+    # the frames and was last built from the sidecars as they were.
+    ray.get(scatter_compute_image_metadata.remote())
+    assert compute_image_metadata.cached_value(Path(made[0]))[0] is False
+    record = load_record(input_dir)
+    assert build_dir_library.cached_value(record.dir, record.fingerprint, record.listing)[0] is False
 
     run_graph(compute_graph_fragment())
     assert sidecar.exists(), "served from the op cache, never recomputed"
