@@ -27,6 +27,7 @@ across stackers. Its frame count comes from Siril's own `STACKCNT`
 
 import inspect
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -311,12 +312,35 @@ def _stack_script(all_dir: Path, tmp: Path, mem_gb: float, image_type: str = "li
         f"stack r_light {STACK_OPTIONS} -out={tmp}/master", "close"]) + "\n"
 
 
+_CALIBRATE_LINE = re.compile(r"^calibrate(?:_single)? r(\d+)(?=[ _])")
+
+
+def _calibrated_frames_written(tmp: Path, script: str) -> None:
+    """Every run `script` calibrated must have left `proc/pp_r{i}_*.fit`.
+    `_gather` stacks a run's RAW subs when it finds none — right for a run
+    that has no masters, silent ruin for one that has: on 2026-12-08, with
+    Siril's remembered `setcompress` on, `calibrate` wrote `pp_*.fit.fz`,
+    the glob saw nothing, and 397 masters were integrated with no dark,
+    flat or night-sky flat. Fail here, naming what Siril did write."""
+    proc = tmp / "proc"
+    for line in script.splitlines():
+        m = _CALIBRATE_LINE.match(line)
+        if m is None:
+            continue
+        i = m.group(1)
+        if not any(proc.glob(f"pp_r{i}_*.fit")):
+            found = sorted(p.name for p in proc.glob(f"pp_r{i}_*"))
+            raise RuntimeError(f"Siril calibrated run {i} but wrote no pp_r{i}_*.fit in {proc}; "
+                               f"found {found or 'nothing'}")
+
+
 def _run_siril(tmp: Path, name: str, script: str) -> None:
     (tmp / name).write_text(script)
     r = subprocess.run([siril_cli(), "-d", str(tmp), "-s", str(tmp / name)],
                        capture_output=True, text=True, timeout=6 * 3600)
     if r.returncode != 0:
         raise RuntimeError(f"Siril {name} exited {r.returncode}.\n{r.stdout[-3000:]}\n{r.stderr[-1500:]}")
+    _calibrated_frames_written(tmp, script)
 
 
 def _memory_budget_gb() -> float:

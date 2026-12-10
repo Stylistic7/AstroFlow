@@ -8,10 +8,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+import pytest
 from astropy.io import fits
 
 from file_io.master_integration import read_master_integration_seconds
-from stacks.stacking.siril import COMPRESS, PLAIN, STACK_OPTIONS, _calibration_script, _gather, _stack_script
+from stacks.stacking.siril import (COMPRESS, PLAIN, STACK_OPTIONS, _calibrated_frames_written,
+                                   _calibration_script, _gather, _stack_script)
 from stacks.types import StackIdDependency
 
 
@@ -172,3 +174,20 @@ def test_every_script_starts_plain_and_compresses_only_the_master(tmp_path):
         lines = script.splitlines()
         assert lines[2] == PLAIN and lines.count(COMPRESS) == 1
         assert lines[lines.index(COMPRESS) + 1].startswith("stack ")
+
+
+def test_a_calibrated_run_whose_frames_siril_did_not_write_fails_loud(tmp_path):
+    """`_gather` stacks raw subs for a run with no calibrated frames: right
+    when the run has no masters, ruinous when Siril wrote them under another
+    name (2026-12-08: `pp_*.fit.fz`, from a remembered `setcompress`)."""
+    tmp = tmp_path
+    (tmp / "proc").mkdir()
+    script = (f"calibrate r0 -dark={tmp}/r0_dark.fit -prefix=pp_\n"
+              f"calibrate_single r1_00001.fit -flat={tmp}/r1_flat.fit -prefix=pp_\n")
+    _fits(tmp / "proc" / "pp_r0_00001.fit")
+    _fits(tmp / "proc" / "pp_r1_00001.fit.fz")
+    with pytest.raises(RuntimeError, match=r"run 1 .*pp_r1_00001\.fit\.fz"):
+        _calibrated_frames_written(tmp, script)
+    _fits(tmp / "proc" / "pp_r1_00001.fit")
+    _calibrated_frames_written(tmp, script)                                 # both runs accounted for
+    _calibrated_frames_written(tmp, _stack_script(tmp / "all", tmp, 4.0))   # a stack script names no run
