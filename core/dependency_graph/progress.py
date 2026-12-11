@@ -49,7 +49,7 @@ LABELS = {
     "stack_files_oss": "Stacking (NumPy)",
     "plate_solve_image": "Solving plates",
     "analyze_master": "Measuring masters",
-    "post_stack_calibrate": "Calibrating masters (Gaia gain, GraXpert, pedestal)",
+    "post_stack_calibrate": "Calibrating masters",
     "post_process_stack": "Post-processing masters in PixInsight",
     "post_process_stack_oss": "Post-processing masters (GraXpert)",
     # targets
