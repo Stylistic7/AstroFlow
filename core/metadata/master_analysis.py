@@ -130,7 +130,7 @@ def measure_master(img: np.ndarray, *, stable_hash: str, filter: str, integratio
     }
 
 
-@node(num_cpus=1, auto_memory=True, resources={"diskcache": 0.001})
+@node(num_cpus=1, auto_memory=True, resources={"diskcache": 0.001}, sidecar_section=SECTION)
 def analyze_master(master: ImageMetadata) -> dict:
     """Measure `master` and write the results into its sidecar."""
     from file_io.generic import read_image

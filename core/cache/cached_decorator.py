@@ -80,6 +80,31 @@ def _cached_path_missing(cached: Any) -> Optional[Path]:
     return cached if not cached.exists() else None
 
 
+def _cached_section_missing(cached: Any, bound: inspect.BoundArguments,
+                            section: str) -> Optional[Path]:
+    """If the sidecar section an op declared as its durable output is gone
+    from the file it belongs to, return that file; otherwise None.
+
+    The file is the result's own (`.filename`) when the result carries one,
+    else the first argument's: `plate_solve_image(image) -> ImageMetadata`
+    writes `image`'s sidecar and returns `image`; `analyze_master(master)
+    -> dict` writes `master`'s sidecar and returns the record.
+
+    `_cached_path_missing` cannot see this case. When a file is RE-MADE under
+    the same call (2026-12-10: 661 masters deleted and re-integrated, Siril
+    choosing other reference frames), its sidecar is fresh and every result
+    that lived only in that sidecar is gone from disk — yet the cache entry
+    still exists and the file still exists, so the hit served the plate
+    solution of the OLD pixels and 49 masters were refused downstream."""
+    from file_io.sidecar import get_section
+    for carrier in (cached, *bound.args, *bound.kwargs.values()):
+        inner = getattr(carrier, "filename", None)
+        if isinstance(inner, (Path, str)) and inner:
+            path = Path(inner)
+            return path if get_section(path, section) is None else None
+    return None
+
+
 class MissingInjectedValueError(Exception):
     pass
 
@@ -274,8 +299,13 @@ def make_cached_decorator(
         ray_opts: dict,
         identity_root: bool = False,
         declares_identity: bool = False,
+        sidecar_section: Optional[str] = None,
     ) -> Callable:
         """Wrap `func` with caching keyed by `canonical_call_hash(args)`.
+
+        `sidecar_section`: the op's result lives in this section of a file's
+        sidecar; a hit is valid only while the section is there (see
+        `_cached_section_missing`).
 
         `identity_root`: the op's result IS an identity — its content hash
         names the data it identifies (a run's frame membership) and must not
@@ -312,6 +342,14 @@ def make_cached_decorator(
                     f"longer on disk, treating as miss"
                 )
                 return key, call_hash, False, None
+            if sidecar_section is not None:
+                gone = _cached_section_missing(cached, bound, sidecar_section)
+                if gone is not None:
+                    debug_print(
+                        f"cache hit on stale entry: {key} -> {gone} carries no "
+                        f"{sidecar_section!r} section, treating as miss"
+                    )
+                    return key, call_hash, False, None
             # The pure-Merkle stamp on a HIT too: the key IS the call hash, so
             # whatever sits under it is that call's result and carries that
             # identity by definition. Entries stored before the stamp covered
@@ -593,12 +631,14 @@ def make_cached_decorator(
         """
 
         def remote(self, func=None, *, canonical_call_hash=None, cache_key_narrow=None,
-                   identity_root=False, declares_identity=False, **ray_opts):
+                   identity_root=False, declares_identity=False, sidecar_section=None,
+                   **ray_opts):
             def go(f):
                 cch = canonical_call_hash or _default_canonical_call_hash(f, cache_key_narrow)
                 return decorate(f, canonical_call_hash=cch, ray_opts=ray_opts,
                                 identity_root=identity_root,
-                                declares_identity=declares_identity)
+                                declares_identity=declares_identity,
+                                sidecar_section=sidecar_section)
             if func is None:
                 return go
             return go(func)

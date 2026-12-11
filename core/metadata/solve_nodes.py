@@ -29,7 +29,7 @@ from decorators import node
 from metadata.classes import ImageMetadata
 
 
-@node(num_cpus=1)
+@node(num_cpus=1, sidecar_section="plate_solution")
 def plate_solve_image(image: ImageMetadata) -> ImageMetadata:
     """`image` with the app's plate solution; fails if it won't solve (a
     deliverable that can't be placed is a real failure). A synthetic test
@@ -43,7 +43,7 @@ def plate_solve_image(image: ImageMetadata) -> ImageMetadata:
     return dataclasses.replace(image, plate_solution=solution)
 
 
-@node(num_cpus=0.25)
+@node(num_cpus=0.25, sidecar_section="plate_solution")
 def inherit_plate_solution(image: ImageMetadata, donor: ImageMetadata) -> ImageMetadata:
     """`image` with `donor`'s plate solution, for an image on the donor's
     exact pixel grid that cannot be solved itself."""
