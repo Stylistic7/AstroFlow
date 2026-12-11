@@ -128,10 +128,12 @@ def trace(
     missing panel). The builder uses `record(...)`; every recorded node
     (including the sink) is already a key of the returned graph.
     """
+    from decisions.decisions import batched_decision_writes
     g = Graph(graph_update_fn=graph_update_fn, node_status_fn=node_status_fn)
     token = _TRACE.set(g)
     try:
-        result = builder(*args, **kwargs)
+        with batched_decision_writes():
+            result = builder(*args, **kwargs)
     finally:
         _TRACE.reset(token)
     if result is None:

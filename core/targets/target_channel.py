@@ -61,7 +61,9 @@ def _resolved_by_filter(stack_ids: tuple) -> dict[str, tuple[Stack, ...]]:
     that index `[filter]` get an immutable result. Cache stores
     a single shared object per key — don't mutate it.
     """
-    stacks = [context.stacks[sid].get() for sid in stack_ids]
+    from cache.context_ref import ContextRef
+    refs = context.stacks
+    stacks = ContextRef.get_many([refs[sid] for sid in stack_ids])
     return {
         f: tuple(group)
         for f, group in group_stacks_by_filter(stacks).items()

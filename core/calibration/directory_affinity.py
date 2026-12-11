@@ -89,20 +89,33 @@ def _read_master_metadata(path: Path) -> ExternalMaster | None:
     )
 
 
+# Memoized for the life of the process, all three: the masters a directory
+# holds, what a path resolves to, and which directories are searched at an
+# ancestor. Invalidation is the broader compute graph re-entering on
+# `drain_and_restart`, which rebuilds the worker process and clears them with
+# it. One 144-stack mosaic trace asks for a master 2,900 times; before the
+# path and candidate memos each ask resolved its frames and listed the same
+# ancestors again — 6.2 million stats, 75 of the trace's 123 s (2026-12-10).
 _dir_master_cache: dict[str, list[ExternalMaster]] = {}
+_real_cache: dict[str, Path] = {}
+_candidate_cache: dict[Path, tuple[Path, ...]] = {}
+
+
+def _real(path: "Path | str") -> Path:
+    key = str(path)
+    found = _real_cache.get(key)
+    if found is None:
+        found = _real_cache[key] = Path(key).resolve()
+    return found
 
 
 def masters_in_dir(directory: Path) -> list[ExternalMaster]:
     """All `master*.fit[s]` files directly in `directory` (non-recursive).
 
-    Memoized for the life of the process. Cache invalidation is handled by
-    the broader compute graph re-entering on `drain_and_restart`, which
-    rebuilds the worker process and clears the cache with it.
-
     Returns an empty list (and caches it) for directories we can't read or
     which don't exist — the walk happily passes those by.
     """
-    key = str(directory.resolve())
+    key = str(_real(directory))
     if key in _dir_master_cache:
         return _dir_master_cache[key]
     out: list[ExternalMaster] = []
@@ -129,8 +142,8 @@ _SYSTEM_ROOTS = (Path("/"), Path("/System/Volumes/Data"))
 def _ancestor_dirs(start: Path) -> Iterable[Path]:
     """Yield `start` and each ancestor up to the frames' volume or the user's
     home (included), never a system root (excluded)."""
-    p = start.resolve()
-    home = Path.home().resolve()
+    p = _real(start)
+    home = _real(Path.home())
     while p not in _SYSTEM_ROOTS:
         yield p
         if p == home or os.path.ismount(p) or p.parent == p:
@@ -184,9 +197,9 @@ def _match_kind(
     return cands
 
 
-def _candidate_dirs_at(ancestor: Path) -> Iterable[Path]:
+def _candidate_dirs_at(ancestor: Path) -> tuple[Path, ...]:
     """The ancestor itself, plus its immediate subdirectories — calibration-
-    named subdirectories first.
+    named subdirectories first. Listed once per process (`_candidate_cache`).
 
     Catches the canonical layout where lights live in `<target>/Lights/` and
     masters live in a sibling `<target>/Calibration Masters/`. Scanning one
@@ -205,8 +218,15 @@ def _candidate_dirs_at(ancestor: Path) -> Iterable[Path]:
     someone answers macOS's consent prompt. Frames in `~/Pictures/AstroFlow`
     hung a clean Mac's pass on the Photos library for good (2026-11-08).
     """
+    found = _candidate_cache.get(ancestor)
+    if found is None:
+        found = _candidate_cache[ancestor] = tuple(_list_candidate_dirs(ancestor))
+    return found
+
+
+def _list_candidate_dirs(ancestor: Path) -> Iterable[Path]:
     yield ancestor
-    if ancestor == Path.home().resolve():
+    if ancestor == _real(Path.home()):
         return
     try:
         if ancestor.is_dir():
@@ -235,7 +255,7 @@ def find_external_master(
     `<target>/Lights/` + `<target>/Calibration Masters/` layout). Returns
     the path of the first match (nearest ancestor wins), or None.
     """
-    starting_dirs = {Path(f).resolve().parent for f in run_frame_filenames}
+    starting_dirs = {_real(f).parent for f in run_frame_filenames}
     if not starting_dirs:
         return None
 

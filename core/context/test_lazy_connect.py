@@ -14,6 +14,7 @@ binds the *singleton*, because `context/__init__.py` rebinds the package's
 through `Context.__getattr__` and hit the real actor.
 """
 import inspect
+import sys
 
 import ray
 
@@ -39,6 +40,8 @@ def test_no_method_chains_off_the_temporary_handle():
 
 
 def test_every_actor_method_goes_through_the_helper(monkeypatch):
+    # Off the diskcache node, so reads take the actor path too (on it they read the store directly).
+    monkeypatch.setattr(sys.modules["context.context"], "on_diskcache_node", lambda: False)
     calls = []
 
     class _Fake:

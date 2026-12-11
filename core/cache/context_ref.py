@@ -26,6 +26,17 @@ def use_local_context_for_refs() -> None:
     _active_context = local_context
 
 
+def _store():
+    """Where this process reads a value the object store does not hold: the
+    local diskcache beside it (`use_local_context_for_refs`, or any Ray
+    process on the diskcache node), else the ContextActor."""
+    if _active_context is not None:
+        return _active_context
+    from context import context, local_context
+    from context.cache import on_diskcache_node
+    return local_context if on_diskcache_node() else context
+
+
 def _current_session() -> str:
     """The id of the running Ray job — our ObjectRef validity epoch.
 
@@ -88,6 +99,19 @@ class ContextRef(Generic[T]):
             self._value = value
         return self._value
 
+    @staticmethod
+    def get_many(refs: "list[ContextRef]") -> list:
+        """The values of `refs`, in order, with the values not read yet fetched
+        in one call: a target's 24 stacks came back one actor round trip at a
+        time, 20 ms each (2026-12-10)."""
+        unread = [r for r in refs if "_value" not in r.__dict__ and r.ref is None]
+        if unread:
+            values = _store().get_many([r.cache_key for r in unread])
+            for r, value in zip(unread, values):
+                if value is not None:
+                    r._value = value
+        return [r.get() for r in refs]
+
     def _read(self) -> T:
         if self.ref is not None:
             try:
@@ -106,11 +130,7 @@ class ContextRef(Generic[T]):
                     flush=True,
                 )
                 self.ref = None
-        if _active_context is not None:
-            value = _active_context[self.cache_key]
-        else:
-            from context import context
-            value = context[self.cache_key]
+        value = _store()[self.cache_key]
         if value is None:
             print(
                 f"### ContextRef.get: context store has no value for "

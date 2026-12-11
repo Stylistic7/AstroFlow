@@ -15,7 +15,9 @@ import pytest
 from calibration.directory_affinity import (
     _ancestor_dirs,
     _candidate_dirs_at,
+    _candidate_cache,
     _dir_master_cache,
+    _real_cache,
     find_external_master,
     masters_in_dir,
 )
@@ -25,8 +27,12 @@ from calibration.directory_affinity import (
 def _clear_master_cache():
     """The directory cache survives across tests by design; clear between tests."""
     _dir_master_cache.clear()
+    _real_cache.clear()
+    _candidate_cache.clear()
     yield
     _dir_master_cache.clear()
+    _real_cache.clear()
+    _candidate_cache.clear()
 
 
 def _write_fits(path: Path, header: dict, shape: tuple = (4, 4)) -> None:

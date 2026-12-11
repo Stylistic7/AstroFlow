@@ -277,7 +277,26 @@ def frame_dirs(metadata: MetadataDict) -> frozenset[str]:
     return frozenset(os.path.dirname(str(m.filename)) for m in metadata.values())
 
 
+# The index of a calibration library, kept with the library object it was
+# built from: `resolve_calibration` asked for it once per RUN, 2,000 rebuilds
+# of the same index in one 144-stack mosaic trace, 11 s (2026-12-10). The
+# library is a frozen value read from the context, so the object stands for
+# its content; the entry holds the object, so its id cannot be reused.
+_cal_index_memo: dict[int, tuple[dict, tuple]] = {}
+
+
 def _build_cal_index(cal_stacks: dict[StackHash, CalibrationStack]):
+    held = _cal_index_memo.get(id(cal_stacks))
+    if held is not None and held[0] is cal_stacks:
+        return held[1]
+    index = _index_cal_stacks(cal_stacks)
+    if len(_cal_index_memo) >= 8:
+        _cal_index_memo.clear()
+    _cal_index_memo[id(cal_stacks)] = (cal_stacks, index)
+    return index
+
+
+def _index_cal_stacks(cal_stacks: dict[StackHash, CalibrationStack]):
     """Index calibration stacks for chronological matching, bucketed by SENSOR
     GEOMETRY and tagged with camera identity.
 

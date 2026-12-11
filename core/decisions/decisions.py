@@ -1,4 +1,6 @@
 from __future__ import annotations
+import contextvars
+from contextlib import contextmanager
 
 from enum import Enum
 from dataclasses import dataclass, field
@@ -255,6 +257,36 @@ def _decisions_key(object_type: ObjectType, object_id: str):
     return ("decisions", object_type.value, object_id)
 
 
+# A trace resolves thousands of decisions, and `resolve_decision` refreshes
+# each one's default for the UI with a write to the context. Written one at
+# a time those were 5,500 round trips to the context actor, 23 s of a
+# 144-stack mosaic's 123 s trace (2026-12-10). Under `batched_decision_writes`
+# the refreshes merge in memory and go in one call when the batch closes.
+_batch: contextvars.ContextVar[dict | None] = contextvars.ContextVar("decision_writes", default=None)
+
+
+@contextmanager
+def batched_decision_writes():
+    pending: dict = {}
+    token = _batch.set(pending)
+    try:
+        yield
+    finally:
+        _batch.reset(token)
+        if pending:
+            from context import context
+            context.or_equals_many(pending)
+
+
+def _refresh_for_ui(obj_key, decision: DecisionPoint) -> None:
+    pending = _batch.get()
+    if pending is None:
+        from context import context
+        context.or_equals(obj_key, {decision.key: decision})
+    else:
+        pending.setdefault(obj_key, {})[decision.key] = decision
+
+
 def resolve_decision(
     decision: DecisionPoint,
     overrides: frozendict[DecisionKey, DecisionOverride],
@@ -277,7 +309,6 @@ def resolve_decision(
     resolve_calibration is amortized once per call site, not per
     decision.
     """
-    from context import context
     from dataclasses import replace
 
     value = default() if callable(default) else default
@@ -285,8 +316,7 @@ def resolve_decision(
     # Refresh the cached DecisionPoint so the UI display path sees the
     # current default. Pipeline never reads back from this cache.
     decision = replace(decision, default_choice=value)
-    obj_key = _decisions_key(decision.object_type, decision.object_id)
-    context.or_equals(obj_key, {decision.key: decision})
+    _refresh_for_ui(_decisions_key(decision.object_type, decision.object_id), decision)
 
     override = overrides.get(decision.key)
     if override is not None:

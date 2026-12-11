@@ -20,6 +20,27 @@ def _evictable_path() -> str:
     return str(Path.home() / "Pictures" / "AstroFlow" / "cache")
 
 
+_ON_DISKCACHE_NODE: "bool | None" = None
+
+
+def on_diskcache_node() -> bool:
+    """Whether this process runs beside the canonical diskcache: on the Ray
+    node that carries the head-only `diskcache` resource. Such a process
+    reads the store directly; every other reads through the ContextActor,
+    which writes for everyone. Decided once Ray is up and kept for the
+    process's life (`ray.nodes()` is an RPC); False before that, so a read
+    ahead of the lazy connect still connects."""
+    global _ON_DISKCACHE_NODE
+    if _ON_DISKCACHE_NODE is None:
+        import ray
+        if not ray.is_initialized():
+            return False
+        node_id = ray.get_runtime_context().get_node_id()
+        _ON_DISKCACHE_NODE = any(n["NodeID"] == node_id and "diskcache" in n.get("Resources", {})
+                                 for n in ray.nodes())
+    return _ON_DISKCACHE_NODE
+
+
 def _hosts_evictable_cache() -> bool:
     """Whether this process may open the evictable cache: only the node
     that carries the canonical one — the Ray head, marked by the head-only
@@ -32,11 +53,7 @@ def _hosts_evictable_cache() -> bool:
     to be a worker of, so the answer is yes."""
     try:
         import ray
-        if not ray.is_initialized():
-            return True
-        node_id = ray.get_runtime_context().get_node_id()
-        return any(n["NodeID"] == node_id and "diskcache" in n.get("Resources", {})
-                   for n in ray.nodes())
+        return True if not ray.is_initialized() else on_diskcache_node()
     except Exception:
         return True
 

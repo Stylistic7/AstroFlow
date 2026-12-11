@@ -4,7 +4,7 @@ import threading
 
 from collections import OrderedDict
 from typing import Any
-from context.cache import get_cache, get_durable_cache, is_durable_key
+from context.cache import get_cache, get_durable_cache, is_durable_key, on_diskcache_node
 from ray_infra.ray_init import connect_to_ray_cluster
 
 # The context system is a cluster-wide write-through cache. It has the following
@@ -235,16 +235,30 @@ class ContextActor:
 
     def or_equals(self, key: Key, value: dict) -> None:
         """Merge value into a dict stored at key (dict |= value)."""
+        self.or_equals_many({key: value})
+
+    def or_equals_many(self, items: dict) -> None:
+        """`or_equals` for every `key: value` in `items`, one call."""
         self._enter()
         try:
             from cache.context_ref import strip_refs
-            c = self._c(key)
-            with c.transact():
-                old_value = c.get(key, {})
-                if not isinstance(old_value, dict):
-                    old_value = {}
-                c[key] = strip_refs({**old_value, **value})
-            self._release(key)
+            for key, value in items.items():
+                c = self._c(key)
+                with c.transact():
+                    old_value = c.get(key, {})
+                    if not isinstance(old_value, dict):
+                        old_value = {}
+                    c[key] = strip_refs({**old_value, **value})
+                self._release(key)
+        finally:
+            self._exit()
+
+    def get_many(self, keys: list) -> list:
+        """The values at `keys`, in order, None where absent: one call."""
+        self._enter()
+        try:
+            from cache.context_ref import strip_refs
+            return [strip_refs(self._c(key).get(key, None)) for key in keys]
         finally:
             self._exit()
 
@@ -285,7 +299,13 @@ class Context:
             connect_to_ray_cluster()
         return ray.get_actor("context", namespace=_get_namespace())
 
+    # Reads from a process beside the canonical diskcache go to it directly
+    # (`on_diskcache_node`): the actor would read the same file and pickle the
+    # value back, 3-20 ms a round trip, 6,600 of them in one mosaic trace
+    # (2026-12-10). Writes stay with the actor, the one writer.
     def get(self, key: Key, default_value: Any = None) -> Any:
+        if on_diskcache_node():
+            return local_context.get(key, default_value)
         actor = self._actor()
         return ray.get(actor.get.remote(key, default_value))
 
@@ -303,6 +323,8 @@ class Context:
         return self.get(key)
 
     def get_matching(self, key_fragment: Key) -> Any:
+        if on_diskcache_node():
+            return local_context.get_matching(key_fragment)
         actor = self._actor()
         return ray.get(actor.get_matching.remote(key_fragment))
 
@@ -326,7 +348,19 @@ class Context:
         actor = self._actor()
         return ray.get(actor.or_equals.remote(key, value))
 
+    def or_equals_many(self, items: dict) -> None:
+        actor = self._actor()
+        return ray.get(actor.or_equals_many.remote(items))
+
+    def get_many(self, keys: list) -> list:
+        if on_diskcache_node():
+            return local_context.get_many(keys)
+        actor = self._actor()
+        return ray.get(actor.get_many.remote(keys))
+
     def __contains__(self, key: Key) -> bool:
+        if on_diskcache_node():
+            return key in local_context
         actor = self._actor()
         return ray.get(actor.contains.remote(key))
 
@@ -434,13 +468,20 @@ class LocalContext:
 
     def or_equals(self, key: Key, value: dict) -> None:
         """Merge value into a dict stored at key — atomic."""
+        self.or_equals_many({key: value})
+
+    def or_equals_many(self, items: dict) -> None:
         from cache.context_ref import strip_refs
-        c = self._c(key)
-        with c.transact():
-            old_value = c.get(key, {})
-            if not isinstance(old_value, dict):
-                old_value = {}
-            c[key] = strip_refs({**old_value, **value})
+        for key, value in items.items():
+            c = self._c(key)
+            with c.transact():
+                old_value = c.get(key, {})
+                if not isinstance(old_value, dict):
+                    old_value = {}
+                c[key] = strip_refs({**old_value, **value})
+
+    def get_many(self, keys: list) -> list:
+        return [self.get(key) for key in keys]
 
     def __contains__(self, key: Key) -> bool:
         return key in self._c(key)
