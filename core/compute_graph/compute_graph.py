@@ -763,24 +763,23 @@ def trace_cart_item(entity, cfg, pipeline_name: str, type_tag: str) -> tuple:
 @ray.remote(num_cpus=0.1, resources={"diskcache": 0.001})
 def sweep_orphans() -> None:
     """Delete every output the cart does not declare (`cache.orphan_sweep`):
-    after every cart entry is traced, alongside the
-    pipelines that have started. Head-pinned: the output volume is local
-    there. Files written since this Ray session started are in flight and
-    spared, which is what makes running beside the pipelines safe. A cart
-    item that does not trace skips the sweep for this pass, never the pass.
-    Per-entry footprints go to the context for the cart's removal note."""
+    after every cart entry is traced and before any pipeline starts, so the
+    tree is still while it walks and every stale product is gone before the
+    pass writes a new one. Head-pinned: the output volume is local there.
+    The pipelines wait on this node, so it never fails the pass: a cart item
+    that does not trace, or a walk that raises, skips the sweep and is
+    logged. Per-entry footprints go to the context for the cart's removal
+    note."""
     from cache import orphan_sweep
-    from dependency_graph.trace_paths import TraceResolutionError
 
     try:
-        report = orphan_sweep.sweep(
-            context, delete=True, spare_since=orphan_sweep.session_start() - orphan_sweep.CLOCK_MARGIN_S)
-    except TraceResolutionError as e:
-        log.warning("orphan sweep skipped: a cart item does not trace", error=str(e))
+        report = orphan_sweep.sweep(context, delete=True)
+    except Exception as e:
+        log.warning("orphan sweep skipped; the pass runs without it", error=f"{type(e).__name__}: {e}")
         return
     context.cart_footprints = report["footprints"]
     log.info("orphans swept", deleted=report["deleted"], gb=round(report["reclaimable_bytes"] / 1e9, 2),
-             spared=len(report["spared"]), live=report["live_count"],
+             live=report["live_count"],
              scope_gc_leak_gb=round(sum(b[1] for b in report["scope_gc_leaks"].values()) / 1e9, 2))
 
 
@@ -1089,16 +1088,16 @@ def build_main_processing_graph(
         trace = (trace_cart_item, entity, cfg, pipeline_name, type)
         graph[trace] = set()
         traces.append(trace)
-        task = (run_pipeline, entity, cfg, pipeline_name, type, (type, id) in stars)
-        graph[task] = [trace]                                           # the trace is its last arg
+        task = Node(run_pipeline, entity, cfg, pipeline_name, type, (type, id) in stars)
+        task._dep_positions = [5]                                       # the trace is its last arg; the sweep is ordering only
+        graph[task] = [trace, sweep]
         pipeline_tasks.append(task)
 
-    # Each pipeline starts when its OWN trace lands, and takes it; the
-    # sweep starts when the LAST one does, alongside the running pipelines.
-    # Gating every pipeline on the sweep left the cluster idle behind the
-    # slowest trace (2026-11-06: 26 of 27 traced, 75a1's still running at
-    # 9 min, nothing else to do). Running beside the pipelines is safe: the
-    # sweep spares every file written since boot (`orphan_sweep.session_start`).
+    # Traced, swept, then run: every pipeline waits for its own trace and for
+    # the sweep, and the sweep waits for every trace, so it walks a tree that
+    # nothing writes, before the pass writes anything. This gating cost nine
+    # idle minutes behind the slowest trace on 2026-11-06, when a trace took
+    # minutes; since c239f0d9 (2026-12-10) a trace takes seconds.
     graph[sweep] = set(traces)                                          # ordering only
     graph[main_processing_graph_done] = [*pipeline_tasks, sweep]      # one terminal, cart empty or not
     return graph

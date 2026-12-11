@@ -38,13 +38,12 @@ interior appearing as an orphan here is a SCOPE GC BUG, not routine litter, and
 
 This is the callable core: `sweep(ctx, delete=...)`. The app runs it every
 pass (`compute_graph.sweep_orphans`): after every cart entry is traced, so
-the live set is those traces' snapshots, alongside the pipelines (each starts
-when its own trace lands).
-`scripts/sweep_orphans.py` is the dry-run report and a manual run. The
-auto-run variant of 2026-08 deleted in-flight tail intermediates because the
-live-set trace resolved PARTIALLY; the trace is strict now, and what a
-running node writes is spared by its age (`walk_and_classify`). `ctx`
-supplies `shopping_cart` / `mosaics` / `output_dir`.
+the live set is those traces' snapshots, and before any pipeline starts, so
+nothing writes the tree while it walks. `scripts/sweep_orphans.py` is the
+dry-run report and a manual run for between passes. The auto-run variant of
+2026-08 deleted in-flight tail intermediates because the live-set trace
+resolved PARTIALLY; the trace is strict now. `ctx` supplies `shopping_cart`
+/ `mosaics` / `output_dir`.
 """
 from __future__ import annotations
 
@@ -171,53 +170,24 @@ def footprints(paths: "dict[tuple, list[str]]") -> "dict[str, int]":
 IDENTIFICATION_OPS = frozenset({"measure_dust_run", "build_star_flat"})
 
 
-CLOCK_MARGIN_S = 300.0     # the worker's files arrive over SMB with the worker's clock
-
-
-def session_start(session_dir: "str | None" = None) -> float:
-    """When the Ray session this process belongs to started, as an epoch, from
-    the session directory's name (`session_YYYY-MM-DD_HH-MM-SS_<us>_<pid>`,
-    local time): the app's boot, which a sweep spares everything newer than."""
-    import datetime
-    import re
-
-    if session_dir is None:
-        import ray._private.worker as worker
-        session_dir = worker.global_worker.node.get_session_dir_path()
-    m = re.match(r"session_(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_", os.path.basename(session_dir))
-    if not m:
-        raise RuntimeError(f"cannot tell when the app booted from {session_dir!r}")
-    return datetime.datetime.strptime(m.group(1), "%Y-%m-%d_%H-%M-%S").timestamp()
-
-
 def walk_and_classify(
-    output_dir: "str | Path | None", live: set[str],
-    include: "set[str] | None" = None, spare_since: "float | None" = None,
-) -> "tuple[list[tuple[str, int]], dict[str, list[int]], list[tuple[str, int]]]":
+    output_dir: "str | Path | None", live: set[str], include: "set[str] | None" = None,
+) -> "tuple[list[tuple[str, int]], dict[str, list[int]]]":
     """Single walk of `output_dir`: classify each file live/orphan and bucket by
-    parent dir (rel to `output_dir`). Returns `(orphans, by_dir, spared)` where
+    parent dir (rel to `output_dir`). Returns `(orphans, by_dir)` where
     `by_dir[rel] = [live_count, live_bytes, orph_count, orph_bytes]`. When
     `include` is non-empty, dirs not in it are skipped (not classified, not
     swept); `IDENTIFICATION_OPS` dirs are always skipped.
 
-    An untraced file modified at or after `spare_since` (an epoch) is in
-    flight, not an orphan: a running node's scratch and half-written outputs
-    are in no trace, and a crash leftover is older than the app that is
-    running now. Such files go to `spared`, counted nowhere else.
-
-    A dot-prefixed directory is a node's own scratch and is never entered:
-    `integrate_with_siril` keeps `.siril-*/` beside its master, full of
-    symlinks to raw subs and calibration masters whose mtimes are years old.
-    Stat'ed through the link, those read as crash leftovers, and the 2026-12-10
-    sweep unlinked 120 of them from under five running stacks."""
+    Every file is live or an orphan: nothing is in flight, because the sweep
+    runs while no node writes the tree (`compute_graph.sweep_orphans`). What a
+    crashed node left behind is an orphan like any other."""
     orphans: list[tuple[str, int]] = []
-    spared: list[tuple[str, int]] = []
     by_dir: dict[str, list[int]] = {}
     if output_dir is None:
-        return orphans, by_dir, spared
+        return orphans, by_dir
     base = str(output_dir).rstrip("/")
-    for root, dirs, files in os.walk(base):
-        dirs[:] = [d for d in dirs if not d.startswith(".")]
+    for root, _, files in os.walk(base):
         if not files:
             continue
         rel = os.path.relpath(root, base)
@@ -233,28 +203,22 @@ def walk_and_classify(
             if full in live:
                 bucket[0] += 1
                 bucket[1] += st.st_size
-            elif spare_since is not None and st.st_mtime >= spare_since:
-                spared.append((full, st.st_size))
             else:
                 bucket[2] += 1
                 bucket[3] += st.st_size
                 orphans.append((full, st.st_size))
-    return orphans, by_dir, spared
+    return orphans, by_dir
 
 
-def sweep(ctx, delete: bool = False, include: "set[str] | None" = None,
-          spare_since: "float | None" = None) -> dict:
+def sweep(ctx, delete: bool = False, include: "set[str] | None" = None) -> dict:
     """Compute orphans under `ctx.output_dir` and, when `delete`, unlink them.
 
     Returns a report `{orphans, by_dir, live_count, reclaimable_bytes,
-    deleted, skipped_empty_live, spared, scope_gc_leaks}`. The version-log pin
+    deleted, skipped_empty_live, scope_gc_leaks}`. The version-log pin
     keeps every logged version out of the orphan set, and `live_set` traces
     strict so an unresolvable cart item raises (never silently drops from the
-    live set). Safe while the graph runs when `spare_since` is the app's boot:
-    every traced output is live before it exists, and what a running node
-    writes untraced — scratch, a partial file — is newer than the boot and
-    spared (`walk_and_classify`); a later sweep takes it if it is still an
-    orphan then.
+    live set). Run it only while nothing writes the tree: every traced output
+    is live before it exists, and anything else on disk is deleted.
 
     Defensive floor: if the live set resolves EMPTY (empty cart + empty
     archive, or every cart item legitimately traced to no outputs), refuse to
@@ -267,9 +231,9 @@ def sweep(ctx, delete: bool = False, include: "set[str] | None" = None,
         return {
             "orphans": [], "by_dir": {}, "live_count": 0,
             "reclaimable_bytes": 0, "deleted": 0, "skipped_empty_live": True,
-            "spared": [], "scope_gc_leaks": {}, "footprints": footprints(paths),
+            "scope_gc_leaks": {}, "footprints": footprints(paths),
         }
-    orphans, by_dir, spared = walk_and_classify(ctx.output_dir, live, include, spare_since)
+    orphans, by_dir = walk_and_classify(ctx.output_dir, live, include)
     leaks = scope_gc_leaks(orphans)
     deleted = 0
     if delete:
@@ -286,7 +250,6 @@ def sweep(ctx, delete: bool = False, include: "set[str] | None" = None,
         "reclaimable_bytes": sum(sz for _, sz in orphans),
         "deleted": deleted,
         "skipped_empty_live": False,
-        "spared": spared,
         "scope_gc_leaks": leaks,
         "footprints": footprints(paths),
     }

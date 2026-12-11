@@ -5,8 +5,8 @@ The app sweeps itself at the start of every pass (`compute_graph.sweep_orphans`:
 every cart entry traced, then the sweep, then the pipelines). This is the
 report between passes, and a manual run. REQUIRES A RUNNING RAY CLUSTER:
 liveness is the TRACE, read from the cart entries' snapshots in the shared
-context. The graph may be running: whatever a running node writes untraced —
-Siril's scratch, a partial file — is newer than the app's boot and spared.
+context. Run `--delete` only while no pipeline is running: the sweep has no
+notion of a file in flight, and a running node's scratch is an orphan to it.
 
 Usage:
     python -m scripts.sweep_orphans            # dry-run
@@ -15,7 +15,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import datetime
 
 from cache import orphan_sweep
 
@@ -40,19 +39,13 @@ def main() -> None:
         {s.strip() for s in args.include.split(",") if s.strip()}
         if args.include else None
     )
-    context.output_dir                                   # connects to the cluster: the session is known from here
-    spare_since = orphan_sweep.session_start() - orphan_sweep.CLOCK_MARGIN_S
-
-    report = orphan_sweep.sweep(context, delete=args.delete, include=include, spare_since=spare_since)
-    orphans, by_dir, spared = report["orphans"], report["by_dir"], report["spared"]
+    report = orphan_sweep.sweep(context, delete=args.delete, include=include)
+    orphans, by_dir = report["orphans"], report["by_dir"]
 
     if include is not None:
         print(f"--include scope: {sorted(include)}")
     print(f"{len(orphans)} orphans, {report['reclaimable_bytes'] / 1e9:.2f} GB reclaimable.")
-    print(f"Live set: {report['live_count']} paths.")
-    print(f"Spared {len(spared)} untraced files, {sum(sz for _, sz in spared) / 1e9:.2f} GB, modified since the app "
-          f"booted ({datetime.datetime.fromtimestamp(spare_since + orphan_sweep.CLOCK_MARGIN_S):%Y-%m-%d %H:%M}): "
-          "in flight.\n")
+    print(f"Live set: {report['live_count']} paths.\n")
 
     print(f"{'op directory':<55}  {'live #':>7}  {'live GB':>8}  {'orph #':>7}  {'orph GB':>8}")
     for op_dir, b in sorted(by_dir.items(), key=lambda kv: -(kv[1][1] + kv[1][3])):

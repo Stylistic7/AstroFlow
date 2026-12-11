@@ -63,7 +63,7 @@ def test_walk_and_classify_returns_unreferenced_files_only(temp_output_dir):
     orphan_path = _make_file(temp_output_dir / "mosaic" / "orphan.xisf")
     live = {str(live_path)}
 
-    orphans, _, _ = orphan_sweep.walk_and_classify(temp_output_dir, live)
+    orphans, _ = orphan_sweep.walk_and_classify(temp_output_dir, live)
     paths = {p for p, _ in orphans}
 
     assert paths == {str(orphan_path)}
@@ -124,7 +124,7 @@ def test_sweep_deletes_orphans_when_trace_defines_live(
     report = orphan_sweep.sweep(context, delete=True)
 
     assert report["skipped_empty_live"] is False
-    assert live.exists()        # traced → live, spared
+    assert live.exists()        # traced → live, kept
     assert not orphan.exists()  # unreferenced → deleted
     assert report["deleted"] >= 1
 
@@ -139,7 +139,7 @@ def test_full_sweep_classifies_correctly(temp_output_dir, fake_trace):
     fake_trace["live"] = [str(cart_path)]
 
     live = orphan_sweep.live_set(context)
-    orphans, _, _ = orphan_sweep.walk_and_classify(temp_output_dir, live)
+    orphans, _ = orphan_sweep.walk_and_classify(temp_output_dir, live)
     orphan_paths = {p for p, _ in orphans}
 
     assert orphan_paths == {str(orphan_path)}
@@ -147,13 +147,13 @@ def test_full_sweep_classifies_correctly(temp_output_dir, fake_trace):
 
 def test_walk_and_classify_returns_sizes(temp_output_dir):
     p = _make_file(temp_output_dir / "x.bin", size=512)
-    orphans, _, _ = orphan_sweep.walk_and_classify(temp_output_dir, set())
+    orphans, _ = orphan_sweep.walk_and_classify(temp_output_dir, set())
     assert orphans == [(str(p), 512)]
 
 
 def test_walk_and_classify_with_no_output_dir_returns_empty():
     """If output_dir is None (pre-init), sweep is a no-op."""
-    orphans, by_dir, _ = orphan_sweep.walk_and_classify(None, set())
+    orphans, by_dir = orphan_sweep.walk_and_classify(None, set())
     assert orphans == []
     assert by_dir == {}
 
@@ -164,7 +164,7 @@ def test_include_scopes_to_named_dirs(temp_output_dir, fake_trace):
     included = _make_file(temp_output_dir / "place_image" / "a.tiff")
     excluded = _make_file(temp_output_dir / "stack_files" / "b.xisf")
 
-    orphans, by_dir, _ = orphan_sweep.walk_and_classify(
+    orphans, by_dir = orphan_sweep.walk_and_classify(
         temp_output_dir, set(), include={"place_image"},
     )
     paths = {p for p, _ in orphans}
@@ -322,7 +322,7 @@ def test_orion_mosaic_trace_matches_disk_and_archive_lifecycle(test_context) -> 
     context.shopping_cart = []
 
     live = orphan_sweep.live_set(context)
-    orphans, _by_dir, _ = orphan_sweep.walk_and_classify(
+    orphans, _by_dir = orphan_sweep.walk_and_classify(
         Path(context.output_dir), live,
     )
     orphan_paths = {p for p, _ in orphans}
@@ -342,7 +342,7 @@ def test_identification_products_are_never_walked(temp_output_dir):
     flat = _make_file(temp_output_dir / "build_star_flat" / "b.xisf")
     orphan = _make_file(temp_output_dir / "mosaic" / "orphan.xisf")
 
-    orphans, by_dir, _ = orphan_sweep.walk_and_classify(temp_output_dir, set())
+    orphans, by_dir = orphan_sweep.walk_and_classify(temp_output_dir, set())
 
     assert {p for p, _ in orphans} == {str(orphan)}
     assert "measure_dust_run" not in by_dir and "build_star_flat" not in by_dir
