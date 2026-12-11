@@ -548,7 +548,7 @@ def build_star_flat(star_flat: StarFlatStack, cells: tuple, mag_window: tuple, *
     return Produced(out, sections={SECTION: quality})
 
 
-@node(num_cpus=2, resources={"diskcache": 0.001})
+@node(num_cpus=2, resources={"diskcache": 0.001}, sidecar_witness=True)
 def fit_flat_gain(stack: Stack, star_flat: ImageMetadata, dark: ImageMetadata | None,
                   band: tuple, scale: int, max_subs: int, method: int,
                   kind: str = "star") -> FlatGain:
@@ -632,7 +632,7 @@ def gate(candidates: StarFlatCandidates, master_paths, *, min_subs: int, min_spl
     return out
 
 
-@node
+@node(sidecar_witness=True)
 def mint_star_flats(candidates: StarFlatCandidates, min_subs: int, min_split_half: float,
                     max_uncertainty: float, *masters: ImageMetadata) -> StarFlats:
     """The thresholds are arguments (not module constants read inside) so

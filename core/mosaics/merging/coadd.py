@@ -60,7 +60,7 @@ class PsfWidth(ContentHashed):
     pixel_arcsec: float
 
 
-@node(num_cpus=1, auto_memory=True)
+@node(num_cpus=1, auto_memory=True, sidecar_witness=True)
 def channel_psf(channel: ImageMetadata) -> PsfWidth:
     """A channel's PSF width, measured on its own pixels before star
     separation (`metadata.master_analysis.psf_of`)."""

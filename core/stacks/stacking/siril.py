@@ -182,6 +182,9 @@ SIRIL_ADU_PER_UNIT = 65535.0
 
 
 CORRECTED = ("moonless", "moonlit", "moonlit-pooled")
+# The master's sidecar section with `_gather`'s record: frames, how many were
+# stacked raw ("uncalibrated"), and each frame's glow-correction outcome.
+INTEGRATION_SECTION = "integration"
 
 
 def _without_glow(src: Path, dst: Path, frame, model: SiteModel, night: NightAmplitudes | None) -> str:
@@ -436,10 +439,13 @@ def integrate_with_siril(
         shutil.move(master, out)                # a copy when the scratch is on another volume
     import json
     sections = {GAIN_SECTION: {g.flat_id: json.loads(g.fit_json) for g in gains}} if gains else {}
-    if site_models:
-        sections["site_model"] = glow
+    # What every frame got: the record in the sidecar, the two counts that
+    # settle "was this master calibrated?" in the header (2026-12-08: 397
+    # masters were stacked from raw subs and nothing on the product said so).
+    sections[INTEGRATION_SECTION] = glow
     return Produced(
         out,
         header={"IMAGETYP": f"Master {stack.image_type}", "STBLHASH": stack.stable_hash,
+                "NCALIB": glow["frames"] - glow["uncalibrated"], "NUNCAL": glow["uncalibrated"],
                 "NOISE00": _robust_noise(out), "NOISEEST": "robust high-pass (AstroFlow)"},
         sections=sections)

@@ -281,11 +281,14 @@ class _Node:
         # node. Opting in is what buys EARLY CUTOFF: rebuild under a new call
         # hash, write the same content, and nothing below re-keys.
         declares_identity = ray_opts.pop("declares_identity", False)
-        # `sidecar_section`: the op's result lives in a sidecar section rather
-        # than a file of its own (a plate solution, a master's analysis), so a
-        # cache hit is valid only while that section is still there — a
-        # re-made file has a fresh sidecar (`cache.cached_decorator`).
-        sidecar_section = ray_opts.pop("sidecar_section", None)
+        # `sidecar_witness`: the op's result is not a file of its own (a plate
+        # solution, a master's analysis, a PSF width), so each run stamps its
+        # call hash into its image's sidecar and a cache hit is valid only
+        # while the stamp is there — a re-made file has a fresh sidecar
+        # (`cache.cached_decorator._witness_missing`). Required of every node
+        # that takes an ImageMetadata and has no `out` of its own
+        # (`cache/test_record_nodes_declare_witness.py`).
+        sidecar_witness = ray_opts.pop("sidecar_witness", False)
 
         # A `final=True` op is a deliverable, and a deliverable is always
         # user-facing (shown + openable). So `final` requires an explicit,
@@ -382,7 +385,7 @@ class _Node:
             canonical_call_hash=canonical_call_hash,
             identity_root=identity_root,
             declares_identity=declares_identity,
-            sidecar_section=sidecar_section,
+            sidecar_witness=sidecar_witness,
             **ray_opts,
         )
 

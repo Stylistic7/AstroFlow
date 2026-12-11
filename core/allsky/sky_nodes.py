@@ -82,7 +82,7 @@ def open_master(meta: ImageMetadata) -> rd.Master | None:
     return dataclasses.replace(m, offset=DEFAULT_PEDESTAL * m.scale)
 
 
-@node(num_cpus=1, auto_memory=True, cache_key_narrow=_without_sky)
+@node(num_cpus=1, auto_memory=True, cache_key_narrow=_without_sky, sidecar_witness=True)
 def measure_master_pairs(sky: Sky, master: ImageMetadata, *neighbours: ImageMetadata) -> PairTable:
     """This master's sky difference against each neighbour it overlaps and its
     own noise: what the filter's offset solve adds up. The recipe hands each

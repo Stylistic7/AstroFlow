@@ -236,7 +236,7 @@ def sho_composite(canvas: Viewbox, s, h, o, *, out: TiffFilePath) -> Produced:
     return Produced(out)
 
 
-@node
+@node(sidecar_witness=True)
 def hubble_values(sho: ImageMetadata, look: dict) -> dict:
     """The Hubble finish's values: the data anchors seeded from one
     composite — the final night's, so every frame is stretched the same and

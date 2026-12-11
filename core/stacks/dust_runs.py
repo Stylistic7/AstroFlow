@@ -222,7 +222,7 @@ def _report(system: str, rig: Rig, filt: str, runs: tuple, epochs: list[Epoch]) 
                        for e in epochs]}
 
 
-@node(num_cpus=2, resources={"diskcache": 0.001})
+@node(num_cpus=2, resources={"diskcache": 0.001}, sidecar_witness=True)
 def dust_epochs(system: str, rig: Rig, filt: str, runs: tuple, *maps: ImageMetadata) -> DustEpochs:
     """The epochs of one rig and filter from its runs' maps (`runs` and
     `maps` in the same date order). A pure fold, recomputed whole on every

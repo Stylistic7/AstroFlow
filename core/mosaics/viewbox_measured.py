@@ -85,7 +85,7 @@ def _viewbox_narrow(args, kwargs):
 # Head-pinned like the other file-less orchestration ops: its
 # result caches in the per-machine diskcache, and a value that
 # only ever materializes on the head can't diverge across nodes.
-@node(cache_key_narrow=_viewbox_narrow, resources={"diskcache": 0.001})
+@node(cache_key_narrow=_viewbox_narrow, resources={"diskcache": 0.001}, sidecar_witness=True)
 def compute_viewbox_measured(
     quality: str,
     single_panel: bool,
