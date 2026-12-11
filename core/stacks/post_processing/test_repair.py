@@ -93,3 +93,18 @@ def test_pixels_below_zero_are_filled_like_zeros():
     assert not nodata.any()
     assert (report["negative_px"], report["repaired_px"], report["repaired_regions"]) == (2, 2, 2)
     assert abs(out[4, 4] - 0.01) < 0.005                              # the neighbours' sky
+
+
+def test_fill_invalid_fills_only_what_is_not_a_value():
+    """What rc-astro is handed: NaN and sub-zero pixels filled from their
+    neighbours; exact zeros left as they are (no data, or a lone zero the
+    caller keeps), everything else untouched."""
+    from stacks.post_processing.repair import fill_invalid
+    img = np.full((9, 9), 0.5, np.float32)
+    img[2, 2] = -0.000002
+    img[6, 6] = np.nan
+    img[4, 4] = 0.0
+    out = fill_invalid(img)
+    assert out[2, 2] == 0.5 and out[6, 6] == 0.5 and out[4, 4] == 0.0
+    assert np.isfinite(out).all() and out.min() >= 0
+    assert fill_invalid(np.full((3, 3), 0.1, np.float32)).min() == np.float32(0.1)

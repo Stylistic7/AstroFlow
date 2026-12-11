@@ -87,26 +87,50 @@ def repair_nodata(image: np.ndarray) -> tuple[np.ndarray, np.ndarray, dict]:
             f"{n_fill} of {img.size} pixels ({n_fill / img.size:.1%}) carry no value outside the "
             f"frame's no-data regions; this master is broken, not blemished — refusing to invent it")
 
-    repaired = img.copy()
+    repaired = fill_from_neighbours(img, to_fill, ~invalid)
     repaired[nodata] = 0
     if n_fill:
-        valid = ~invalid
-        ys, xs = np.nonzero(to_fill)
-        nearest = ndi.distance_transform_edt(invalid, return_distances=False, return_indices=True)
-        repaired[ys, xs] = img[nearest[0][ys, xs], nearest[1][ys, xs]]
-        if n_fill <= WINDOW_FILL_MAX_PX:
-            r = FILL_WINDOW // 2
-            for y, x in zip(ys.tolist(), xs.tolist()):
-                win = (slice(max(0, y - r), y + r + 1), slice(max(0, x - r), x + r + 1))
-                vals = img[win][valid[win]]
-                if vals.size >= FILL_MIN_VALID:
-                    repaired[y, x] = np.median(vals)
         regions, n_regions = ndi.label(to_fill, structure=_EIGHT)
         sizes = ndi.sum_labels(to_fill, regions, index=np.arange(1, n_regions + 1))
         report.update(repaired_px=n_fill, repaired_regions=int(n_regions),
                       largest_repaired_px=int(sizes.max()))
     report.update(nodata_px=int(nodata.sum()), nodata_regions=len(nodata_labels))
     return repaired, nodata, report
+
+
+def fill_from_neighbours(img: np.ndarray, to_fill: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """A copy of `img` with every `to_fill` pixel replaced: the median of the
+    `valid` pixels in a FILL_WINDOW square when it holds at least
+    FILL_MIN_VALID of them, otherwise the nearest valid pixel (past
+    WINDOW_FILL_MAX_PX pixels, the nearest alone)."""
+    repaired = img.copy()
+    if not to_fill.any():
+        return repaired
+    ys, xs = np.nonzero(to_fill)
+    nearest = ndi.distance_transform_edt(~valid, return_distances=False, return_indices=True)
+    repaired[ys, xs] = img[nearest[0][ys, xs], nearest[1][ys, xs]]
+    if ys.size <= WINDOW_FILL_MAX_PX:
+        r = FILL_WINDOW // 2
+        for y, x in zip(ys.tolist(), xs.tolist()):
+            win = (slice(max(0, y - r), y + r + 1), slice(max(0, x - r), x + r + 1))
+            vals = img[win][valid[win]]
+            if vals.size >= FILL_MIN_VALID:
+                repaired[y, x] = np.median(vals)
+    return repaired
+
+
+def fill_invalid(img: np.ndarray) -> np.ndarray:
+    """`img` with every pixel that is NaN, infinite or below zero filled from
+    its neighbours; exact zeros stay (no data, or a defect the caller keeps).
+    What rc-astro is handed goes through this (`rc_astro_cli`): its TIFF
+    reader min-max rescales the whole image when one pixel sits outside
+    [0, 1], and a clamp to zero would hand it the lone zero it digs a pit at."""
+    img = np.asarray(img)
+    with np.errstate(invalid="ignore"):
+        invalid = ~np.isfinite(img) | (img < 0)
+    if not invalid.any():
+        return img
+    return fill_from_neighbours(img, invalid, ~invalid)
 
 
 def _is_nodata(lab: np.ndarray, label: int, box: tuple) -> bool:
