@@ -189,6 +189,35 @@ def test_untraced_files_modified_since_the_boot_are_spared(tmp_path, monkeypatch
     assert report["by_dir"]["an_op"] == [1, 10, 1, 10]                   # the spared file is counted nowhere
 
 
+def test_a_node_s_scratch_folder_is_never_entered(tmp_path, monkeypatch):
+    """`integrate_with_siril` keeps `.siril-*/` beside its master while it runs, full of symlinks to
+    raw subs that are years old by mtime. The sweep does not enter a dot-prefixed folder, so those
+    links are neither counted nor unlinked, whatever their targets' age."""
+    import os
+    import time
+
+    _no_pins(monkeypatch)
+    out = tmp_path / "Processed" / "integrate_with_siril"
+    scratch = out / ".siril-abc123" / "all"
+    scratch.mkdir(parents=True)
+    live_file, raw_sub = out / "keep.fits", tmp_path / "Raw" / "sub.fit"
+    raw_sub.parent.mkdir()
+    for f in (live_file, raw_sub):
+        f.write_bytes(b"x" * 10)
+    boot = time.time() - 3600.0
+    os.utime(raw_sub, (boot - 7200.0, boot - 7200.0))                   # a raw frame, older than the boot
+    link = scratch / "00001.fit"
+    os.symlink(raw_sub, link)
+    _fake_trace(monkeypatch, {("target", "t1", "P"): [str(live_file)]})
+    ctx = _ctx(tmp_path, cart=[("target", "t1", "P")])
+
+    report = orphan_sweep.sweep(ctx, delete=True, spare_since=boot)
+
+    assert link.is_symlink() and raw_sub.exists()
+    assert report["deleted"] == 0 and report["spared"] == []
+    assert list(report["by_dir"]) == ["integrate_with_siril"]
+
+
 def test_the_boot_is_read_from_the_ray_session_name():
     import datetime
 

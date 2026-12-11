@@ -203,14 +203,21 @@ def walk_and_classify(
     An untraced file modified at or after `spare_since` (an epoch) is in
     flight, not an orphan: a running node's scratch and half-written outputs
     are in no trace, and a crash leftover is older than the app that is
-    running now. Such files go to `spared`, counted nowhere else."""
+    running now. Such files go to `spared`, counted nowhere else.
+
+    A dot-prefixed directory is a node's own scratch and is never entered:
+    `integrate_with_siril` keeps `.siril-*/` beside its master, full of
+    symlinks to raw subs and calibration masters whose mtimes are years old.
+    Stat'ed through the link, those read as crash leftovers, and the 2026-12-10
+    sweep unlinked 120 of them from under five running stacks."""
     orphans: list[tuple[str, int]] = []
     spared: list[tuple[str, int]] = []
     by_dir: dict[str, list[int]] = {}
     if output_dir is None:
         return orphans, by_dir, spared
     base = str(output_dir).rstrip("/")
-    for root, _, files in os.walk(base):
+    for root, dirs, files in os.walk(base):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
         if not files:
             continue
         rel = os.path.relpath(root, base)
