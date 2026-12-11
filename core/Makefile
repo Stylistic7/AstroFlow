@@ -191,7 +191,12 @@ frontend:
 start: frontend sweep-pi-swap sweep-vips-scratch sweep-staging sweep-siril-scratch
 	# Unbuffered: main.py's own lines ("Got first ctrl-c", the shutdown steps)
 	# reach the boot log as they happen, not when a buffer fills.
-	PYTHONUNBUFFERED=1 uv run python main.py
+	# Ray folds forwarded worker lines that differ only in words with digits
+	# into "[repeated Nx across cluster]": a `### node_exec` line differs from
+	# its siblings only in its hashes, so all but the first vanished from the
+	# boot log (8 trace lines for 27 traced items, 2026-12-10). Our `### `
+	# records are the log's ledger; they pass through untouched.
+	PYTHONUNBUFFERED=1 RAY_DEDUP_LOGS_ALLOW_REGEX='### ' uv run python main.py
 
 # Reap the scratch files a killed producer left (`.<stem>.partial.<pid>.*`,
 # `*.tmp.<pid>.*`). Runs at START, with the cluster DOWN, which is what makes it
