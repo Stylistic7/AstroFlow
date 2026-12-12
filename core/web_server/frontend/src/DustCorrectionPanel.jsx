@@ -2,8 +2,10 @@
 // dust-mote epochs the lights themselves show (`GET /api/dust/epochs`,
 // stacks/dust_runs.py). One timeline per rig on a single time axis shared by its
 // filter rows, so an epoch's width is its span in days and a boundary — a night
-// the dust changed — sits at its date in every row. An epoch's sensor drawing and
-// counts are in its tooltip, and pinned under the timeline on a click.
+// the dust changed — sits at its date in every row. Under each row, a strip of
+// the epochs' mote maps in date order, each as close under its epoch as its
+// neighbours allow and tied to it by a connector; counts and a full-size map are
+// in the tooltip, and pinned under the timeline on a click.
 import React, { useEffect, useState } from 'react';
 import { Box, Chip, Paper, Tooltip, Typography } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
@@ -20,6 +22,48 @@ const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'O
 export const W = 1000, LEFT = 44, RIGHT = 8, AXIS_H = 20, ROW_H = 30, BAR_H = 20;
 // A one-night epoch still has to be seen and hovered: never thinner than this.
 export const MIN_BAR_W = 5;
+// The mote-map strip under a row: thumbnails THUMB_W wide with THUMB_GAP between,
+// shrunk to MIN_THUMB_W when a row has more epochs than fit, wrapped onto further
+// lines past that; CONNECT_H of room above the first line for the connectors.
+export const THUMB_W = 64, MIN_THUMB_W = 36, THUMB_GAP = 4, CONNECT_H = 14, LINE_GAP = 6;
+
+// Where each thumbnail goes: `anchors` (the epochs' x, in date order) become
+// left edges no two of which overlap, each as close to centred under its anchor
+// as the others allow, all inside [lo, hi]. One line per `perLine` anchors.
+// Returns `[{line, x}]` aligned with `anchors`.
+export function layoutThumbs(anchors, w, lo, hi, gap = THUMB_GAP) {
+  const perLine = Math.max(1, Math.floor((hi - lo + gap) / (w + gap)));
+  const out = [];
+  for (let start = 0, line = 0; start < anchors.length; start += perLine, line += 1) {
+    // Clusters of neighbours that would overlap, each laid out edge to edge and
+    // centred on the mean of its anchors, merged until none overlap.
+    const step = w + gap;
+    const place = (c) => {
+      const width = c.n * step - gap;
+      c.left = Math.min(Math.max(c.sum / c.n - width / 2, lo), hi - width);
+      return c;
+    };
+    let clusters = anchors.slice(start, start + perLine).map((a) => place({ n: 1, sum: a }));
+    for (let merged = true; merged;) {
+      merged = false;
+      const next = [];
+      for (const c of clusters) {
+        const prev = next[next.length - 1];
+        if (prev && prev.left + prev.n * step > c.left) {
+          next[next.length - 1] = place({ n: prev.n + c.n, sum: prev.sum + c.sum });
+          merged = true;
+        } else next.push(c);
+      }
+      clusters = next;
+    }
+    clusters.forEach((c) => { for (let k = 0; k < c.n; k += 1) out.push({ line, x: c.left + k * step }); });
+  }
+  return out;
+}
+
+// The thumbnail width for a row of `n` maps: THUMB_W when they fit on one line,
+// narrower down to MIN_THUMB_W, then wrapping.
+export const thumbWidth = (n, span) => Math.max(MIN_THUMB_W, Math.min(THUMB_W, Math.floor((span + THUMB_GAP) / Math.max(1, n)) - THUMB_GAP));
 
 function SensorMotes({ rig, motes, width = 168 }) {
   const theme = useTheme();
@@ -100,7 +144,28 @@ function RigTimeline({ rig, rows, pinned, onPin }) {
   const span = Math.max(t1 - t0, DAY_MS);
   const start = t0 - 0.015 * span, end = t1 + 0.015 * span;
   const x = (t) => LEFT + ((W - LEFT - RIGHT) * (t - start)) / (end - start);
-  const H = AXIS_H + rows.length * ROW_H + 4;
+  const aspect = rig.height / rig.width;
+  // Per row: its bars' geometry, then its strip of mote maps (epochs with motes
+  // only: a map without motes is an empty rectangle), and the row's height.
+  let top = AXIS_H;
+  const layout = rows.map((rep) => {
+    const bars = rep.epochs.map((e) => {
+      const x0 = x(Date.parse(e.from));
+      const w = Math.max(MIN_BAR_W, x(Date.parse(e.to)) - x0);
+      return { x0, w, anchor: x0 + w / 2 };
+    });
+    const withMotes = rep.epochs.map((e, i) => i).filter((i) => rep.epochs[i].model.motes.length > 0);
+    const tw = thumbWidth(withMotes.length, W - LEFT - RIGHT);
+    const th = tw * aspect;
+    const placed = layoutThumbs(withMotes.map((i) => bars[i].anchor), tw, LEFT, W - RIGHT);
+    const lines = placed.length ? placed[placed.length - 1].line + 1 : 0;
+    const row = { rep, top, bars, tw, th,
+      thumbs: withMotes.map((i, k) => ({ index: i, ...placed[k] })),
+      height: ROW_H + (lines ? CONNECT_H + lines * (th + LINE_GAP) : 0) };
+    top += row.height;
+    return row;
+  });
+  const H = top + 4;
   const muted = theme.palette.text.secondary, grid = theme.palette.divider;
   const label = { fontFamily: 'ui-monospace, monospace', fontSize: 10, fill: muted };
   const fillOf = (model) => (model.final ? theme.palette.success.main : theme.palette.warning.main);
@@ -113,19 +178,43 @@ function RigTimeline({ rig, rows, pinned, onPin }) {
           <text x={x(t) + 3} y={AXIS_H - 7} style={label}>{text}</text>
         </g>
       ))}
-      {rows.map((rep, ri) => {
-        const top = AXIS_H + ri * ROW_H, y = top + (ROW_H - BAR_H) / 2;
+      {layout.map(({ rep, top, bars, tw, th, thumbs }, ri) => {
+        const y = top + (ROW_H - BAR_H) / 2;
+        const stripTop = top + ROW_H + CONNECT_H;
+        const pin = (i) => pinned && pinned.system === rep.system && pinned.index === i;
+        const toggle = (i) => () => onPin(pin(i) ? null : { system: rep.system, index: i });
         return (
           <g key={rep.system} data-testid="filter-row" data-filter={rep.filter}>
+            {ri > 0 && <line x1={0} x2={W} y1={top} y2={top} stroke={grid} strokeDasharray="2 3" />}
             <text x={4} y={top + ROW_H / 2 + 4} style={{ ...label, fontSize: 12, fontWeight: 600, fill: theme.palette.text.primary }}>{rep.filter || '—'}</text>
+            {thumbs.map(({ index, line, x: tx }) => {
+              const ty = stripTop + line * (th + LINE_GAP);
+              const e = rep.epochs[index];
+              const s = tw / rig.width;
+              return (
+                <g key={`t${index}`}>
+                  <line data-testid="connector" x1={bars[index].anchor} y1={y + BAR_H} x2={tx + tw / 2} y2={ty}
+                    stroke={muted} strokeWidth={0.8} opacity={0.7} />
+                  <Tooltip title={<EpochDetails rig={rig} filter={rep.filter} epoch={e} />} placement="top" arrow>
+                    <g data-testid="mote-map" data-epoch={index} transform={`translate(${tx},${ty})`} style={{ cursor: 'pointer' }} onClick={toggle(index)}>
+                      <rect width={tw} height={th} rx={2} fill={theme.palette.mode === 'dark' ? '#2a2a2a' : '#e9e9e9'}
+                        stroke={pin(index) ? theme.palette.text.primary : grid} strokeWidth={pin(index) ? 1.5 : 1} />
+                      {e.model.motes.map((m, k) => (
+                        <circle key={k} cx={m.x * s} cy={m.y * s} r={Math.max(2.4, m.extent * s)}
+                          fill={theme.palette.mode === 'dark' ? '#000' : '#222'} fillOpacity={Math.min(1, 0.5 + 10 * m.depth)} />
+                      ))}
+                    </g>
+                  </Tooltip>
+                </g>
+              );
+            })}
             {rep.epochs.map((e, i) => {
-              const x0 = x(Date.parse(e.from));
-              const w = Math.max(MIN_BAR_W, x(Date.parse(e.to)) - x0);
-              const isPinned = pinned && pinned.system === rep.system && pinned.index === i;
+              const { x0, w } = bars[i];
+              const isPinned = pin(i);
               return (
                 <Tooltip key={e.model.epoch || i} title={<EpochDetails rig={rig} filter={rep.filter} epoch={e} />} placement="top" arrow>
                   <g data-testid="epoch" data-from={day(e.from)} data-to={day(e.to)} style={{ cursor: 'pointer' }}
-                    onClick={() => onPin(isPinned ? null : { system: rep.system, index: i })}>
+                    onClick={toggle(i)}>
                     <rect x={x0} y={y} width={w} height={BAR_H} rx={3} fill={fillOf(e.model)} opacity={isPinned ? 1 : 0.8}
                       stroke={isPinned ? theme.palette.text.primary : 'none'} strokeWidth={1.5} />
                     {w > 26 && e.model.motes.length > 0 && (
@@ -137,9 +226,9 @@ function RigTimeline({ rig, rows, pinned, onPin }) {
                 </Tooltip>
               );
             })}
-            {rep.epochs.slice(1).map((e) => (
+            {rep.epochs.slice(1).map((e, k) => (
               <Tooltip key={`b${e.model.epoch || e.from}`} title={`dust changed ${day(e.from)}`}>
-                <line data-testid="boundary" data-date={day(e.from)} x1={x(Date.parse(e.from))} x2={x(Date.parse(e.from))}
+                <line data-testid="boundary" data-date={day(e.from)} x1={bars[k + 1].x0} x2={bars[k + 1].x0}
                   y1={top + 1} y2={top + ROW_H - 1} stroke={theme.palette.error.main} strokeWidth={2} />
               </Tooltip>
             ))}
@@ -187,8 +276,9 @@ export default function DustCorrectionPanel() {
         Every camera at every focal length, with the dust-mote epochs its own lights show, per filter, on one
         time axis per rig: an epoch is as wide as the days it spans, green once final (its motes agree between
         halves of its pointings to within half a percent of sky, never to change again), amber while provisional,
-        the number on it its mote count (none when it has no motes). A red line is a night the dust decidedly changed. Hover an epoch for its
-        motes on the sensor; click to keep them below the timeline.
+        the number on it its mote count (none when it has no motes). A red line is a night the dust decidedly changed.
+        Under each row are the motes on the sensor of every epoch that has any, in date order, each tied to its
+        epoch by a line. Hover a bar or a map for the details; click to keep them below the timeline.
       </>}>
       {ordered.length === 0 && (
         <Typography color="text.secondary">No dust epochs yet — the fold runs once a rig's runs are measured.</Typography>

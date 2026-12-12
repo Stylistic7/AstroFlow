@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import DustCorrectionPanel, { MIN_BAR_W, axisTicks } from './DustCorrectionPanel.jsx';
+import DustCorrectionPanel, { MIN_BAR_W, THUMB_GAP, THUMB_W, axisTicks, layoutThumbs, thumbWidth } from './DustCorrectionPanel.jsx';
 
 const RIG = { camera: 'ZWO ASI6200MM Pro', camera_id: '61e051a5', focal_length: 351, width: 9576, height: 6388 };
 const model = (epoch, motes = 0, final = true) => ({ epoch, final, error: final ? null : 0.012, hash: epoch, run: 'r',
@@ -67,4 +67,49 @@ test('clicking an epoch pins its sensor drawing and counts under the timeline', 
   expect(card.querySelectorAll('circle')).toHaveLength(5);
   fireEvent.click(epochs[2]);
   expect(screen.queryByTestId('pinned-epoch')).toBeNull();
+});
+
+
+const box = (g) => {
+  const [, tx, ty] = g.getAttribute('transform').match(/translate\(([-0-9.e]+),([-0-9.e]+)\)/).map(Number);
+  const r = g.querySelector('rect');
+  return { x: tx, y: ty, w: num(r, 'width'), h: num(r, 'height') };
+};
+
+test('every epoch with motes gets a mote map under its row, tied to its bar; an epoch without motes gets none', async () => {
+  render(<DustCorrectionPanel />);
+  const maps = await screen.findAllByTestId('mote-map');
+  expect(maps.map((m) => m.querySelectorAll('circle').length)).toEqual([2, 5, 1]);   // h1, o1, o2; h2 has no motes
+  expect(screen.getAllByTestId('connector')).toHaveLength(3);
+  const bars = screen.getAllByTestId('epoch').map((g) => g.querySelector('rect'));
+  // H's map sits below H's bars and above O's.
+  expect(box(maps[0]).y).toBeGreaterThan(num(bars[0], 'y') + num(bars[0], 'height'));
+  expect(box(maps[0]).y).toBeLessThan(num(bars[2], 'y'));
+  // Each connector starts at its epoch's bar and ends at the top centre of its map.
+  const [c0] = screen.getAllByTestId('connector');
+  expect(num(c0, 'x1')).toBeCloseTo(num(bars[0], 'x') + num(bars[0], 'width') / 2, 6);
+  expect(num(c0, 'x2')).toBeCloseTo(box(maps[0]).x + box(maps[0]).w / 2, 6);
+  expect(num(c0, 'y2')).toBeCloseTo(box(maps[0]).y, 6);
+});
+
+test('a map sits centred under its epoch when there is room, and maps never overlap', () => {
+  const placed = layoutThumbs([200, 600], 64, 44, 992);
+  expect(placed).toEqual([{ line: 0, x: 168 }, { line: 0, x: 568 }]);
+  // A burst of epochs at one date fans out in date order around it, inside the bounds.
+  const burst = layoutThumbs([500, 501, 502, 503, 504], 64, 44, 992);
+  const xs = burst.map((p) => p.x);
+  xs.slice(1).forEach((x, i) => expect(x - xs[i]).toBeGreaterThanOrEqual(64 + THUMB_GAP - 1e-9));
+  expect((xs[0] + xs[4] + 64) / 2).toBeCloseTo(502, 0);
+  // Pressed against an edge, they stay inside it.
+  const edge = layoutThumbs([990, 991, 992], 64, 44, 992).map((p) => p.x);
+  expect(edge[2] + 64).toBeLessThanOrEqual(992);
+});
+
+test('a crowded row shrinks its maps, then wraps them onto further lines in date order', () => {
+  expect(thumbWidth(3, 948)).toBe(THUMB_W);
+  expect(thumbWidth(20, 948)).toBe(43);
+  expect(thumbWidth(40, 948)).toBe(36);
+  const placed = layoutThumbs(Array.from({ length: 40 }, (_, i) => 500 + i), 36, 44, 992);
+  expect(new Set(placed.map((p) => p.line))).toEqual(new Set([0, 1]));
+  expect(placed.filter((p) => p.line === 0)).toHaveLength(23);
 });
