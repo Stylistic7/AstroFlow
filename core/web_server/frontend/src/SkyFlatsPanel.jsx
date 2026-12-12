@@ -1,5 +1,7 @@
-// Night-Sky Flats: the "eternal" cleaned night-sky flats each rig has, per
-// filter (`GET /api/sky_flats`), and a plan dialog. A plan is five
+// Night-Sky Flats: the "eternal" cleaned night-sky flats each rig has, one card
+// per filter (`GET /api/sky_flats`): the newest flat drawn large, as itself or
+// as the fine structure the vignetting and ramp leave (the etalon), with what
+// was measured of it; and a plan dialog. A plan is five
 // "SkyFlat <filter> <field> <n>" panes around a blank field chosen for the
 // night (`GET /api/sky_flats/fields`, core/stacks/sky_flat_plans.py); the
 // dialog shows the picked field's panes as Telescopius pane lines to copy,
@@ -8,8 +10,9 @@
 // promoting them.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  Radio, Snackbar, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography,
+  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Paper,
+  Radio, Snackbar, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton,
+  ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { CopyToClipboard } from 'react-copy-to-clipboard';
@@ -26,69 +29,131 @@ const todayLocal = () => {
 
 // A ramp at or above this (peak-to-peak across the frame) is worth a look.
 const RAMP_NOTICE_PCT = 1.0;
+const NARROWBAND = new Set(['H', 'S', 'O']);
+// The structure view's colour stops, as the thumbnail route draws them
+// (web_server/backend/sky_flats.py `_DIVERGING`), for its legend.
+const DIVERGING_CSS = 'linear-gradient(90deg, rgb(56,152,230), rgb(40,88,150), rgb(28,28,30), rgb(170,80,40), rgb(245,150,60))';
+const signed = (v, digits = 2) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(digits)}%`;
+const ageDays = (s) => Math.max(0, Math.round((Date.now() - new Date(s).getTime()) / 86400000));
 
-function RampNote({ pct, angle }) {
-  if (pct == null) return null;
-  const notable = pct >= RAMP_NOTICE_PCT;
+// One measured property of a flat: a label, its value, an explanation on hover.
+function Metric({ label, value, help, tone }) {
   return (
-    <Tooltip title={
-      `A linear gradient of ${pct.toFixed(2)}% across the frame, rising toward the arrow (as the flat is shown). `
-      + 'It might be light pollution baked into the flat, or a real optical term (an off-centre axis, a tilted sensor); '
-      + 'it is shown, never removed.'}>
-      <Stack direction="row" spacing={0.5} alignItems="center" component="span">
-        <Typography variant="caption" color={notable ? 'warning.main' : 'text.secondary'}>
-          ramp {pct.toFixed(pct < 1 ? 2 : 1)}%
+    <Tooltip title={help} placement="top">
+      <Box sx={{ minWidth: 0 }}>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', textTransform: 'uppercase', letterSpacing: 0.4, fontSize: 10.5 }}>
+          {label}
         </Typography>
-        <Box component="span" sx={{ display: 'inline-block', transform: `rotate(${angle}deg)`, lineHeight: 1,
-          color: notable ? 'warning.main' : 'text.secondary', fontSize: 13 }}>→</Box>
-      </Stack>
+        <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500 }} color={tone || 'text.primary'}>
+          {value}
+        </Typography>
+      </Box>
     </Tooltip>
   );
 }
 
-function FlatThumb({ flat }) {
-  if (!flat.built) return null;
-  const src = `/api/sky_flats/${flat.id}/thumbnail.png?w=240`;
+function Legend({ view, flat }) {
+  const [lo, hi] = flat.flat_range_pct || [null, null];
+  const span = flat.structure_range_pct;
+  const labels = view === 'structure'
+    ? (span != null ? [signed(-span), '0', signed(span)] : [])
+    : (lo != null ? [signed(lo), 'level', signed(hi)] : []);
+  if (!labels.length) return null;
   return (
-    <Box component="a" href={`/api/sky_flats/${flat.id}/thumbnail.png?w=1200`} target="_blank" rel="noreferrer"
-      sx={{ display: 'block', lineHeight: 0, flex: '0 0 auto' }}>
-      <Box component="img" src={src} alt="night-sky flat" loading="lazy"
-        sx={{ width: 120, height: 'auto', borderRadius: 0.5, border: 1, borderColor: 'divider', display: 'block' }} />
+    <Box sx={{ mt: 0.75 }} data-testid="legend">
+      <Box sx={{ height: 6, borderRadius: 3, background: view === 'structure' ? DIVERGING_CSS : 'linear-gradient(90deg, #000, #fff)',
+        border: 1, borderColor: 'divider' }} />
+      <Stack direction="row" justifyContent="space-between" sx={{ mt: 0.25 }}>
+        {labels.map((l) => <Typography key={l} variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', fontSize: 10.5 }}>{l}</Typography>)}
+      </Stack>
     </Box>
   );
 }
 
-function FlatSummary({ flats }) {
-  if (!flats.length) return <Typography variant="body2" color="text.secondary">None yet</Typography>;
+function FlatCard({ rig, row, onPlan }) {
+  const [view, setView] = useState('flat');
+  const flats = row.sky_flats;
   const f = flats[0];
+  const name = FILTER_NAMES[row.filter] || row.filter;
+  const structureName = NARROWBAND.has(row.filter) ? 'Etalon' : 'Fine structure';
+  const plan = (
+    <Button size="small" variant="outlined" disabled={!rig.ip} onClick={() => onPlan(row)}>Plan…</Button>
+  );
+  if (!f) {
+    return (
+      <Paper variant="outlined" data-testid="flat-card" sx={{ p: 1.5, borderStyle: 'dashed', display: 'flex', flexDirection: 'column', gap: 1, justifyContent: 'space-between', minHeight: 120 }}>
+        <Typography variant="h6" sx={{ fontWeight: 600, lineHeight: 1.2 }}>{name}</Typography>
+        <Typography variant="body2" color="text.secondary">No night-sky flat yet.</Typography>
+        <Box>{plan}</Box>
+      </Paper>
+    );
+  }
+  const src = (w) => `/api/sky_flats/${f.id}/thumbnail.png?w=${w}&view=${view}`;
+  const ramp = f.ramp_pct;
+  const rampNotable = ramp != null && ramp >= RAMP_NOTICE_PCT;
+  const age = ageDays(f.newest_date);
   return (
-    <Stack direction="row" spacing={1.5} alignItems="center">
-      <FlatThumb flat={f} />
-    <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap' }}>
-      <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-        {day(f.newest_date)} · {f.frames} frames
-      </Typography>
-      {!f.built && <Chip size="small" label="building" />}
-      {f.built && f.good === true && <Chip size="small" color="success" label="good" />}
-      {f.built && f.good === false && <Chip size="small" color="warning" label="check" />}
-      {f.rms != null && (
-        <Tooltip title="RMS of the flat's residual after smoothing: lower is cleaner">
-          <Typography variant="caption" color="text.secondary">rms {(100 * f.rms).toFixed(2)}%</Typography>
-        </Tooltip>
+    <Paper variant="outlined" data-testid="flat-card" sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 1 }}>
+      <Stack direction="row" alignItems="baseline" spacing={1} sx={{ flexWrap: 'wrap' }}>
+        <Typography variant="h6" sx={{ fontWeight: 600, lineHeight: 1.2 }}>{name}</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+          {day(f.newest_date)} · {age === 0 ? 'today' : `${age} day${age === 1 ? '' : 's'} ago`}
+        </Typography>
+        <Box sx={{ flex: 1 }} />
+        {!f.built && <Chip size="small" label="building" />}
+        {f.built && f.good === true && <Chip size="small" color="success" label="good" />}
+        {f.built && f.good === false && <Tooltip title={f.reason || 'This flat was built without a usable pattern'}><Chip size="small" color="warning" label="check" /></Tooltip>}
+      </Stack>
+      {f.built && (
+        <>
+          <Box sx={{ position: 'relative' }}>
+            <Box component="a" href={src(1200)} target="_blank" rel="noreferrer" sx={{ display: 'block', lineHeight: 0 }}>
+              <Box component="img" src={src(720)} alt={`${name} night-sky flat, ${view === 'structure' ? structureName.toLowerCase() : 'as built'}`} loading="lazy"
+                sx={{ width: '100%', aspectRatio: `${rig.sensor[0]} / ${rig.sensor[1]}`, objectFit: 'cover', borderRadius: 1, border: 1, borderColor: 'divider', display: 'block', bgcolor: 'action.hover' }} />
+            </Box>
+            <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && setView(v)}
+              sx={{ position: 'absolute', top: 8, left: 8, bgcolor: 'background.paper', opacity: 0.92,
+                '& .MuiToggleButton-root': { py: 0.25, px: 1, fontSize: 11, textTransform: 'none' } }}>
+              <ToggleButton value="flat">Flat</ToggleButton>
+              <ToggleButton value="structure">{structureName}</ToggleButton>
+            </ToggleButtonGroup>
+          </Box>
+          <Legend view={view} flat={f} />
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))', gap: 1.25, mt: 0.5 }}>
+            {f.vignetting_pct != null && (
+              <Metric label="Vignetting" value={f.vignetting_pct >= 0 ? `${f.vignetting_pct.toFixed(1)}%` : `corners ${signed(-f.vignetting_pct, 1)}`}
+                help="How much darker the corners are than the centre, from the radial part of a fit to the flat. Negative means the corners are brighter." />
+            )}
+            {f.structure_p2p_pct != null && (
+              <Metric label={structureName} value={`${f.structure_p2p_pct.toFixed(2)}% p–p`}
+                help={`What the vignetting and the ramp leave: ${NARROWBAND.has(row.filter) ? "mostly the sensor's etalon cells, which this flat exists to capture" : 'fine sensor structure and residual dust'}. The spread between its 1st and 99th percentiles; rms ${f.structure_rms_pct.toFixed(3)}%.`} />
+            )}
+            {ramp != null && (
+              <Metric label="Ramp" tone={rampNotable ? 'warning.main' : undefined}
+                value={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
+                  {ramp.toFixed(ramp < 1 ? 2 : 1)}%
+                  <Box component="span" sx={{ display: 'inline-block', transform: `rotate(${f.ramp_angle_deg}deg)`, lineHeight: 1 }}>→</Box>
+                </Box>}
+                help={`A linear gradient of ${ramp.toFixed(2)}% across the frame, rising toward the arrow (as the flat is shown). It might be light pollution baked into the flat, or a real optical term (an off-centre axis, a tilted sensor); it is shown, never removed.`} />
+            )}
+            <Metric label="Dust" value={f.motes_cleaned ? `${f.motes_cleaned} mote${f.motes_cleaned === 1 ? '' : 's'} cleaned` : 'clean'}
+              help="Dust motes found in the flat and divided out, so the flat stays valid as the dust changes; each epoch's dust is corrected separately (Dust Correction)." />
+            <Metric label="Frames" value={f.frames ?? '—'} help="Blank-sky frames combined into this flat, across five dithered pointings." />
+          </Box>
+        </>
       )}
-      {f.motes_cleaned > 0 && (
-        <Tooltip title="Dust motes found in the flat and divided out, so the flat stays valid as the dust changes">
-          <Typography variant="caption" color="text.secondary">{f.motes_cleaned} {f.motes_cleaned === 1 ? "mote" : "motes"} cleaned</Typography>
-        </Tooltip>
-      )}
-      <RampNote pct={f.ramp_pct} angle={f.ramp_angle_deg} />
-      {flats.length > 1 && <Typography variant="caption" color="text.secondary">+{flats.length - 1} older</Typography>}
-    </Stack>
-    </Stack>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mt: 'auto', pt: 0.5 }}>
+        {flats.length > 1
+          ? <Tooltip title={flats.slice(1).map((o) => day(o.newest_date)).join(', ')}><Typography variant="caption" color="text.secondary">+{flats.length - 1} older</Typography></Tooltip>
+          : <span />}
+        {plan}
+      </Stack>
+    </Paper>
   );
 }
 
-function PlanDialog({ open, onClose, rig, row }) {
+function PlanDialog({ open, onClose, rig, row: initial }) {
+  const [row, setRow] = useState(initial);
   const [date, setDate] = useState(todayLocal());
   const [ranking, setRanking] = useState(null);
   const [fieldId, setFieldId] = useState(null);
@@ -142,9 +207,12 @@ function PlanDialog({ open, onClose, rig, row }) {
         <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 2, mt: 1 }}>
           <TextField size="small" type="date" label="Night of" value={date}
             onChange={(e) => setDate(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <TextField size="small" type="number" label="Exposure (s)" value={row.exposure_s} sx={{ width: 110 }}
+            inputProps={{ min: 1, step: 10 }} onChange={(e) => setRow({ ...row, exposure_s: Number(e.target.value) })} />
+          <TextField size="small" type="number" label="Frames / pane" value={row.frames_per_pane} sx={{ width: 110 }}
+            inputProps={{ min: 1, step: 1 }} onChange={(e) => setRow({ ...row, frames_per_pane: Number(e.target.value) })} />
           <Typography variant="body2" color="text.secondary">
-            5 panes × {row.frames_per_pane} × {row.exposure_s} s
-            {ranking ? ` ≈ ${Math.round(ranking.plan_minutes)} min` : ''}
+            5 panes{ranking ? ` ≈ ${Math.round(ranking.plan_minutes)} min` : ''}
           </Typography>
         </Stack>
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
@@ -208,7 +276,7 @@ function PlanDialog({ open, onClose, rig, row }) {
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>{result ? 'Done' : 'Cancel'}</Button>
-        <Button variant="contained" disabled={!fieldId || busy || !!result} onClick={send}>
+        <Button variant="contained" disabled={!fieldId || busy || !!result || !(row.exposure_s > 0) || !(row.frames_per_pane > 0)} onClick={send}>
           Add to ASIAir
         </Button>
       </DialogActions>
@@ -217,33 +285,9 @@ function PlanDialog({ open, onClose, rig, row }) {
   );
 }
 
-function FilterRow({ rig, row, onChange, onPlan }) {
-  return (
-    <TableRow>
-      <TableCell sx={{ fontWeight: 500 }}>{FILTER_NAMES[row.filter] || row.filter}</TableCell>
-      <TableCell><FlatSummary flats={row.sky_flats} /></TableCell>
-      <TableCell>
-        <TextField size="small" type="number" value={row.exposure_s} sx={{ width: 96 }}
-          inputProps={{ min: 1, step: 10 }} onChange={(e) => onChange({ ...row, exposure_s: Number(e.target.value) })} />
-      </TableCell>
-      <TableCell>
-        <TextField size="small" type="number" value={row.frames_per_pane} sx={{ width: 80 }}
-          inputProps={{ min: 1, step: 1 }} onChange={(e) => onChange({ ...row, frames_per_pane: Number(e.target.value) })} />
-      </TableCell>
-      <TableCell align="right">
-        <Button size="small" variant="outlined" disabled={!rig.ip || !(row.exposure_s > 0) || !(row.frames_per_pane > 0)}
-          onClick={() => onPlan(row)}>
-          Plan…
-        </Button>
-      </TableCell>
-    </TableRow>
-  );
-}
-
 export default function SkyFlatsPanel() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  const [edits, setEdits] = useState({});
   const [dialog, setDialog] = useState(null);
 
   const load = useCallback(async () => {
@@ -260,38 +304,25 @@ export default function SkyFlatsPanel() {
   if (error) return <PanelStatus title="Night-Sky Flats" error={`Night-sky flats unavailable: ${error}`} />;
   if (data === null) return <PanelStatus title="Night-Sky Flats">Loading night-sky flats…</PanelStatus>;
 
-  const rowOf = (rig, r) => edits[`${rig.key}/${r.filter}`] || r;
-
   return (
     <PanelPage title="Night-Sky Flats" intro={<>
         A night-sky flat is a median of blank sky, shot at five slightly different pointings so the stars cancel
-        and only the optics remain. It is cleaned of dust motes, so it stays valid while the dust changes — dust
-        is corrected separately, per epoch (Dust Correction). Each rig needs one per filter. “Plan…” picks a blank
-        field well placed that night and adds the plan to the rig's ASIAir; frames shot as its
+        and only the optics remain: vignetting, any ramp, and in narrowband the sensor's etalon cells, lit by the
+        same emission lines as the science frames. It is cleaned of dust motes, so it stays valid while the dust
+        changes — dust is corrected separately, per epoch (Dust Correction). Each rig needs one per filter. Switch a
+        card to its etalon view to see the fine structure with the vignetting taken out; click the picture for it full size.
+        “Plan…” picks a blank field well placed that night and adds the plan to the rig's ASIAir; frames shot as its
         <Box component="span" sx={{ fontFamily: 'monospace' }}> SkyFlat </Box>panes become a night-sky flat by themselves.
       </>}>
       {data.rigs.length === 0 && <Typography color="text.secondary">No rigs are connected.</Typography>}
         {data.rigs.map((rig) => (
           <PanelSection key={rig.key} title={`${rigName(rig.name)} · ${Math.round(rig.focal_mm)} mm`}
             meta={`field ${rig.fov_deg[0]}° × ${rig.fov_deg[1]}°${rig.ip ? '' : ' · offline: plans cannot be sent'}`}>
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Filter</TableCell>
-                  <TableCell>Newest night-sky flat</TableCell>
-                  <TableCell>Exposure (s)</TableCell>
-                  <TableCell>Frames / pane</TableCell>
-                  <TableCell />
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {rig.filters.map((r) => (
-                  <FilterRow key={r.filter} rig={rig} row={rowOf(rig, r)}
-                    onChange={(nr) => setEdits((e) => ({ ...e, [`${rig.key}/${r.filter}`]: nr }))}
-                    onPlan={(row) => setDialog({ rig, row })} />
-                ))}
-              </TableBody>
-            </Table>
+            <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))' }}>
+              {rig.filters.map((r) => (
+                <FlatCard key={r.filter} rig={rig} row={r} onPlan={(row) => setDialog({ rig, row })} />
+              ))}
+            </Box>
           </PanelSection>
         ))}
       {dialog && <PlanDialog open onClose={() => { setDialog(null); load(); }} rig={dialog.rig} row={dialog.row} />}

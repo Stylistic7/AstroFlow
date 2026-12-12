@@ -75,11 +75,15 @@ def _sky_flat_record(sf: dict) -> dict:
         ramp = ramp_of(path) if path else None
     except (OSError, ValueError):
         ramp = None
+    m = ramp or {}
     return {
-        "ramp_pct": ramp and ramp["ramp_pct"], "ramp_angle_deg": ramp and ramp["angle_deg"],
+        "ramp_pct": m.get("ramp_pct"), "ramp_angle_deg": m.get("angle_deg"),
+        "vignetting_pct": m.get("vignetting_pct"),
+        "structure_rms_pct": m.get("structure_rms_pct"), "structure_p2p_pct": m.get("structure_p2p_pct"),
+        "flat_range_pct": m.get("flat_range_pct"), "structure_range_pct": m.get("structure_range_pct"),
         "id": sf["stable_hash"], "source_stack_id": sf.get("source_stack_id"),
         "frames": sf.get("n_frames"), "newest_date": sf.get("newest_date"),
-        "built": path is not None, "good": q.get("good"), "rms": q.get("rms"),
+        "built": path is not None, "good": q.get("good"), "reason": q.get("reason"),
         "motes_cleaned": len(q.get("motes") or []),
     }
 
@@ -202,12 +206,29 @@ def push_sky_flat_plan():
     return jsonify({"plan_name": name, **summary, **result})
 
 
+# The fine-structure view's diverging scale, from below the flat's level
+# through neutral to above it: the stops of a dark-centred map, so the etalon's
+# cells read on the page's light and dark grounds alike.
+_DIVERGING = ((-1.0, (56, 152, 230)), (-0.5, (40, 88, 150)), (0.0, (28, 28, 30)),
+              (0.5, (170, 80, 40)), (1.0, (245, 150, 60)))
+
+
+def _diverging(t):
+    """RGB uint8 for `t` in [-1, 1] on `_DIVERGING`."""
+    import numpy as np
+    xs = [x for x, _ in _DIVERGING]
+    return np.stack([np.interp(t, xs, [c[k] for _, c in _DIVERGING]) for k in range(3)], -1).astype(np.uint8)
+
+
 @sky_flats_bp.route("/api/sky_flats/<sky_flat_id>/thumbnail.png")
 def sky_flat_thumbnail(sky_flat_id):
-    """A small, stretched picture of the BUILT night-sky flat, to eyeball it:
-    vignetting, dust shadows, a ramp. The flat is near 1.0 everywhere, so it
-    is shown with a percentile stretch (0.5-99.5% of its own values), not the
-    sky autostretch, which assumes a dark background."""
+    """A stretched picture of the BUILT night-sky flat, to eyeball it.
+    `view=flat` (the default): the flat itself in grey over its own 0.5-99.5 %
+    range about its level — vignetting, a ramp, the strongest etalon cells.
+    `view=structure`: what the vignetting and the ramp leave
+    (`stacks.sky_flat_ramp.residual_of`) on a diverging scale symmetric about
+    zero — the etalon's cells, residual dust. The ranges are the measurement's
+    (`flat_range_pct`, `structure_range_pct`), the ones the panel labels."""
     import io
 
     import numpy as np
@@ -215,19 +236,32 @@ def sky_flat_thumbnail(sky_flat_id):
     from PIL import Image
     from file_io.generic import read_image
     from stacks.sky_flat import sky_flat_master_path
+    from stacks.sky_flat_ramp import SAMPLE, ramp_of, views_of
 
     path = sky_flat_master_path(sky_flat_id, context.output_dir)
     if path is None:
         abort(404, description=f"night-sky flat {sky_flat_id} is not built")
+    view = request.args.get("view", "flat")
+    if view not in ("flat", "structure"):
+        abort(400, description=f"view must be flat or structure, not {view!r}")
     width = max(64, min(int(request.args.get("w", 360)), 1200))
+    m = ramp_of(path) or {}
     img = np.asarray(read_image(path))
     if img.ndim == 3:
         img = img[..., 0]
-    img = np.asarray(img[::8, ::8], np.float32)
-    ok = np.isfinite(img) & (img > 0)
-    lo, hi = np.percentile(img[ok], [0.5, 99.5]) if ok.any() else (0.0, 1.0)
-    v = np.clip((np.nan_to_num(img) - lo) / max(hi - lo, 1e-9), 0, 1)
-    pic = Image.fromarray((v * 255).astype(np.uint8))
+    # The sampling the measurement used, so the picture's smoothing and the
+    # legend's range are the same ones.
+    flat, residual = views_of(img[::SAMPLE, ::SAMPLE])
+    if view == "structure":
+        span = (m.get("structure_range_pct") or 100 * float(np.nanpercentile(np.abs(residual), 99.5))) / 100
+        pic = Image.fromarray(_diverging(np.clip(np.nan_to_num(residual) / max(span, 1e-9), -1, 1)))
+    else:
+        lo, hi = (np.asarray(m["flat_range_pct"]) / 100 if m.get("flat_range_pct")
+                  else np.nanpercentile(flat, [0.5, 99.5]))
+        v = np.clip((np.nan_to_num(flat, nan=float(np.nanmedian(flat))) - lo) / max(hi - lo, 1e-9), 0, 1)
+        pic = Image.fromarray((v * 255).astype(np.uint8))
+    if pic.width < width:                     # the full-size view: up, smoothly
+        pic = pic.resize((width, round(width * pic.height / pic.width)), Image.LANCZOS)
     pic.thumbnail((width, width))
     buf = io.BytesIO()
     pic.save(buf, format="PNG")

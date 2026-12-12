@@ -37,3 +37,38 @@ def test_each_ranked_field_carries_its_five_panes_for_the_filter(client):
 def test_the_ranking_needs_the_filter_that_names_the_panes(client):
     c, _ = client
     assert c.get("/api/sky_flats/fields?rig=r1&date=2026-12-04").status_code == 400
+
+
+def test_the_thumbnail_draws_the_flat_or_its_fine_structure(client, monkeypatch, tmp_path):
+    """`view=flat` is grey, `view=structure` is the diverging scale, and the
+    structure view no longer shows the vignetting: its corners and centre
+    come out alike."""
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    import stacks.sky_flat as sky_flat
+    import stacks.sky_flat_ramp as ramp
+    c, _ = client
+    H, W = 480, 720
+    yy, xx = np.mgrid[0:H, 0:W]
+    r2 = ((xx - W / 2) ** 2 + (yy - H / 2) ** 2) / (0.25 * (W * W + H * H))
+    flat = (1.0 - 0.05 * r2 + 0.003 * np.sin(xx / 40.0) * np.sin(yy / 30.0)) * 0.5
+    monkeypatch.setattr(sky_flat, "sky_flat_master_path", lambda sid, out: tmp_path / "f.fits")
+    import file_io.generic as generic
+    monkeypatch.setattr(generic, "read_image", lambda p: flat)
+    monkeypatch.setattr(ramp, "ramp_of", lambda p: ramp.measure_ramp(flat[::16, ::16]))
+
+    grey = Image.open(io.BytesIO(c.get("/api/sky_flats/x/thumbnail.png?w=90").data))
+    assert grey.mode == "L"
+    g = np.asarray(grey, float)
+    assert g[g.shape[0] // 2, g.shape[1] // 2] > g[1, 1] + 60            # the vignetting: corners darker
+
+    rgb = Image.open(io.BytesIO(c.get("/api/sky_flats/x/thumbnail.png?w=90&view=structure").data))
+    assert rgb.mode == "RGB"
+    a = np.asarray(rgb, float)
+    corner = a[:8, :8].mean(axis=(0, 1)); centre = a[a.shape[0] // 2 - 4:a.shape[0] // 2 + 4, a.shape[1] // 2 - 4:a.shape[1] // 2 + 4].mean(axis=(0, 1))
+    assert a.std() > 20                                                    # the cells are drawn
+    assert np.abs(corner.mean() - centre.mean()) < 40                      # the vignetting is not
+    assert c.get("/api/sky_flats/x/thumbnail.png?view=other").status_code == 400
