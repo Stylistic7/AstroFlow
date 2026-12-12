@@ -76,11 +76,16 @@ TIMEOUT_S = 1800.0
 # model cache rc-astro never had.
 INPUT = "tiff-unit"
 
-# A product's sky may differ from its input's by at most this fraction: the
-# three tools leave the sky where it is (deconvolution and star removal
-# conserve it, denoising keeps its median), so a product further off is one
-# rc-astro rescaled, and it is refused rather than published.
-SCALE_TOLERANCE = 0.02
+# A product's sky may differ from its input's by at most this fraction: a
+# product further off is one rc-astro rescaled, and it is refused rather than
+# published. Deconvolution and star removal leave the sky median where it is
+# (0.1 % measured on 75a1's panels); denoising moves it by a fraction of the
+# noise, and NXT is handed its sky NXT_SKY_SIGMAS (30) sigma above zero, so a
+# 0.6 sigma shift read as 2.0 % and a 2 % band refused a sound tile (16:05,
+# 2026-12-11). A rescale of an image that is not unit-interval moves the sky
+# by the peak's excess or by an order of magnitude; the hand-off keeps the
+# image unit-interval, and this band is the second line behind it.
+SCALE_TOLERANCE = 0.05
 
 
 def _run(subcommand_args: list[str], timeout: float | None) -> None:
