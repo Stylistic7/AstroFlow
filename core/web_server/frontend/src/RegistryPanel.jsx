@@ -24,30 +24,37 @@ import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Paper from '@mui/material/Paper';
 import Switch from '@mui/material/Switch';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableContainer from '@mui/material/TableContainer';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
-import { PanelPage, PanelStatus } from './PanelPage.jsx';
+import CodeView from './CodeView.jsx';
+import { PanelPage, PanelSection, PanelStatus } from './PanelPage.jsx';
+
+// What a pipeline can build, in the order it builds them.
+const LEVELS = ['Stack', 'Target', 'Mosaic', 'Sky'];
+
+// A single-channel finish's swatch: the colour its filter is drawn in.
+const CHANNEL_COLOURS = {
+    H: '#e5484d', S: '#d97b3a', O: '#2fb8ac', R: '#e5484d', G: '#4cae5b', B: '#4a7fe0', L: '#d8d8d8',
+};
 
 const KINDS = {
     pipelines: {
         title: 'Pipelines',
         installDir: '~/AstroFlow/pipelines/',
-        extraHeader: 'Processes',
-        extra: (r) => (r.processes ?? []).join(', '),
-        badge: (r) => (r.listed === false ? 'internal' : null),
+        groups: [
+            { title: 'Pipelines', meta: 'what turns frames into pictures', keep: (r) => r.listed !== false },
+            { title: 'Internal', meta: 'used by AstroFlow itself, not offered in menus', keep: (r) => r.listed === false },
+        ],
     },
     finishes: {
         title: 'Finishes',
         installDir: '~/AstroFlow/finishes/',
-        extraHeader: 'Reads',
-        extra: (r) => (r.reads ?? []).join(', '),
-        badge: (r) => (r.role && r.role !== 'none' ? `channel ${r.role}` : null),
+        groups: [
+            { title: 'Palettes', meta: 'combine several channels into one picture', keep: (r) => !r.role },
+            { title: 'Single channels', meta: 'one filter through the pinned stretch', keep: (r) => r.role && r.role !== 'none', compact: true },
+            { title: 'Other', keep: (r) => r.role === 'none' },
+        ],
     },
 };
 
@@ -101,6 +108,100 @@ function AllowSwitch({ kind, status, onChange }) {
     );
 }
 
+/** The line a location (`path:line`) points at, or null. */
+const lineOf = (location) => Number(/:(\d+)$/.exec(location ?? '')?.[1]) || null;
+
+/** A location as people read it: the file's name and line, the full path on hover. */
+function Where({ location }) {
+    const short = (location ?? '').split('/').pop();
+    return (
+        <Tooltip title={location ?? ''} placement="top-start">
+            <Box component="span" sx={{ ...mono, color: 'text.secondary', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {short}
+            </Box>
+        </Tooltip>
+    );
+}
+
+/** The chips that say where a file came from and whether it loads. */
+function StateChips({ r }) {
+    return (
+        <>
+            {r.origin === 'installed' && <Chip size="small" color="info" variant="outlined" label="installed" />}
+            {r.loaded === false && <Chip size="small" color="warning" label={r.parse_error ? 'does not parse' : 'not loaded: allow it to use'} />}
+            {r.loaded !== false && r.reaches?.length > 0 && <Chip size="small" color="warning" variant="outlined" label="reaches beyond AstroFlow" />}
+        </>
+    );
+}
+
+/** Which of Stack, Target, Mosaic and Sky a pipeline builds, as one strip. */
+function Builds({ processes }) {
+    const has = new Set(processes ?? []);
+    return (
+        <Box data-testid="builds" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+            {LEVELS.map((level, i) => (
+                <Box key={level} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    {i > 0 && <Box component="span" sx={{ color: 'text.disabled', fontSize: 11 }}>›</Box>}
+                    <Box component="span" data-built={has.has(level) || undefined}
+                         sx={{ fontSize: 11.5, px: 0.9, py: 0.15, borderRadius: 10, border: 1,
+                               borderColor: has.has(level) ? 'rgba(255,255,255,0.35)' : 'divider',
+                               color: has.has(level) ? 'text.primary' : 'text.disabled',
+                               bgcolor: has.has(level) ? 'rgba(255,255,255,0.06)' : 'transparent',
+                               textDecoration: has.has(level) ? 'none' : 'line-through' }}>
+                        {level}
+                    </Box>
+                </Box>
+            ))}
+        </Box>
+    );
+}
+
+/** What a finish reads: the layers it is offered on. */
+function Reads({ reads }) {
+    return (
+        <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+            {(reads ?? []).map((name) => (
+                <Box key={name} component="span" sx={{ fontSize: 11.5, px: 0.9, py: 0.15, borderRadius: 10,
+                                                       border: 1, borderColor: 'divider', color: 'text.secondary' }}>{name}</Box>
+            ))}
+        </Box>
+    );
+}
+
+function Card({ kind, r, onOpen, compact }) {
+    const swatch = kind === 'finishes' && CHANNEL_COLOURS[r.role];
+    return (
+        <Paper variant="outlined" data-testid="registry-card" role="button" tabIndex={0}
+               onClick={() => onOpen(r)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(r); } }}
+               sx={{ p: compact ? 1.25 : 1.75, display: 'flex', flexDirection: 'column', gap: compact ? 0.75 : 1.25, cursor: 'pointer',
+                     transition: 'border-color 120ms, background-color 120ms',
+                     '&:hover': { borderColor: 'rgba(255,255,255,0.4)', bgcolor: 'rgba(255,255,255,0.025)' },
+                     '&:focus-visible': { outline: '2px solid', outlineColor: 'info.light', outlineOffset: 2 } }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                {swatch && <Box sx={{ width: 14, height: 14, borderRadius: '50%', bgcolor: swatch, flex: 'none',
+                                      boxShadow: `0 0 10px ${swatch}66` }} />}
+                <Typography variant={compact ? 'subtitle1' : 'h6'} sx={{ fontWeight: 600, lineHeight: 1.25 }}>{r.name}</Typography>
+                <StateChips r={r} />
+            </Box>
+            {!compact && (
+                <Typography variant="body2" color={r.description ? 'text.primary' : 'text.secondary'}
+                            sx={{ opacity: r.description ? 0.88 : 1, lineHeight: 1.5 }}>
+                    {r.description ?? '—'}
+                </Typography>
+            )}
+            {kind === 'pipelines' ? <Builds processes={r.processes} /> : !compact && <Reads reads={r.reads} />}
+            <Box sx={{ flex: 1 }} />
+            <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.5, pt: compact ? 0 : 1,
+                       borderTop: compact ? 0 : 1, borderColor: 'divider', fontSize: 12, minWidth: 0 }}>
+                {!compact && <Box component="span" sx={{ color: 'text.secondary', whiteSpace: 'nowrap' }}>{r.author ?? '—'}</Box>}
+                <Box component="span" sx={{ ...mono, color: 'text.secondary', whiteSpace: 'nowrap' }}>{r.version ?? '—'}</Box>
+                <Box sx={{ flex: 1 }} />
+                <Where location={r.location} />
+            </Box>
+        </Paper>
+    );
+}
+
 function SourceDialog({ kind, row, onClose }) {
     const [data, setData] = useState(null);
     const [error, setError] = useState(null);
@@ -120,7 +221,7 @@ function SourceDialog({ kind, row, onClose }) {
         } catch (e) { setError(`Could not copy: ${e.message}`); }
     };
     return (
-        <Dialog open={!!row} onClose={onClose} maxWidth="md" fullWidth>
+        <Dialog open={!!row} onClose={onClose} maxWidth="lg" fullWidth>
             <DialogTitle sx={{ pb: 0.5 }}>
                 {row?.name}
                 <Typography variant="caption" sx={{ display: 'block', ...mono, opacity: 0.7, wordBreak: 'break-all' }}>{row?.location}</Typography>
@@ -132,10 +233,7 @@ function SourceDialog({ kind, row, onClose }) {
                     <>
                         <Reaches reaches={data.reaches} parseError={data.parse_error} />
                         <AllowSwitch kind={kind} status={data} onChange={(allowed) => setData({ ...data, allowed })} />
-                        <Box component="pre" sx={{ ...mono, m: 0, mt: 1, p: 1.5, maxHeight: '60vh', overflow: 'auto',
-                                                  bgcolor: 'action.hover', borderRadius: 1, whiteSpace: 'pre', lineHeight: 1.45 }}>
-                            {data.source}
-                        </Box>
+                        <CodeView source={data.source} focus={lineOf(row.location)} />
                     </>
                 )}
             </DialogContent>
@@ -242,51 +340,21 @@ export default function RegistryPanel({ kind }) {
             not ship) loads only once you allow it, here for that file or in Options for every file
             {held ? `; ${held} waiting` : ''}.
         </>}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1, flexWrap: 'wrap' }}>
+            <Box sx={{ display: 'flex', gap: 2 }}>
                 <Button variant="outlined" size="small" onClick={() => setImporting(true)}>Import…</Button>
             </Box>
-            <TableContainer component={Paper} variant="outlined" sx={{ overflowX: 'auto' }}>
-                <Table size="small">
-                    <TableHead>
-                        <TableRow>
-                            <TableCell>Name</TableCell>
-                            <TableCell sx={{ minWidth: 280 }}>Description</TableCell>
-                            <TableCell>Author</TableCell>
-                            <TableCell>Version</TableCell>
-                            <TableCell>{k.extraHeader}</TableCell>
-                            <TableCell>Location</TableCell>
-                        </TableRow>
-                    </TableHead>
-                    <TableBody>
-                        {rows.map((r) => {
-                            const badge = k.badge(r);
-                            return (
-                                <TableRow key={`${r.name}|${r.location}`} hover onClick={() => setViewing(r)}
-                                          sx={{ verticalAlign: 'top', cursor: 'pointer' }}>
-                                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                                        <Typography variant="body2" sx={{ fontWeight: 600 }}>{r.name}</Typography>
-                                        <Box sx={{ display: 'flex', gap: 0.5, mt: 0.5, flexWrap: 'wrap' }}>
-                                            <Chip size="small" label={r.origin}
-                                                  color={r.origin === 'installed' ? 'primary' : 'default'}
-                                                  variant={r.origin === 'installed' ? 'filled' : 'outlined'} />
-                                            {badge && <Chip size="small" variant="outlined" label={badge} />}
-                                            {r.loaded === false && <Chip size="small" color="warning" label={r.parse_error ? 'does not parse' : 'not loaded: allow it to use'} />}
-                                            {r.loaded !== false && r.reaches?.length > 0 && <Chip size="small" color="warning" variant="outlined" label="reaches beyond AstroFlow" />}
-                                        </Box>
-                                    </TableCell>
-                                    <TableCell>
-                                        <Typography variant="body2">{r.description ?? '—'}</Typography>
-                                    </TableCell>
-                                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.author ?? '—'}</TableCell>
-                                    <TableCell sx={{ whiteSpace: 'nowrap', ...mono }}>{r.version ?? '—'}</TableCell>
-                                    <TableCell>{k.extra(r)}</TableCell>
-                                    <TableCell sx={{ ...mono, wordBreak: 'break-all', minWidth: 220 }}>{r.location}</TableCell>
-                                </TableRow>
-                            );
-                        })}
-                    </TableBody>
-                </Table>
-            </TableContainer>
+            {k.groups.map((g) => {
+                const members = rows.filter(g.keep);
+                if (!members.length) return null;
+                return (
+                    <PanelSection key={g.title} title={g.title} meta={g.meta && `${members.length} · ${g.meta}`}>
+                        <Box sx={{ display: 'grid', gap: 1.5,
+                                   gridTemplateColumns: `repeat(auto-fill, minmax(${g.compact ? 220 : 340}px, 1fr))` }}>
+                            {members.map((r) => <Card key={`${r.name}|${r.location}`} kind={kind} r={r} onOpen={setViewing} compact={g.compact} />)}
+                        </Box>
+                    </PanelSection>
+                );
+            })}
             <SourceDialog kind={kind} row={viewing} onClose={() => { setViewing(null); load(); }} />
             <ImportDialog kind={kind} open={importing} onClose={() => setImporting(false)} onImported={load} />
         </PanelPage>
