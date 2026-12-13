@@ -88,20 +88,58 @@ def _sky_flat_record(sf: dict) -> dict:
     }
 
 
+def _rigs_of(lights, cals) -> list[dict]:
+    """The rigs, as AstroFlow knows them: a camera (its identity's first 8 hex,
+    as the Dust Correction page names it) at a focal length, read from the
+    stacks themselves, so a rig's flats show with its ASIAir switched off. A
+    rig is a night-sky flat's, or any light stack's on a train an ASIAir has
+    reported; the ASIAir on the same train (focal length) lends its name,
+    address and plans. An ASIAir whose train has no stack yet is a rig of
+    its own, so the first flat can be planned."""
+    from planner.inventory import PIXEL_UM, SENSOR
+    asiairs = _rigs()
+    rigs: dict[str, dict] = {}
+
+    def found(s) -> dict | None:
+        focal, cam = s.get("focal_length"), s.get("camera_id_short")
+        return next((r for r in rigs.values()
+                     if r["camera_id"] == cam and _same_train(focal, r["focal_mm"])), None)
+
+    def new_rig(s) -> dict | None:
+        focal, cam = s.get("focal_length"), s.get("camera_id_short")
+        if not focal or not cam:
+            return None
+        air = next((a for a in asiairs if _same_train(focal, a["focal_mm"])), None)
+        key = f"{cam}@{round(float(focal))}"
+        rigs[key] = {"key": key, "camera_id": cam, "camera": s.get("camera"), "focal_mm": float(focal),
+                     "pixel_um": PIXEL_UM, "sensor": list(SENSOR), "asiair": air and air["key"],
+                     "name": air and air["name"], "ip": air and air["ip"], "exposures": {}, "flats": {}}
+        return rigs[key]
+
+    for c in cals:
+        if c.get("kind") == "sky" and (r := found(c) or new_rig(c)):
+            r["flats"].setdefault(_role(c.get("filter")), []).append(_sky_flat_record(c))
+    for s in lights:
+        if not s.get("exposure"):
+            continue
+        on_an_asiair = any(_same_train(s.get("focal_length"), a["focal_mm"]) for a in asiairs)
+        if r := found(s) or (new_rig(s) if on_an_asiair else None):
+            r["exposures"].setdefault(_role(s.get("filter")), []).append(float(s["exposure"]))
+    for a in asiairs:
+        if not any(r["asiair"] == a["key"] for r in rigs.values()):
+            rigs[a["key"]] = {**a, "camera_id": None, "camera": None, "asiair": a["key"],
+                              "exposures": {}, "flats": {}}
+    return sorted(rigs.values(), key=lambda r: (r["focal_mm"], r["camera_id"] or ""))
+
+
 @sky_flats_bp.route("/api/sky_flats")
 def list_sky_flats():
+    from stacks.sky_flat_plans import field_of_view_deg
     lights = (context.ui_stacks or {}).values()
     cals = (context.ui_calibration_stacks or {}).values()
-    rigs = []
-    for rig in _rigs():
-        exposures: dict[str, list[float]] = {}
-        for s in lights:
-            if _same_train(s.get("focal_length"), rig["focal_mm"]) and s.get("exposure"):
-                exposures.setdefault(_role(s.get("filter")), []).append(float(s["exposure"]))
-        flats: dict[str, list[dict]] = {}
-        for c in cals:
-            if c.get("kind") == "sky" and _same_train(c.get("focal_length"), rig["focal_mm"]):
-                flats.setdefault(_role(c.get("filter")), []).append(_sky_flat_record(c))
+    out = []
+    for rig in _rigs_of(lights, cals):
+        exposures, flats = rig.pop("exposures"), rig.pop("flats")
         filters = []
         for f in sorted(set(exposures) | set(flats), key=lambda f: ("HSOLRGB".find(f) % 99, f)):
             exp = statistics.median(exposures[f]) if f in exposures else DEFAULT_EXPOSURE_S
@@ -111,10 +149,9 @@ def list_sky_flats():
                 "frames_per_pane": DEFAULT_FRAMES_PER_PANE,
                 "sky_flats": sorted(flats.get(f, []), key=lambda x: str(x.get("newest_date")), reverse=True),
             })
-        from stacks.sky_flat_plans import field_of_view_deg
         fov = field_of_view_deg(rig["focal_mm"], rig["pixel_um"], tuple(rig["sensor"]))
-        rigs.append({**rig, "fov_deg": [round(fov[0], 2), round(fov[1], 2)], "filters": filters})
-    return jsonify({"rigs": rigs})
+        out.append({**rig, "fov_deg": [round(fov[0], 2), round(fov[1], 2)], "filters": filters})
+    return jsonify({"rigs": out})
 
 
 def _night(arg: str | None) -> _dt.date:

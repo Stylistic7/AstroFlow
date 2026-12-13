@@ -72,3 +72,39 @@ def test_the_thumbnail_draws_the_flat_or_its_fine_structure(client, monkeypatch,
     assert a.std() > 20                                                    # the cells are drawn
     assert np.abs(corner.mean() - centre.mean()) < 40                      # the vignetting is not
     assert c.get("/api/sky_flats/x/thumbnail.png?view=other").status_code == 400
+
+
+def _stacks(monkeypatch, asiairs):
+    """Two cameras at 1230 mm and one at 250 mm, as their stacks report them;
+    `asiairs` stands in for the rigs the poller has seen since the start."""
+    from types import SimpleNamespace
+    flat = lambda cam, focal, f: {"kind": "sky", "camera_id_short": cam, "camera": "ZWO ASI6200MM Pro",
+                                  "focal_length": focal, "filter": f, "stable_hash": f"{cam}{focal}{f}"}
+    light = lambda cam, focal, f, exp: {"camera_id_short": cam, "camera": "ZWO ASI6200MM Pro",
+                                        "focal_length": focal, "filter": f, "exposure": exp}
+    cals = [flat("aaaa1111", 1231, "H"), flat("bbbb2222", 1229, "O"), flat("aaaa1111", 250, "H")]
+    lights = [light("aaaa1111", 1232, "H", 600.0), light("cccc3333", 250, "R", 60.0)]
+    monkeypatch.setattr(sky_flats, "context", SimpleNamespace(
+        ui_calibration_stacks=dict(enumerate(cals)), ui_stacks=dict(enumerate(lights))))
+    monkeypatch.setattr(sky_flats, "_rigs", lambda: asiairs)
+    monkeypatch.setattr(sky_flats, "_sky_flat_record", lambda c: {"id": c["stable_hash"]})
+    app = Flask(__name__)
+    app.register_blueprint(sky_flats.sky_flats_bp)
+    return {r["key"]: r for r in app.test_client().get("/api/sky_flats").get_json()["rigs"]}
+
+
+def test_a_rig_is_a_camera_at_a_focal_length_and_needs_no_asiair(monkeypatch):
+    rigs = _stacks(monkeypatch, [])
+    assert sorted(rigs) == ["aaaa1111@1231", "aaaa1111@250", "bbbb2222@1229"]
+    a = rigs["aaaa1111@1231"]
+    assert a["ip"] is None and a["asiair"] is None
+    (h,) = a["filters"]
+    assert h["filter"] == "H" and h["sky_flats"] == [{"id": "aaaa11111231H"}]
+    assert h["exposure_s"] == 600.0                      # its own lights' exposure, ASIAir or not
+
+
+def test_the_asiair_on_a_train_lends_its_name_and_plans(monkeypatch):
+    rigs = _stacks(monkeypatch, [{**RIG, "ip": "10.0.0.5"}])          # the RedCat, 250 mm
+    assert rigs["aaaa1111@250"]["asiair"] == "r1" and rigs["aaaa1111@250"]["name"] == "RedCat"
+    assert rigs["cccc3333@250"]["asiair"] == "r1"        # a camera with lights on that train, to plan its first flat
+    assert rigs["aaaa1111@1231"]["asiair"] is None

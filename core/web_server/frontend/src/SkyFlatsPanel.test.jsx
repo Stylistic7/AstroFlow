@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import SkyFlatsPanel from './SkyFlatsPanel.jsx';
 
-const RIG = { key: 'r1', name: 'RedCat', ip: '10.0.0.5', focal_mm: 250, pixel_um: 3.76, sensor: [9576, 6388],
+const RIG = { key: 'aaaa1111@250', asiair: 'r1', camera: 'ZWO ASI6200MM Pro', camera_id: 'aaaa1111', name: 'RedCat', ip: '10.0.0.5', focal_mm: 250, pixel_um: 3.76, sensor: [9576, 6388],
   fov_deg: [8.25, 5.5], filters: [{ filter: 'H', exposure_s: 300, frames_per_pane: 4, sky_flats: [] }] };
 const PANES = [1, 2, 3, 4, 5].map((i) => ({ name: `SkyFlat H F12 ${i}`, ra_deg: 180 + 0.01 * i, dec_deg: -30.5 }));
 const FIELD = { id: 'F12', ra_deg: 180, dec_deg: -30.5, fits: true, long_enough: true, window_h: 3,
@@ -66,4 +66,13 @@ test('the plan dialog carries the exposure and frames per pane, and asks for the
   fireEvent.change(exposure, { target: { value: '180' } });
   await screen.findByText(/SkyFlat H F12 1/);
   expect(global.fetch.mock.calls.some(([u]) => String(u).includes('exposure_s=180'))).toBe(true);
+});
+
+test('a rig with no ASIAir online still shows its flats, and cannot be planned for', async () => {
+  serve([withFlat({ ...RIG, asiair: null, name: null, ip: null })]);
+  render(<SkyFlatsPanel />);
+  expect(await screen.findByText('ZWO ASI6200MM Pro · 250 mm')).toBeTruthy();
+  expect(screen.getByText(/camera aaaa1111 .* no ASIAir online/)).toBeTruthy();
+  expect(screen.getAllByText('Plan…')[0].closest('button')).toBeDisabled();
+  expect(screen.queryByText('No night-sky flats yet', { exact: false })).toBeNull();
 });

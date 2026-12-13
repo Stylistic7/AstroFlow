@@ -165,13 +165,13 @@ function PlanDialog({ open, onClose, rig, row: initial }) {
   useEffect(() => {
     if (!open) return;
     setRanking(null); setResult(null); setError(null);
-    const q = new URLSearchParams({ rig: rig.key, filter: row.filter, exposure_s: row.exposure_s,
+    const q = new URLSearchParams({ rig: rig.asiair, filter: row.filter, exposure_s: row.exposure_s,
       frames_per_pane: row.frames_per_pane, date });
     fetch(`/api/sky_flats/fields?${q}`)
       .then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(t))))
       .then((d) => { setRanking(d); setFieldId(d.fields[0]?.id ?? null); })
       .catch((e) => setError(String(e)));
-  }, [open, rig.key, row.filter, row.exposure_s, row.frames_per_pane, date]);
+  }, [open, rig.asiair, row.filter, row.exposure_s, row.frames_per_pane, date]);
 
   // The plan as Telescopius pane lines for the field picked, filled as soon
   // as the ranking lands and again whenever the field or the night changes.
@@ -185,7 +185,7 @@ function PlanDialog({ open, onClose, rig, row: initial }) {
     try {
       const r = await fetch('/api/sky_flats/plan', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rig: rig.key, filter: row.filter, exposure_s: row.exposure_s,
+        body: JSON.stringify({ rig: rig.asiair, filter: row.filter, exposure_s: row.exposure_s,
           frames_per_pane: row.frames_per_pane, field_id: fieldId, date }),
       });
       const d = await r.json().catch(async () => ({ description: await r.text() }));
@@ -314,10 +314,11 @@ export default function SkyFlatsPanel() {
         “Plan…” picks a blank field well placed that night and adds the plan to the rig's ASIAir; frames shot as its
         <Box component="span" sx={{ fontFamily: 'monospace' }}> SkyFlat </Box>panes become a night-sky flat by themselves.
       </>}>
-      {data.rigs.length === 0 && <Typography color="text.secondary">No rigs are connected.</Typography>}
+      {data.rigs.length === 0 && <Typography color="text.secondary">No night-sky flats yet, and no ASIAir has reported a rig to plan one for.</Typography>}
         {data.rigs.map((rig) => (
-          <PanelSection key={rig.key} title={`${rigName(rig.name)} · ${Math.round(rig.focal_mm)} mm`}
-            meta={`field ${rig.fov_deg[0]}° × ${rig.fov_deg[1]}°${rig.ip ? '' : ' · offline: plans cannot be sent'}`}>
+          <PanelSection key={rig.key} title={`${rig.camera || rigName(rig.name)} · ${Math.round(rig.focal_mm)} mm`}
+            meta={[rig.camera_id && `camera ${rig.camera_id}`, `field ${rig.fov_deg[0]}° × ${rig.fov_deg[1]}°`,
+              rig.ip ? `ASIAir ${rigName(rig.name)}` : 'no ASIAir online: plans cannot be sent'].filter(Boolean).join(' · ')}>
             <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))' }}>
               {rig.filters.map((r) => (
                 <FlatCard key={r.filter} rig={rig} row={r} onPlan={(row) => setDialog({ rig, row })} />
