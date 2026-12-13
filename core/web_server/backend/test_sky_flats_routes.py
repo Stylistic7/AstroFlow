@@ -5,7 +5,6 @@ ranking are stubbed; the pane geometry is the real one."""
 import pytest
 from flask import Flask
 
-import planner.inventory as inventory
 import stacks.sky_flat_plans as plans
 import web_server.backend.sky_flats as sky_flats
 
@@ -17,8 +16,8 @@ def client(monkeypatch):
     field = dict(plans.fields()[0])
     ranked = {**field, "fits": True, "window_h": 3.0, "window_start_utc": "2026-12-05T04:00Z",
               "window_end_utc": "2026-12-05T07:00Z", "max_alt_deg": 70.0, "long_enough": True}
-    monkeypatch.setattr(sky_flats, "_rigs", lambda: [RIG])
-    monkeypatch.setattr(inventory, "site", lambda ctx: (-122.4, 37.8))
+    monkeypatch.setattr(sky_flats, "_rig", lambda key: RIG)
+    monkeypatch.setattr(sky_flats, "_site", lambda key: (-122.4, 37.8))
     monkeypatch.setattr(plans, "rank_fields", lambda *a, **k: [ranked])
     app = Flask(__name__)
     app.register_blueprint(sky_flats.sky_flats_bp)
@@ -84,17 +83,21 @@ def _stacks(monkeypatch, asiairs):
                                         "focal_length": focal, "filter": f, "exposure": exp}
     cals = [flat("aaaa1111", 1231, "H"), flat("bbbb2222", 1229, "O"), flat("aaaa1111", 250, "H")]
     lights = [light("aaaa1111", 1232, "H", 600.0), light("cccc3333", 250, "R", 60.0)]
+    sites = SimpleNamespace(report=[{"key": "26.72,100.03", "lat": 26.72, "lon": 100.03, "frames": 900},
+                                    {"key": "37.75,-122.42", "lat": 37.75, "lon": -122.42, "frames": 10000}])
     monkeypatch.setattr(sky_flats, "context", SimpleNamespace(
-        ui_calibration_stacks=dict(enumerate(cals)), ui_stacks=dict(enumerate(lights))))
+        ui_calibration_stacks=dict(enumerate(cals)), ui_stacks=dict(enumerate(lights)),
+        get=lambda key: sites if key == "site_models" else None))
     monkeypatch.setattr(sky_flats, "_rigs", lambda: asiairs)
     monkeypatch.setattr(sky_flats, "_sky_flat_record", lambda c: {"id": c["stable_hash"]})
     app = Flask(__name__)
     app.register_blueprint(sky_flats.sky_flats_bp)
-    return {r["key"]: r for r in app.test_client().get("/api/sky_flats").get_json()["rigs"]}
+    client = app.test_client()
+    return {r["key"]: r for r in client.get("/api/sky_flats").get_json()["rigs"]}, client
 
 
 def test_a_rig_is_a_camera_at_a_focal_length_and_needs_no_asiair(monkeypatch):
-    rigs = _stacks(monkeypatch, [])
+    rigs, _ = _stacks(monkeypatch, [])
     assert sorted(rigs) == ["aaaa1111@1231", "aaaa1111@250", "bbbb2222@1229"]
     a = rigs["aaaa1111@1231"]
     assert a["ip"] is None and a["asiair"] is None
@@ -104,7 +107,22 @@ def test_a_rig_is_a_camera_at_a_focal_length_and_needs_no_asiair(monkeypatch):
 
 
 def test_the_asiair_on_a_train_lends_its_name_and_plans(monkeypatch):
-    rigs = _stacks(monkeypatch, [{**RIG, "ip": "10.0.0.5"}])          # the RedCat, 250 mm
+    rigs, _ = _stacks(monkeypatch, [{**RIG, "ip": "10.0.0.5"}])          # the RedCat, 250 mm
     assert rigs["aaaa1111@250"]["asiair"] == "r1" and rigs["aaaa1111@250"]["name"] == "RedCat"
     assert rigs["cccc3333@250"]["asiair"] == "r1"        # a camera with lights on that train, to plan its first flat
     assert rigs["aaaa1111@1231"]["asiair"] is None
+
+
+def test_a_plan_needs_no_asiair_only_a_rig_and_a_site_the_library_knows(monkeypatch):
+    """The fields are ranked for the rig's optics at an observing site the
+    frames state, the most used one unless another is asked for."""
+    seen = []
+    monkeypatch.setattr(plans, "rank_fields", lambda focal, px, sensor, night, lon, lat, minutes:
+                        seen.append((focal, lon, lat)) or [])
+    _, c = _stacks(monkeypatch, [])
+    assert [s["key"] for s in c.get("/api/sky_flats").get_json()["sites"]] == ["37.75,-122.42", "26.72,100.03"]
+    q = "/api/sky_flats/fields?rig=bbbb2222@1229&filter=O&date=2026-12-04"
+    assert c.get(q).status_code == 200 and c.get(q + "&site=26.72,100.03").status_code == 200
+    assert seen == [(1229.0, -122.42, 37.75), (1229.0, 100.03, 26.72)]
+    assert c.get(q + "&site=0,0").status_code == 404
+    assert c.get(q.replace("bbbb2222@1229", "nobody@1")).status_code == 404

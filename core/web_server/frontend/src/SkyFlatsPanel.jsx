@@ -5,14 +5,15 @@
 // "SkyFlat <filter> <field> <n>" panes around a blank field chosen for the
 // night (`GET /api/sky_flats/fields`, core/stacks/sky_flat_plans.py); the
 // dialog shows the picked field's panes as Telescopius pane lines to copy,
-// and can write the plan into the rig's ASIAir (`POST /api/sky_flats/plan`).
+// for any rig at any observing site the library knows; when the rig's ASIAir
+// is online it can also write the plan into it (`POST /api/sky_flats/plan`).
 // Frames shot under those names become a night-sky flat without anyone
 // promoting them.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Paper,
   Radio, Snackbar, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton,
-  ToggleButtonGroup, Tooltip, Typography,
+  ToggleButtonGroup, Tooltip, Typography, MenuItem,
 } from '@mui/material';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { CopyToClipboard } from 'react-copy-to-clipboard';
@@ -70,6 +71,9 @@ function Legend({ view, flat }) {
   );
 }
 
+/** A rig as the Dust Correction page names it: its camera at its focal length. */
+const rigTitle = (rig) => `${rig.camera || rigName(rig.name)} · ${Math.round(rig.focal_mm)} mm`;
+
 function FlatCard({ rig, row, onPlan }) {
   const [view, setView] = useState('flat');
   const flats = row.sky_flats;
@@ -77,7 +81,7 @@ function FlatCard({ rig, row, onPlan }) {
   const name = FILTER_NAMES[row.filter] || row.filter;
   const structureName = NARROWBAND.has(row.filter) ? 'Etalon' : 'Fine structure';
   const plan = (
-    <Button size="small" variant="outlined" disabled={!rig.ip} onClick={() => onPlan(row)}>Plan…</Button>
+    <Button size="small" variant="outlined" onClick={() => onPlan(row)}>Plan…</Button>
   );
   if (!f) {
     return (
@@ -152,8 +156,9 @@ function FlatCard({ rig, row, onPlan }) {
   );
 }
 
-function PlanDialog({ open, onClose, rig, row: initial }) {
+function PlanDialog({ open, onClose, rig, sites, row: initial }) {
   const [row, setRow] = useState(initial);
+  const [site, setSite] = useState(sites[0]?.key ?? '');
   const [date, setDate] = useState(todayLocal());
   const [ranking, setRanking] = useState(null);
   const [fieldId, setFieldId] = useState(null);
@@ -165,13 +170,13 @@ function PlanDialog({ open, onClose, rig, row: initial }) {
   useEffect(() => {
     if (!open) return;
     setRanking(null); setResult(null); setError(null);
-    const q = new URLSearchParams({ rig: rig.asiair, filter: row.filter, exposure_s: row.exposure_s,
+    const q = new URLSearchParams({ rig: rig.key, site, filter: row.filter, exposure_s: row.exposure_s,
       frames_per_pane: row.frames_per_pane, date });
     fetch(`/api/sky_flats/fields?${q}`)
       .then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(t))))
       .then((d) => { setRanking(d); setFieldId(d.fields[0]?.id ?? null); })
       .catch((e) => setError(String(e)));
-  }, [open, rig.asiair, row.filter, row.exposure_s, row.frames_per_pane, date]);
+  }, [open, rig.key, site, row.filter, row.exposure_s, row.frames_per_pane, date]);
 
   // The plan as Telescopius pane lines for the field picked, filled as soon
   // as the ranking lands and again whenever the field or the night changes.
@@ -185,7 +190,7 @@ function PlanDialog({ open, onClose, rig, row: initial }) {
     try {
       const r = await fetch('/api/sky_flats/plan', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rig: rig.asiair, filter: row.filter, exposure_s: row.exposure_s,
+        body: JSON.stringify({ rig: rig.key, site, filter: row.filter, exposure_s: row.exposure_s,
           frames_per_pane: row.frames_per_pane, field_id: fieldId, date }),
       });
       const d = await r.json().catch(async () => ({ description: await r.text() }));
@@ -201,10 +206,15 @@ function PlanDialog({ open, onClose, rig, row: initial }) {
   return (
     <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
       <DialogTitle>
-        Night-sky flat plan · {rigName(rig.name)} · {FILTER_NAMES[row.filter] || row.filter}
+        Night-sky flat plan · {rigTitle(rig)} · {FILTER_NAMES[row.filter] || row.filter}
       </DialogTitle>
       <DialogContent>
         <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 2, mt: 1 }}>
+          {sites.length > 1 && (
+            <TextField select size="small" label="Site" value={site} onChange={(e) => setSite(e.target.value)} sx={{ minWidth: 150 }}>
+              {sites.map((s) => <MenuItem key={s.key} value={s.key}>{s.lat}°, {s.lon}°</MenuItem>)}
+            </TextField>
+          )}
           <TextField size="small" type="date" label="Night of" value={date}
             onChange={(e) => setDate(e.target.value)} InputLabelProps={{ shrink: true }} />
           <TextField size="small" type="number" label="Exposure (s)" value={row.exposure_s} sx={{ width: 110 }}
@@ -275,10 +285,12 @@ function PlanDialog({ open, onClose, rig, row: initial }) {
         )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>{result ? 'Done' : 'Cancel'}</Button>
-        <Button variant="contained" disabled={!fieldId || busy || !!result || !(row.exposure_s > 0) || !(row.frames_per_pane > 0)} onClick={send}>
-          Add to ASIAir
-        </Button>
+        <Button onClick={onClose}>{result || !rig.ip ? 'Done' : 'Cancel'}</Button>
+        {rig.ip && (
+          <Button variant="contained" disabled={!fieldId || busy || !!result || !(row.exposure_s > 0) || !(row.frames_per_pane > 0)} onClick={send}>
+            Add to ASIAir
+          </Button>
+        )}
       </DialogActions>
       <Snackbar open={copied} autoHideDuration={3000} onClose={() => setCopied(false)} message="Copied" />
     </Dialog>
@@ -309,16 +321,13 @@ export default function SkyFlatsPanel() {
         A night-sky flat is a median of blank sky, shot at five slightly different pointings so the stars cancel
         and only the optics remain: vignetting, any ramp, and in narrowband the sensor's etalon cells, lit by the
         same emission lines as the science frames. It is cleaned of dust motes, so it stays valid while the dust
-        changes — dust is corrected separately, per epoch (Dust Correction). Each rig needs one per filter. Switch a
-        card to its etalon view to see the fine structure with the vignetting taken out; click the picture for it full size.
-        “Plan…” picks a blank field well placed that night and adds the plan to the rig's ASIAir; frames shot as its
-        <Box component="span" sx={{ fontFamily: 'monospace' }}> SkyFlat </Box>panes become a night-sky flat by themselves.
+        changes — dust is corrected separately, per epoch (Dust Correction). Each rig needs one per filter.
       </>}>
-      {data.rigs.length === 0 && <Typography color="text.secondary">No night-sky flats yet, and no ASIAir has reported a rig to plan one for.</Typography>}
+      {data.rigs.length === 0 && <Typography color="text.secondary">No night-sky flats yet.</Typography>}
         {data.rigs.map((rig) => (
-          <PanelSection key={rig.key} title={`${rig.camera || rigName(rig.name)} · ${Math.round(rig.focal_mm)} mm`}
+          <PanelSection key={rig.key} title={rigTitle(rig)}
             meta={[rig.camera_id && `camera ${rig.camera_id}`, `field ${rig.fov_deg[0]}° × ${rig.fov_deg[1]}°`,
-              rig.ip ? `ASIAir ${rigName(rig.name)}` : 'no ASIAir online: plans cannot be sent'].filter(Boolean).join(' · ')}>
+              rig.ip && `ASIAir ${rigName(rig.name)}`].filter(Boolean).join(' · ')}>
             <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))' }}>
               {rig.filters.map((r) => (
                 <FlatCard key={r.filter} rig={rig} row={r} onPlan={(row) => setDialog({ rig, row })} />
@@ -326,7 +335,7 @@ export default function SkyFlatsPanel() {
             </Box>
           </PanelSection>
         ))}
-      {dialog && <PlanDialog open onClose={() => { setDialog(null); load(); }} rig={dialog.rig} row={dialog.row} />}
+      {dialog && <PlanDialog open onClose={() => { setDialog(null); load(); }} rig={dialog.rig} sites={data.sites} row={dialog.row} />}
     </PanelPage>
   );
 }

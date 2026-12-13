@@ -1,5 +1,6 @@
-"""Night-sky flats panel: what each rig has, where to shoot the next one, and
-a button that writes the plan into the rig's ASIAir.
+"""Night-sky flats panel: what each rig has and where to shoot the next one,
+as a Telescopius plan that runs anywhere; a rig whose ASIAir is online can
+also have the plan written into it.
 
   * `GET  /api/sky_flats` — per rig and filter: the night-sky flats built so
     far (with the quality the build recorded) and the exposure the rig
@@ -14,8 +15,8 @@ a button that writes the plan into the rig's ASIAir.
     under those pane names group into one Stack that is a night-sky flat
     source without anyone promoting it.
 
-Everything is read from the UI summaries and the device list — no stack is
-loaded on a request.
+Everything is read from the UI summaries, the observing sites and the device
+list — no stack is loaded on a request.
 """
 from __future__ import annotations
 
@@ -47,10 +48,31 @@ def _rigs() -> list[dict]:
 
 
 def _rig(key: str) -> dict:
-    for r in _rigs():
+    """The rig of the page with this key: a plan needs its optics only, so
+    any rig will do, its ASIAir online or not."""
+    for r in _rigs_of((context.ui_stacks or {}).values(), (context.ui_calibration_stacks or {}).values()):
         if r["key"] == key:
             return r
     abort(404, description=f"no rig {key!r}")
+
+
+def _sites() -> list[dict]:
+    """Where a plan can be made for: every observing site the library's
+    frames state (the Observing Sites page's own list), the most used first."""
+    table = context.get("site_models")
+    reports = table.report if table is not None else []
+    return [{"key": r["key"], "lat": r["lat"], "lon": r["lon"], "frames": r["frames"]}
+            for r in sorted(reports, key=lambda r: -r["frames"])]
+
+
+def _site(key: str | None) -> tuple[float, float]:
+    """(lon, lat) of the site asked for by its key, else the most used one."""
+    sites = _sites()
+    for s in sites:
+        if key in (None, "", s["key"]):
+            return float(s["lon"]), float(s["lat"])
+    abort(409 if not sites else 404,
+          description="no observing site is known yet" if not sites else f"no observing site {key!r}")
 
 
 def _same_train(focal, rig_focal: float) -> bool:
@@ -151,14 +173,12 @@ def list_sky_flats():
             })
         fov = field_of_view_deg(rig["focal_mm"], rig["pixel_um"], tuple(rig["sensor"]))
         out.append({**rig, "fov_deg": [round(fov[0], 2), round(fov[1], 2)], "filters": filters})
-    return jsonify({"rigs": out})
+    return jsonify({"rigs": out, "sites": _sites()})
 
 
-def _night(arg: str | None) -> _dt.date:
+def _night(arg: str | None, lon: float) -> _dt.date:
     if arg:
         return _dt.date.fromisoformat(arg)
-    from planner.inventory import site
-    lon, _ = site(context)
     local = _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(hours=lon / 15.0)
     return local.date()
 
@@ -173,7 +193,6 @@ def _panes(filt: str, field: dict, short_side_deg: float) -> list[tuple[str, flo
 
 @sky_flats_bp.route("/api/sky_flats/fields")
 def ranked_fields():
-    from planner.inventory import site
     from stacks.sky_flat_plans import field_of_view_deg, plan_minutes, rank_fields
     rig = _rig(request.args.get("rig", ""))
     filt = str(request.args.get("filter") or "").strip()
@@ -181,8 +200,8 @@ def ranked_fields():
         abort(400, description="missing filter")
     exposure = float(request.args.get("exposure_s", DEFAULT_EXPOSURE_S))
     frames = int(request.args.get("frames_per_pane", DEFAULT_FRAMES_PER_PANE))
-    night = _night(request.args.get("date"))
-    lon, lat = site(context)
+    lon, lat = _site(request.args.get("site"))
+    night = _night(request.args.get("date"), lon)
     minutes = plan_minutes(exposure, frames)
     _, short = field_of_view_deg(rig["focal_mm"], rig["pixel_um"], tuple(rig["sensor"]))
     ranked = rank_fields(rig["focal_mm"], rig["pixel_um"], tuple(rig["sensor"]), night, lon, lat, minutes)
@@ -212,7 +231,7 @@ def push_sky_flat_plan():
         field = field_by_id(str(body.get("field_id")))
     except KeyError as e:
         abort(400, description=str(e))
-    night = _night(body.get("date"))
+    night = _night(body.get("date"), _site(body.get("site"))[0])
     _, short = field_of_view_deg(rig["focal_mm"], rig["pixel_um"], tuple(rig["sensor"]))
     targets = [PlanTarget(name, ra, dec, (ExposureRow(filt, exposure, frames),))
                for name, ra, dec in _panes(filt, field, short)]
@@ -223,7 +242,7 @@ def push_sky_flat_plan():
                "targets": [{"name": t.name, "ra_deg": round(t.ra_deg, 5), "dec_deg": round(t.dec_deg, 5)}
                            for t in targets]}
     if not rig.get("ip"):
-        abort(409, description=f"rig {rig['key']} has no known address")
+        abort(409, description=f"no ASIAir is online for rig {rig['key']}; copy the plan instead")
     key = default_key_path()
     if not key.exists():
         abort(409, description=f"no ASIAir signing key at {key}")

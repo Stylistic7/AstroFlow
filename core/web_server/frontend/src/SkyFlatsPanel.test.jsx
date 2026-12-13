@@ -19,7 +19,7 @@ const serve = (rigs) => {
     ok: true,
     json: () => Promise.resolve(String(url).startsWith('/api/sky_flats/fields')
       ? { rig: 'r1', date: '2026-12-04', plan_minutes: 120, fields: [FIELD] }
-      : { rigs }),
+      : { rigs, sites: [{ key: '37.75,-122.42', lat: 37.75, lon: -122.42, frames: 10000 }] }),
   }));
 };
 
@@ -68,11 +68,22 @@ test('the plan dialog carries the exposure and frames per pane, and asks for the
   expect(global.fetch.mock.calls.some(([u]) => String(u).includes('exposure_s=180'))).toBe(true);
 });
 
-test('a rig with no ASIAir online still shows its flats, and cannot be planned for', async () => {
+test('a rig with no ASIAir online still shows its flats', async () => {
   serve([withFlat({ ...RIG, asiair: null, name: null, ip: null })]);
   render(<SkyFlatsPanel />);
   expect(await screen.findByText('ZWO ASI6200MM Pro · 250 mm')).toBeTruthy();
-  expect(screen.getByText(/camera aaaa1111 .* no ASIAir online/)).toBeTruthy();
-  expect(screen.getAllByText('Plan…')[0].closest('button')).toBeDisabled();
+  expect(screen.getByText(/camera aaaa1111 · field/)).toBeTruthy();
   expect(screen.queryByText('No night-sky flats yet', { exact: false })).toBeNull();
+});
+
+test('a plan is Telescopius panes for any rig: without an ASIAir it is copied, not sent', async () => {
+  serve([{ ...RIG, asiair: null, name: null, ip: null }]);
+  render(<SkyFlatsPanel />);
+  fireEvent.click(await screen.findByText('Plan…'));
+  expect(await screen.findByText(/SkyFlat H F12 1, /)).toBeTruthy();
+  const asked = global.fetch.mock.calls.map(([u]) => String(u)).find((u) => u.startsWith('/api/sky_flats/fields'));
+  expect(asked).toContain('rig=aaaa1111%40250');
+  expect(asked).toContain('site=37.75%2C-122.42');
+  expect(screen.getByText('Copy')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Add to ASIAir' })).toBeNull();
 });
