@@ -47,7 +47,7 @@ wheels = [
 
 [[package]]
 name = "astroflow"
-version = "0.4"
+version = "0.4.1"
 source = { editable = "." }
 dependencies = [
     { name = "astroalign" },
