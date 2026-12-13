@@ -96,6 +96,17 @@ def test_a_cubic_radial_error_fails_the_check(frame, monkeypatch):
     assert ok.ok, str(ok)
 
 
+def test_pixels_with_no_value_do_not_hide_a_bad_solution(frame, monkeypatch):
+    """A few NaN pixels (the MDW 75a1 Hα master has 38) must not blank the
+    star finder: an empty check passes as inconclusive, which let a
+    solution 2.6 px off through plate solving."""
+    img, wcs, cat = frame
+    monkeypatch.setattr("photometry.harvest.catalog", lambda: cat)
+    holed = img.copy()
+    holed[10:13, 10:13] = np.nan
+    v = sc.check_solution(holed, _with_radial_distortion(wcs, 4e-10), "H")
+    assert v.n_stars > 200 and not v.ok, str(v)
+
 def test_forced_photometry_rejects_stars_the_solution_misplaces(frame, monkeypatch):
     """The centroid step is bounded to one pixel: a star seeded 3 px off is
     NOT found and measured faint — it is flagged."""

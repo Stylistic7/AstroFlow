@@ -86,6 +86,14 @@ class SolutionCheck:
 def _peaks(image: np.ndarray) -> np.ndarray:
     """(x, y) FITS 1-based positions of the bright local maxima in `image`."""
     from scipy.ndimage import gaussian_filter, maximum_filter
+    # A pixel with no value (NaN, inf) would smear over the whole smoothed
+    # image and leave no peak at all, and an empty check passes as
+    # inconclusive: the MDW 75a1 Hα master (38 NaN pixels) kept a solution
+    # 2.6 px off in one corner that way, then post_stack_calibrate, which
+    # fills such pixels first, refused it on every pass (2026-12-13).
+    finite = np.isfinite(image)
+    if not finite.all():
+        image = np.where(finite, image, np.float32(np.median(image[finite])))
     sm = gaussian_filter(image, 1.5)
     med = float(np.median(sm))
     mad = 1.4826 * float(np.median(np.abs(sm[::8, ::8] - med)))

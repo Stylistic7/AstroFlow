@@ -233,7 +233,7 @@ function SourceDialog({ kind, row, onClose }) {
                     <>
                         <Reaches reaches={data.reaches} parseError={data.parse_error} />
                         <AllowSwitch kind={kind} status={data} onChange={(allowed) => setData({ ...data, allowed })} />
-                        <CodeView source={data.source} focus={lineOf(row.location)} />
+                        <CodeView source={data.source} focus={lineOf(row?.location)} />
                     </>
                 )}
             </DialogContent>

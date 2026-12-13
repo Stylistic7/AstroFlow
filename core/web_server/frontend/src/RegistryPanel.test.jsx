@@ -60,3 +60,12 @@ test('a pipeline card shows what it builds', async () => {
     const strip = screen.getAllByTestId('builds')[0];
     expect([...strip.querySelectorAll('[data-built]')].map((e) => e.textContent)).toEqual(['Stack', 'Target']);
 });
+
+test('closing the code view leaves the page standing', async () => {
+    render(<RegistryPanel kind="finishes" />);
+    fireEvent.click((await screen.findAllByTestId('registry-card'))[1]);
+    await screen.findByTestId('code');
+    // The dialog fades out after its row is cleared; the code it still shows must not read that row.
+    fireEvent.click(screen.getByText('Close'));
+    expect(await screen.findByText('Emission Hues')).toBeTruthy();
+});
