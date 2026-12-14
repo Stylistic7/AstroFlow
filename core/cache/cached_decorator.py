@@ -112,8 +112,18 @@ def _witness_missing(op: str, cached: Any, bound: inspect.BoundArguments,
     if path is None:
         return None
     from file_io.sidecar import get_section
-    seen = get_section(path, _witness_key(op))
-    return None if isinstance(seen, dict) and seen.get("call_hash") == call_hash else path
+    return None if call_hash in _witnessed(get_section(path, _witness_key(op))) else path
+
+
+def _witnessed(stamp: Any) -> list[str]:
+    """The calls a sidecar's stamp vouches for. One file can carry many calls
+    of one op: `fit_flat_gain(stack, star_flat, ...)` stamps the group's flat
+    once per stack, and while the stamp held a single call each stack's fit
+    erased the one before it, so all but the last ran again on every pass
+    (236 fits of ~71 s, 2026-12-13). Stamps from before that name one call."""
+    if not isinstance(stamp, dict):
+        return []
+    return stamp.get("call_hashes") or [stamp["call_hash"]]
 
 
 def _write_witness(op: str, result: Any, bound: inspect.BoundArguments, call_hash: str) -> None:
@@ -122,8 +132,14 @@ def _write_witness(op: str, result: Any, bound: inspect.BoundArguments, call_has
         print(f"### witness: {op} declares sidecar_witness but neither its result nor an "
               f"argument carries a file; nothing to stamp")
         return
-    from file_io.sidecar import set_section
-    set_section(path, _witness_key(op), {"call_hash": call_hash})
+    from file_io.sidecar import update_sidecar
+    key = _witness_key(op)
+
+    def add(root: dict) -> None:
+        calls = _witnessed(root["astroflow"].get(key))
+        root["astroflow"][key] = {"call_hashes": calls if call_hash in calls else [*calls, call_hash]}
+
+    update_sidecar(path, add)
 
 
 class MissingInjectedValueError(Exception):

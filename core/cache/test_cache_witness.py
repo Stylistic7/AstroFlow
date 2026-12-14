@@ -45,11 +45,45 @@ def test_a_stamp_is_written_on_a_miss_and_checked_on_a_hit(tmp_path):
     record = {"noise": 1.0}
     assert _witness_missing("analyze", record, bound, "abc") == master      # never stamped
     _write_witness("analyze", record, bound, "abc")
-    assert get_section(master, "witness:analyze") == {"call_hash": "abc"}
+    assert get_section(master, "witness:analyze") == {"call_hashes": ["abc"]}
     assert _witness_missing("analyze", record, bound, "abc") is None
     assert _witness_missing("analyze", record, bound, "def") == master      # another call's stamp
     _remade(master)
     assert _witness_missing("analyze", record, bound, "abc") == master
+
+
+def test_one_file_witnesses_every_call_that_read_it(tmp_path):
+    """A flat shared by many stacks carries each stack's fit: the second
+    stamp must not erase the first (236 fits re-run per pass, 2026-12-13)."""
+    flat = tmp_path / "flat.fits"
+    flat.write_bytes(b"x")
+
+    def fit(stack, star_flat):
+        ...
+
+    one, two = (_bound(fit, name, SimpleNamespace(filename=flat)) for name in ("one", "two"))
+    _write_witness("fit", {"k": 1.0}, one, "aaa")
+    _write_witness("fit", {"k": 1.1}, two, "bbb")
+    _write_witness("fit", {"k": 1.0}, one, "aaa")
+    assert get_section(flat, "witness:fit") == {"call_hashes": ["aaa", "bbb"]}
+    assert _witness_missing("fit", {"k": 1.0}, one, "aaa") is None
+    assert _witness_missing("fit", {"k": 1.1}, two, "bbb") is None
+    _remade(flat)
+    assert _witness_missing("fit", {"k": 1.0}, one, "aaa") == flat
+
+
+def test_a_stamp_naming_one_call_still_vouches_for_it(tmp_path):
+    master = tmp_path / "m.fits"
+    master.write_bytes(b"x")
+
+    def analyze(m):
+        ...
+
+    bound = _bound(analyze, SimpleNamespace(filename=master))
+    set_section(master, "witness:analyze", {"call_hash": "abc"})
+    assert _witness_missing("analyze", {}, bound, "abc") is None
+    _write_witness("analyze", {}, bound, "def")
+    assert get_section(master, "witness:analyze") == {"call_hashes": ["abc", "def"]}
 
 
 @dataclass(frozen=True)
