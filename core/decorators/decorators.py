@@ -242,6 +242,10 @@ class _Node:
         tap_filter = ray_opts.pop("filter", None)
         custom_filename_fn = ray_opts.pop("filename_fn", None)
         cache_key_narrow = ray_opts.pop("cache_key_narrow", None)
+        # The groups of user parameters this op's output depends on
+        # (`pipelines.parameters`): a pipeline offers the parameters of the
+        # ops it reaches, and writes nothing about them itself.
+        parameters = tuple(ray_opts.pop("parameters", ()))
         # The kind of frame this op emits, stamped into the output's IMAGETYP
         # header — but only when the body didn't already write one (so the
         # shared stacker's calibration masters keep "Master Dark" etc.). The
@@ -318,6 +322,9 @@ class _Node:
             share THIS closure — same `cache_key_narrow`, same `fn_hash`
             — by construction, so drift between cache key and filename
             is structurally impossible."""
+            if parameters:
+                from pipelines.parameters import note
+                note(parameters)
             if cache_key_narrow is not None:
                 args, kwargs = cache_key_narrow(args, kwargs)
             return hash_call(fn_hash, *args, **kwargs)

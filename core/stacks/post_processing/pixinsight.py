@@ -34,6 +34,7 @@ def _post_process_narrow(args, kwargs):
 @node(
     display="Post-Processed",
     cache_key_narrow=_post_process_narrow,
+    parameters=("pedestal",),
     resources={"PixInsight": 1},
     auto_memory=True,
 )

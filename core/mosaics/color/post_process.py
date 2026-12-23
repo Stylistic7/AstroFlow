@@ -209,7 +209,7 @@ def _sxt_channel_narrow(args, kwargs):
     return (target, filter, (mock, config.sxt, INPUT), channel), kwargs
 
 
-@node(cache_key_narrow=_bxt_channel_narrow, auto_memory=True, resources={"gpu_slots": 1})
+@node(cache_key_narrow=_bxt_channel_narrow, auto_memory=True, resources={"gpu_slots": 1}, parameters=("bxt",))
 def bxt_channel(
     target: Target, filter: str, config: ProcessingConfig, channel: ImageMetadata, *, out: TiffFilePath,
 ) -> Produced:
@@ -237,7 +237,7 @@ def bxt_channel(
     return Produced(out)
 
 
-@node(cache_key_narrow=_sxt_channel_narrow, auto_memory=True, resources={"gpu_slots": 1})
+@node(cache_key_narrow=_sxt_channel_narrow, auto_memory=True, resources={"gpu_slots": 1}, parameters=("sxt",))
 def sxt_channel(
     target: Target, filter: str, config: ProcessingConfig, channel: ImageMetadata, *, out: TiffFilePath,
 ) -> Produced:
@@ -417,7 +417,7 @@ def _nxt_sky_shift(band: np.ndarray, valid: np.ndarray) -> np.float32:
     return np.float32(sky - NXT_SKY_SIGMAS * sigma)
 
 
-@node(cache_key_narrow=_nxt_narrow, auto_memory=True, resources={"gpu_slots": 1}, ephemeral=True)  # NXT on an image (whole OR one tile)
+@node(cache_key_narrow=_nxt_narrow, auto_memory=True, resources={"gpu_slots": 1}, ephemeral=True, parameters=("nxt",))  # NXT on an image (whole OR one tile)
 def nxt(
     mosaic: Mosaic, config: ProcessingConfig, image: ImageMetadata, *, out: TiffFilePath,
 ) -> Produced:
@@ -476,7 +476,7 @@ def nxt(
     return Produced(out)
 
 
-@node(cache_key_narrow=_blend_sho_narrow, display=LINEAR_SHO_DISPLAY, filter="RGB", final=True, auto_memory=True)  # 3-channel LINEAR, NXT-denoised
+@node(cache_key_narrow=_blend_sho_narrow, display=LINEAR_SHO_DISPLAY, filter="RGB", final=True, auto_memory=True, parameters=("tiling",))  # 3-channel LINEAR, NXT-denoised
 def blend_linear_sho(
     mosaic: Mosaic, config: ProcessingConfig, viewbox, panels: tuple,
     *tiles: ImageMetadata, out: TiffFilePath,

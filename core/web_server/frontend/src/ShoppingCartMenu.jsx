@@ -1,10 +1,9 @@
-// ShoppingCartMenu: click the cart icon → dropdown of registered
-// pipelines. Each row toggles `(objectType, objectId, pipelineName)`
-// in the cart. A checkmark indicates the pair is already queued.
-//
-// Replaces the previous URL-derived behavior (which grayed out the
-// button on dashboard pages where no pipeline was selected). The
-// pipeline is now picked explicitly from this menu.
+// ShoppingCartMenu: click the cart icon → the registered pipelines.
+// Choosing one opens its parameters for this object (ParameterDialog) and
+// adds `(objectType, objectId, pipeline)` to the cart from there; a
+// checkmark is an entry already in the cart, and clicking it removes it. An
+// entry with changed parameters sits under its pipeline with the changes in
+// gray: the same pipeline, carted twice, to compare.
 import { useState, useContext, useRef } from 'react';
 import {
   IconButton, Tooltip, Menu, MenuItem, Checkbox, ListItemText,
@@ -13,11 +12,15 @@ import ShoppingCartIcon from '@mui/icons-material/ShoppingCart';
 import ShoppingCartOutlinedIcon from '@mui/icons-material/ShoppingCartOutlined';
 import AstroFlowContext from './AstroFlowContext.jsx';
 import { usePipelines } from './useVersions.js';
+import ParameterDialog from './ParameterDialog.jsx';
+import { changesText, pipelineOf, useVariants } from './variants.js';
 
 
 export default function ShoppingCartMenu({ objectType, objectId }) {
   const { shoppingCart } = useContext(AstroFlowContext);
   const pipelines = usePipelines();
+  const variants = useVariants(JSON.stringify(shoppingCart || []));
+  const [choosing, setChoosing] = useState(null);       // the pipeline whose parameters are open
   // The All-Sky Image is one thing to the user and one entry per filter's
   // sky in the cart: `sky/sky/<pipeline>` carts or uncarts every sky the
   // library has in one request (web_server/backend/app.py).
@@ -34,22 +37,23 @@ export default function ShoppingCartMenu({ objectType, objectId }) {
   );
   const anyQueued = queuedPipelines.size > 0;
 
-  const toggle = async (pipelineName) => {
+  const remove = async (name) => {
     if (busy) return;
     setBusy(true);
     try {
-      const isQueued = queuedPipelines.has(pipelineName);
       await fetch(
-        `/api/shopping_cart/${objectType}/${objectId}/${encodeURIComponent(pipelineName)}`,
-        { method: isQueued ? 'DELETE' : 'POST' },
+        `/api/shopping_cart/${objectType}/${objectId}/${encodeURIComponent(name)}`,
+        { method: 'DELETE' },
       );
     } finally {
       setBusy(false);
     }
   };
+  const queuedVariantsOf = (pipelineName) => [...queuedPipelines]
+    .filter((name) => name !== pipelineName && pipelineOf(name, variants) === pipelineName);
 
   const tooltip = anyQueued
-    ? `Queued: ${[...queuedPipelines].join(', ')}`
+    ? `Queued: ${[...new Set([...queuedPipelines].map((n) => pipelineOf(n, variants)))].join(', ')}`
     : 'Add to processing queue';
 
   return (
@@ -74,12 +78,12 @@ export default function ShoppingCartMenu({ objectType, objectId }) {
         {pipelines.length === 0 ? (
           <MenuItem disabled>No pipelines registered</MenuItem>
         ) : (
-          pipelines.map((p) => {
+          pipelines.flatMap((p) => {
             const isQueued = queuedPipelines.has(p.name);
-            return (
+            return [
               <MenuItem
                 key={p.name}
-                onClick={() => toggle(p.name)}
+                onClick={() => (isQueued ? remove(p.name) : (setOpen(false), setChoosing(p.name)))}
                 disabled={busy}
                 dense
               >
@@ -91,11 +95,37 @@ export default function ShoppingCartMenu({ objectType, objectId }) {
                   size="small"
                 />
                 <ListItemText>{p.name}</ListItemText>
-              </MenuItem>
-            );
+              </MenuItem>,
+              ...queuedVariantsOf(p.name).map((name) => (
+                <MenuItem key={name} onClick={() => remove(name)} disabled={busy} dense data-testid="variant">
+                  <Checkbox edge="start" checked tabIndex={-1} disableRipple size="small" />
+                  <ListItemText
+                    primary={p.name}
+                    secondary={changesText(variants[name].parameters)}
+                    secondaryTypographyProps={{ variant: 'caption' }}
+                  />
+                </MenuItem>
+              )),
+              // Carted already: one more row offers the same pipeline again, with other parameters.
+              ...(isQueued || queuedVariantsOf(p.name).length > 0 ? [
+                <MenuItem key={`${p.name}:again`} onClick={() => { setOpen(false); setChoosing(p.name); }}
+                  disabled={busy} dense>
+                  <ListItemText inset secondary="with other parameters…" />
+                </MenuItem>,
+              ] : []),
+            ];
           })
         )}
       </Menu>
+      {choosing && (
+        <ParameterDialog
+          open
+          onClose={() => setChoosing(null)}
+          objectType={objectType}
+          objectId={objectId}
+          pipeline={choosing}
+        />
+      )}
     </>
   );
 }

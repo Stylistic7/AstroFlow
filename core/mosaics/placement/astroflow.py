@@ -403,6 +403,7 @@ def _place_image_narrow(args, kwargs):
 @node(
     ephemeral=True,
     cache_key_narrow=_place_image_narrow,
+    parameters=("placement",),
     auto_memory=True,
     # Reprojected into the mosaic's Mercator viewbox: non-square pixels, can't
     # solve. (A Target's viewbox is now gnomonic-with-rotation, which IS a valid

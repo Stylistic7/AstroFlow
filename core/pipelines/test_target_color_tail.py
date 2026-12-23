@@ -208,3 +208,31 @@ def test_galaxy_target_traces_ha_blend_taps(tmp_path, monkeypatch):
                  "Linear Narrowband Stars",
                  "Linear RGB", "Linear L"} & displays), (
         f"baked palette tap resurfaced: {displays}")
+
+
+def test_the_tail_offers_the_parameters_of_every_tool_it_reaches_scopes_included(tmp_path, monkeypatch):
+    """A pipeline offers the parameters of the nodes its trace reaches
+    (`pipelines.parameters`). The placements and the denoiser run INSIDE
+    scopes the trace never expands; they count because the trace computes
+    their keys to predict each scope's product."""
+    import targets.target_channel as tc
+    from pipelines import parameters
+    monkeypatch.setattr(tc, "filters_for_target", lambda t: list(_FILTERS))
+
+    t = _target()
+    channels = _channels_for(t, _FILTERS, tmp_path)
+    with parameters.recording() as read:
+        trace(_tail, t, channels, _CONFIG)
+    assert read == {"bxt", "sxt", "nxt", "placement", "tiling"}
+
+    # The proper coadd deconvolves nothing, so it offers no BlurXTerminator.
+    from mosaics.merging.coadd import ProperCoadd
+    from pipelines.framework import measured_viewbox, merged_channels
+
+    def coadd(target, channels, config):
+        viewbox = measured_viewbox(channels, single_panel=True)
+        return merged_channels(target, {target.id: target}, channels, config, viewbox, merge=ProperCoadd())
+
+    with parameters.recording() as read:
+        trace(coadd, t, channels, _CONFIG)
+    assert "bxt" not in read and "sxt" in read

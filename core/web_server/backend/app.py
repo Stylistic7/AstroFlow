@@ -273,18 +273,26 @@ def _cart_entries(object_type: str, object_id: str, pipeline_name: str) -> list[
 
 @app.route("/api/shopping_cart/<object_type>/<object_id>/<path:pipeline_name>", methods=["POST"])
 def add_to_shopping_cart(object_type, object_id, pipeline_name):
-    """Add a cart entry. Pipeline name is the sole variant axis — what
-    quality / implementation / algorithm to run is encoded in the
-    pipeline. The 3-tuple `(type, id, pipeline_name)` is what gets
-    persisted in `context.shopping_cart`.
+    """Add a cart entry: `(type, id, pipeline_name)` in
+    `context.shopping_cart`, the pipeline's own name or, with changed
+    parameters in the body, a variant's (`pipelines.presets`).
 
     Uses `<path:pipeline_name>` because pipeline display names contain
     spaces ('PixInsight Master').
     """
+    from pipelines import presets
     from web_server.backend.announcer import announce
     from state.actor import state as state_handle
+    # Changed parameters (`{"parameters": {name: value}}`) cart the entry
+    # under a variant of the pipeline, kept as long as an entry names it.
+    try:
+        name, record = presets.variant(pipeline_name, (request.get_json(silent=True) or {}).get("parameters") or {})
+    except ValueError as e:
+        return {"error": str(e)}, 400
+    if record is not None:
+        context.pipeline_presets = {**presets.stored(), name: record}
     cart = list(context.shopping_cart or [])
-    added = [e for e in _cart_entries(object_type, object_id, pipeline_name) if e not in cart]
+    added = [e for e in _cart_entries(object_type, object_id, name) if e not in cart]
     if added:
         context.shopping_cart = cart + added
         state_handle.drain_and_restart()
@@ -303,6 +311,11 @@ def remove_from_shopping_cart(object_type, object_id, pipeline_name):
     kept = [e for e in cart if tuple(e) not in gone]
     if len(kept) != len(cart):
         context.shopping_cart = kept
+        from pipelines import presets
+        variants = presets.stored()
+        used = presets.in_use(variants, kept)
+        if used != variants:
+            context.pipeline_presets = used
     state_handle.drain_and_restart()
     announce("reload_data")
     return Response(status=204)

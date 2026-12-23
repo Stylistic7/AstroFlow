@@ -115,10 +115,10 @@ _PRESETS: dict[tuple[str, type], Callable] = {}
 
 
 def _with_presets() -> dict[tuple[str, type], Callable]:
-    """The registry plus every stored preset (`pipelines.presets`) as a
-    pipeline of its own: the entry points of the pipeline it changes, run
-    with its parameters. A preset's name fixes its parameters, so an entry
-    point built once serves for the life of the process."""
+    """The registry plus every variant a cart entry uses (`pipelines.presets`)
+    as a pipeline of its own: the entry points of the pipeline it changes,
+    run with its parameters. A variant's name fixes its parameters, so an
+    entry point built once serves for the life of the process."""
     from pipelines import presets
     from pipelines.decorators import entry_point
     out = dict(_REGISTRY)
@@ -135,7 +135,7 @@ def _with_presets() -> dict[tuple[str, type], Callable]:
 
 
 def _with(recipe: Callable, parameters: dict) -> Callable:
-    from pipelines.presets import with_parameters
+    from pipelines.parameters import with_parameters
 
     def preset(entity, config):
         return recipe(entity, with_parameters(config, parameters))
@@ -182,7 +182,7 @@ def registered_pipeline_names() -> set[str]:
     if not _DISCOVERED:
         discover_pipelines()
     return {
-        name for (name, _), runner in _with_presets().items()
+        name for (name, _), runner in _REGISTRY.items()
         if getattr(runner, "_pipeline_listed", True)
     }
 

@@ -1,47 +1,40 @@
-"""Presets: a pipeline with some processing parameters changed, offered as a
-pipeline of its own (`pipelines.presets`). Made and deleted here; carted like
-any pipeline through the cart's own routes."""
+"""What the parameter panel and the cart need to know about parameters:
+which ones a pipeline offers for an object, and which variants the cart's
+entries name (`pipelines.parameters`, `pipelines.presets`). Carting with
+changed parameters goes through the cart's own route."""
 from __future__ import annotations
 
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, jsonify
 
 from context import local_context as context
-from pipelines import presets
+from pipelines import parameters, presets
 
 presets_bp = Blueprint("presets", __name__)
 
+_OFFERED: dict[tuple, list] = {}
+
 
 @presets_bp.route("/api/presets", methods=["GET"])
-def get_presets():
-    """The parameters a preset may change, with their defaults, and the presets there are."""
-    return jsonify({
-        "parameters": presets.parameters(),
-        "presets": [{"name": name, **preset} for name, preset in sorted(presets.stored().items())],
-    })
+def get_variants():
+    """`{variant name: {"pipeline", "parameters"}}` for the variants in the
+    cart, so a cart entry can be shown as its pipeline with its changes."""
+    return jsonify({"variants": presets.stored()})
 
 
-@presets_bp.route("/api/presets", methods=["POST"])
-def create_preset():
-    """`{"pipeline", "label", "parameters"}` -> the preset's pipeline name."""
-    from pipelines.registry import _REGISTRY, discover_pipelines
-    discover_pipelines()
-    body = request.get_json(silent=True) or {}
-    try:
-        name, preset = presets.create(str(body.get("pipeline", "")), str(body.get("label", "")),
-                                      dict(body.get("parameters") or {}), {n for n, _ in _REGISTRY})
-    except ValueError as e:
-        abort(400, description=str(e))
-    context.pipeline_presets = {**presets.stored(), name: preset}
-    return jsonify({"name": name, **preset})
-
-
-@presets_bp.route("/api/presets/<path:name>", methods=["DELETE"])
-def delete_preset(name):
-    """Remove a preset nothing in the cart uses; its cart entries go first."""
-    kept = presets.stored()
-    if name not in kept:
-        abort(404)
-    if any(pipeline == name for _, _, pipeline in context.shopping_cart or []):
-        abort(409, description=f"{name} is in the cart; remove those entries first")
-    context.pipeline_presets = {n: p for n, p in kept.items() if n != name}
-    return ("", 204)
+@presets_bp.route("/api/parameters/<object_type>/<object_id>/<path:pipeline_name>", methods=["GET"])
+def get_parameters(object_type, object_id, pipeline_name):
+    """The parameters `pipeline_name` offers for this object: those of every
+    tool its graph reaches, in groups, with defaults, help and ranges. Found
+    by tracing the pipeline once per version of the object (seconds for a
+    large mosaic), then remembered."""
+    from dependency_graph.trace_paths import _resolve_pipeline_call, _snapshot_key
+    if object_type == "sky" and object_id == "sky":
+        object_id = next(iter(sorted(context.skies or {})), object_id)
+    item = (object_type, object_id, pipeline_name)
+    key = _snapshot_key(item)
+    if key is None:
+        return jsonify({"error": f"no {object_type} {object_id} under {pipeline_name}"}), 404
+    if key not in _OFFERED:
+        recipe, entity, config = _resolve_pipeline_call(item)
+        _OFFERED[key] = parameters.describe(parameters.groups_read(recipe, entity, config))
+    return jsonify({"groups": _OFFERED[key]})

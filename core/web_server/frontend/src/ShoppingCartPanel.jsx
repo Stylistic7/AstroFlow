@@ -17,6 +17,7 @@ import {
 import { Delete, Star, StarBorder } from "@mui/icons-material";
 import ShoppingCartIcon from "@mui/icons-material/ShoppingCart";
 import ShoppingCartOutlinedIcon from "@mui/icons-material/ShoppingCartOutlined";
+import { PipelineLabel, pipelineOf, useVariants } from './variants.js';
 import AstroFlowContext from "./AstroFlowContext.jsx";
 import DropdownChip from "./DropdownChip.jsx";
 
@@ -74,6 +75,7 @@ export default function ShoppingCartPanel() {
   const [removeCartTarget, setRemoveCartTarget] = useState(null);
 
   const cart = shoppingCart || [];
+  const variants = useVariants(JSON.stringify(cart));
 
   // The All-Sky Image is one thing here, whatever filters' skies carry it in
   // the cart: one row, named once, leading to /sky.
@@ -222,7 +224,8 @@ export default function ShoppingCartPanel() {
                         <Chip
                           key={pipeline}
                           size="small"
-                          label={pipeline}
+                          label={<PipelineLabel name={pipeline} variants={variants} />}
+                          sx={{ height: 'auto' }}
                           variant="outlined"
                           color="info"
                           {...(multi ? {
@@ -232,7 +235,7 @@ export default function ShoppingCartPanel() {
                             },
                             deleteIcon: (
                               <Delete
-                                titleAccess={`Remove ${pipeline}`}
+                                titleAccess={`Remove ${pipelineOf(pipeline, variants)}`}
                                 onMouseDown={(e) => e.stopPropagation()}
                               />
                             ),

@@ -104,6 +104,7 @@ _COUNTS_ABOVE = 2.0
 @node(
     display="Post-Processed",
     cache_key_narrow=_post_stack_calibrate_narrow,
+    parameters=("pedestal", "extraction"),
     auto_memory=True,
 )
 def post_stack_calibrate(

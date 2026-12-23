@@ -189,6 +189,7 @@ def _calibrate_channel_narrow(args, kwargs):
 @node(
     display="Channel",
     cache_key_narrow=_calibrate_channel_narrow,
+    parameters=("pedestal", "extraction"),
     auto_memory=True,
 )
 def calibrate_channel(
