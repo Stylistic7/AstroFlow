@@ -77,48 +77,56 @@ def pipeline(display_name: str, processes: type,
     for an O(graph)·O(args repr) serialization they'll never read.
     """
     def decorate(fn: Callable) -> Callable:
-        @functools.wraps(fn)
-        def runner(*args, **kwargs):
-            type_tag = _TYPE_TAG.get(processes.__name__)
-            entity = args[0] if args else None
-            entity_id = getattr(entity, "stable_hash", None)
-
-            from decisions.settings import ProcessingConfig
-            from dependency_graph.deferred import current_config, resolve
-
-            def keyed_fn(*a, **kw):
-                if type_tag and entity_id:
-                    set_workflow_key(type_tag, entity_id, display_name)
-                # A recipe may return a deferred image (PixInsight or Siril
-                # steps on a master); it is built like any other result.
-                return resolve(fn(*a, **kw))
-
-            config = next((a for a in args if isinstance(a, ProcessingConfig)), None)
-            token = current_config.set(config)
-            try:
-                return trace(keyed_fn, *args, **kwargs)
-            finally:
-                current_config.reset(token)
-
-        runner._function = fn
-        runner._is_pipeline = True
-        runner._pipeline_name = display_name
-        runner._pipeline_processes = processes
-        # `listed=False`: an app-internal pipeline (Subframe) that runs
-        # implicitly on every mosaic — it must not appear in the cart's
-        # pipeline dropdowns, but is otherwise entirely normal: traceable,
-        # cacheable, sweepable, and the catalog's DEFAULT view when nothing
-        # user-chosen has been built (it ranks below every preferred name in
-        # `catalog._PIPELINE_PREFERENCE`, so anything real front-runs it).
-        runner._pipeline_listed = listed
-        runner._pipeline_supersedes = supersede
-        runner._pipeline_about = {"author": author, "version": version,
-                                  "description": description}
-        runner._pipeline_home = home
+        runner = entry_point(fn, display_name, processes, listed, supersede, home,
+                             {"author": author, "version": version, "description": description})
         _REGISTRY[(display_name, processes)] = runner
         return runner
 
     return decorate
+
+
+def entry_point(fn: Callable, display_name: str, processes: type, listed: bool, supersede: bool,
+                home: "dict | None", about: dict) -> Callable:
+    """The traced runner `pipeline` registers, on its own: a preset
+    (`pipelines.presets`) is one made from another pipeline's function."""
+    @functools.wraps(fn)
+    def runner(*args, **kwargs):
+        type_tag = _TYPE_TAG.get(processes.__name__)
+        entity = args[0] if args else None
+        entity_id = getattr(entity, "stable_hash", None)
+
+        from decisions.settings import ProcessingConfig
+        from dependency_graph.deferred import current_config, resolve
+
+        def keyed_fn(*a, **kw):
+            if type_tag and entity_id:
+                set_workflow_key(type_tag, entity_id, display_name)
+            # A recipe may return a deferred image (PixInsight or Siril
+            # steps on a master); it is built like any other result.
+            return resolve(fn(*a, **kw))
+
+        config = next((a for a in args if isinstance(a, ProcessingConfig)), None)
+        token = current_config.set(config)
+        try:
+            return trace(keyed_fn, *args, **kwargs)
+        finally:
+            current_config.reset(token)
+
+    runner._function = fn
+    runner._is_pipeline = True
+    runner._pipeline_name = display_name
+    runner._pipeline_processes = processes
+    # `listed=False`: an app-internal pipeline (Subframe) that runs
+    # implicitly on every mosaic — it must not appear in the cart's
+    # pipeline dropdowns, but is otherwise entirely normal: traceable,
+    # cacheable, sweepable, and the catalog's DEFAULT view when nothing
+    # user-chosen has been built (it ranks below every preferred name in
+    # `catalog._PIPELINE_PREFERENCE`, so anything real front-runs it).
+    runner._pipeline_listed = listed
+    runner._pipeline_supersedes = supersede
+    runner._pipeline_about = about
+    runner._pipeline_home = home
+    return runner
 
 
 # `@stage` is `@node` under a friendly name. Same call signature, same

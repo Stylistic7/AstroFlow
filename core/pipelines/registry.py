@@ -111,6 +111,39 @@ def refresh_pipelines() -> dict[tuple[str, type], Callable]:
     return discover_pipelines()
 
 
+_PRESETS: dict[tuple[str, type], Callable] = {}
+
+
+def _with_presets() -> dict[tuple[str, type], Callable]:
+    """The registry plus every stored preset (`pipelines.presets`) as a
+    pipeline of its own: the entry points of the pipeline it changes, run
+    with its parameters. A preset's name fixes its parameters, so an entry
+    point built once serves for the life of the process."""
+    from pipelines import presets
+    from pipelines.decorators import entry_point
+    out = dict(_REGISTRY)
+    for name, preset in presets.stored().items():
+        for (base, cls), runner in _REGISTRY.items():
+            if base != preset["pipeline"]:
+                continue
+            if (name, cls) not in _PRESETS:
+                _PRESETS[(name, cls)] = entry_point(
+                    _with(runner._function, preset["parameters"]), name, cls, runner._pipeline_listed,
+                    runner._pipeline_supersedes, runner._pipeline_home, runner._pipeline_about)
+            out[(name, cls)] = _PRESETS[(name, cls)]
+    return out
+
+
+def _with(recipe: Callable, parameters: dict) -> Callable:
+    from pipelines.presets import with_parameters
+
+    def preset(entity, config):
+        return recipe(entity, with_parameters(config, parameters))
+
+    preset.__doc__ = recipe.__doc__
+    return preset
+
+
 def get_pipeline(display_name: str, processes: type) -> Callable:
     """Look up a pipeline entry point by `(display_name, processes)`.
 
@@ -125,15 +158,18 @@ def get_pipeline(display_name: str, processes: type) -> Callable:
     if not _DISCOVERED:
         discover_pipelines()
     key = (display_name, processes)
-    if key not in _REGISTRY:
+    if key in _REGISTRY:
+        return _REGISTRY[key]
+    registry = _with_presets()
+    if key not in registry:
         available = sorted(
-            (n, cls.__name__) for (n, cls) in _REGISTRY.keys()
+            (n, cls.__name__) for (n, cls) in registry.keys()
         )
         raise KeyError(
             f"No pipeline registered with display name {display_name!r} "
             f"for class {processes.__name__!r}. Available: {available}"
         )
-    return _REGISTRY[key]
+    return registry[key]
 
 
 def registered_pipeline_names() -> set[str]:
@@ -146,7 +182,7 @@ def registered_pipeline_names() -> set[str]:
     if not _DISCOVERED:
         discover_pipelines()
     return {
-        name for (name, _), runner in _REGISTRY.items()
+        name for (name, _), runner in _with_presets().items()
         if getattr(runner, "_pipeline_listed", True)
     }
 
@@ -158,7 +194,7 @@ def registered_pipelines() -> dict[tuple[str, type], Callable]:
     full per-class mapping for the cart dispatcher."""
     if not _DISCOVERED:
         discover_pipelines()
-    return dict(_REGISTRY)
+    return _with_presets()
 
 
 _PROCESS_ORDER = ("Stack", "Target", "Mosaic")

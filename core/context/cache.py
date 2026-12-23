@@ -176,6 +176,7 @@ _DURABLE_STR_KEYS = frozenset(
         "tool_paths",
         # --- user curation (reason 1: an eviction loses user work) ---
         "shopping_cart",
+        "pipeline_presets",
         "observing_plan",
         "asiair_cooling",
         # --- hot web-read state (reason 2: keep reads off the LFU lock) ---
