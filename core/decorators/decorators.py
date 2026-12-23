@@ -358,6 +358,7 @@ class _Node:
                 # cleanup deletes the whole atom — primary + TIFF — together.)
                 makes_tiff=display is not None,
                 image_type=image_type,
+                quantise=not ephemeral,
             )
         if is_artifact_producer:
             wrapped = _metadata_wrap(wrapped)

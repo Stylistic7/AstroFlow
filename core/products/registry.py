@@ -223,6 +223,7 @@ def makes_image_wrap(
     canonical_call_hash: Callable,
     makes_tiff: bool = True,
     image_type: str | None = "light",
+    quantise: bool = True,
 ) -> Callable:
     """Own an image producer's output from scratch file to published product.
 
@@ -236,7 +237,10 @@ def makes_image_wrap(
          when the body set none, the cards an output inherits from its
          inputs, and the body's own `header` cards (`_stamp_header`);
       2. a `display=` op's tile pyramid is built — as the payload itself for a
-         TIFF, as a `_tiles.tiff` sibling otherwise;
+         TIFF, as a `_tiles.tiff` sibling otherwise; a float TIFF is stored
+         snapped to its own noise either way (`file_io.quantise`), unless
+         `quantise` is off: a working file deleted with its graph is not
+         worth the second write;
       3. the final path's sidecar takes the body's `sections`, plus the canvas
          the image is drawn on (`mosaics.canvas_stamp`) — merged under the
          sidecar lock, and before the payload lands, so a published file's
@@ -269,7 +273,8 @@ def makes_image_wrap(
                 "its sections in Produced(sections=...) instead")
             _publish(out, final, result, canonical_call_hash(*args, **kwargs),
                      image_type, args, kwargs, makes_tiff,
-                     stamp=_pipeline_stamp_for(func.__name__, params, args, kwargs))
+                     stamp=_pipeline_stamp_for(func.__name__, params, args, kwargs),
+                     quantise=quantise)
         finally:
             for f in litter:
                 f.unlink(missing_ok=True)
@@ -281,7 +286,7 @@ def makes_image_wrap(
 
 def _publish(out: Path, final: Path, result, call_hash: str, image_type,
              args: tuple, kwargs: dict, makes_tiff: bool,
-             stamp: "str | None" = None) -> None:
+             stamp: "str | None" = None, quantise: bool = True) -> None:
     """Steps 1-4 of `makes_image_wrap`. A failed stamp or pyramid build still
     publishes the planar payload: the master is expensive, its presentation is
     not (`_make_tile_pyramid` logs and swallows its own failures)."""
@@ -304,6 +309,11 @@ def _publish(out: Path, final: Path, result, call_hash: str, image_type,
                 payload = pyr
         elif makes_tiff:
             _make_tile_pyramid(out, dest=pyramid_path_for(final))
+        elif quantise and out.suffix.lower() in (".tif", ".tiff"):
+            # A float TIFF with no pyramid (a panel's layers, rc-astro's own
+            # uncompressed files): stored snapped to its noise, like the rest.
+            from file_io.quantise import snap_in_place
+            snap_in_place(out)
     finally:
         sections = dict(result.sections)
         if audit:

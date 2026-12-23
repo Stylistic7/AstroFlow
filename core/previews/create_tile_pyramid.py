@@ -87,9 +87,12 @@ def default_make_tile_pyramid(source_path: Path, dest_path: Path, *,
     # Every display=True deliverable is a TIFF, so this is the common case.
     # Float32 keeps the shader's input as the source's actual linear values.
     if source_path.suffix.lower() in (".tif", ".tiff"):
-        image = pyvips.Image.new_from_file(
+        from file_io.quantise import quantised
+        # Snapped to its own noise before it is saved, so every level of the
+        # pyramid compresses (file_io.quantise): 5x smaller than zstd alone.
+        image = quantised(pyvips.Image.new_from_file(
             str(source_path), unlimited=True,
-        ).cast("float")
+        ).cast("float"))
         arr = None  # no buffer to pin
     else:
         # FITS/XISF: libvips can't read these — full numpy read, then wrap.
