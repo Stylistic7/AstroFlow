@@ -1,11 +1,11 @@
 """A shared output folder: what collaborators exchange, and nothing else.
 
 The folder is a plain synced directory (Dropbox, Syncthing, a NAS share): no
-locks, no atomic create, and every machine sees the others' changes late.
+locks, no atomic create, and every cluster sees the others' changes late.
 Three rules make that safe.
 
-* ONE WRITER PER FILE. Every path carries the machine that wrote it, so two
-  machines never write the same path and the sync tool never has a conflict
+* ONE WRITER PER FILE. Every path carries the cluster that wrote it, so two
+  clusters never write the same path and the sync tool never has a conflict
   to resolve (Maildir, git-annex). What a thing is, is read from all the
   files about it. The manifest is the one shared file; its owner alone
   writes it.
@@ -17,11 +17,11 @@ Three rules make that safe.
   writes nothing, so a mismatch cannot fill the folder with a second copy.
 
     manifest.json                           the owner's
-    machines/<machine>.json                 "I am here" (shared_output.claims)
-    products/<op>/<hash>/<machine><ext>     a product, and beside it
-    products/<op>/<hash>/<machine>.json     its record
-    claims/<subgraph>/<machine>.json        shared_output.claims
-    failures/<subgraph>/<machine>.json
+    clusters/<cluster>.json                 "I am here" (shared_output.claims)
+    products/<op>/<hash>/<cluster><ext>     a product, and beside it
+    products/<op>/<hash>/<cluster>.json     its record
+    claims/<subgraph>/<cluster>.json        shared_output.claims
+    failures/<subgraph>/<cluster>.json
 """
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def same_person(a: str, b: str) -> bool:
 
 @dataclass(frozen=True)
 class Install:
-    """What this machine would make products with."""
+    """What this cluster would make products with."""
     email: str
     astroflow: str
     tools: dict = field(default_factory=dict)       # {"siril": "1.4.5", "bxt": "2.6.11", ...}
@@ -94,7 +94,7 @@ class Manifest:
 
 
 def write_json(path: Path, data: dict) -> None:
-    """Whole or not at all on this machine; the sync tool carries it from there."""
+    """Whole or not at all on this cluster; the sync tool carries it from there."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.tmp")
     tmp.write_text(json.dumps(data, sort_keys=True))
@@ -119,14 +119,16 @@ def checksum(path: Path) -> str:
 
 
 class SharedFolder:
-    """One machine's view of the folder at `root`. `clock` is this machine's
-    own; nothing here compares it with another machine's."""
+    """One cluster's view of the folder at `root`. `cluster` is the head's id
+    (`state.network_settings.cluster_id`): a home's computers work as one
+    under Ray and write here as one. `clock` is this cluster's own; nothing
+    here compares it with another cluster's."""
 
-    def __init__(self, root: Path | str, machine: str, install: Install,
+    def __init__(self, root: Path | str, cluster: str, install: Install,
                  clock: Callable[[], float] = time.time):
-        assert machine and "/" not in machine and not machine.startswith("."), machine
+        assert cluster and "/" not in cluster and not cluster.startswith("."), cluster
         self.root = Path(root)
-        self.machine = machine
+        self.cluster = cluster
         self.install = install
         self.clock = clock
         self._verified: dict[Path, tuple] = {}
@@ -177,17 +179,17 @@ class SharedFolder:
         return self.root / "products" / op / call_hash
 
     def publish(self, op: str, call_hash: str, src: Path | str) -> Path:
-        """This machine's copy of a product, then its record."""
+        """This cluster's copy of a product, then its record."""
         manifest = self._writable()
         src = Path(src)
-        dest = self._copies(op, call_hash) / f"{self.machine}{src.suffix}"
+        dest = self._copies(op, call_hash) / f"{self.cluster}{src.suffix}"
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_name(f".{dest.name}.tmp")
         shutil.copyfile(src, tmp)
         os.replace(tmp, dest)
         write_json(dest.with_suffix(".json"), {
             "file": dest.name, "size": dest.stat().st_size, "checksum": checksum(dest),
-            "machine": self.machine, "by": self.install.email,
+            "cluster": self.cluster, "by": self.install.email,
             "published": self.clock(), "manifest": manifest.digest()})
         return dest
 
@@ -199,11 +201,11 @@ class SharedFolder:
             record = read_json(record_path)
             if record and self._whole(record_path.with_name(record["file"]), record):
                 found.append(record)
-        return sorted(found, key=lambda r: (r["published"], r["machine"]))
+        return sorted(found, key=lambda r: (r["published"], r["cluster"]))
 
     def find(self, op: str, call_hash: str) -> Path | None:
         """The copy everyone uses: the earliest published, which every
-        machine agrees on once it has seen the same records."""
+        cluster agrees on once it has seen the same records."""
         records = self.records(op, call_hash)
         return self._copies(op, call_hash) / records[0]["file"] if records else None
 
@@ -222,12 +224,12 @@ class SharedFolder:
         return True
 
     def retire_duplicate(self, op: str, call_hash: str) -> bool:
-        """Remove this machine's copy when another machine's is the one in
-        use. Each machine deletes only what it wrote."""
+        """Remove this cluster's copy when another cluster's is the one in
+        use. Each cluster deletes only what it wrote."""
         records = self.records(op, call_hash)
-        if len(records) < 2 or records[0]["machine"] == self.machine:
+        if len(records) < 2 or records[0]["cluster"] == self.cluster:
             return False
-        mine = [r for r in records if r["machine"] == self.machine]
+        mine = [r for r in records if r["cluster"] == self.cluster]
         for record in mine:     # the record stays: it is the count of work done twice
             (self._copies(op, call_hash) / record["file"]).unlink(missing_ok=True)
         return bool(mine)
@@ -235,6 +237,6 @@ class SharedFolder:
     def redundancy(self) -> tuple[int, int]:
         """(products made more than once, products): the share of work that
         was done twice, counted from the records."""
-        made = [len({r["machine"] for r in (read_json(p) for p in d.glob("*.json")) if r})
+        made = [len({r["cluster"] for r in (read_json(p) for p in d.glob("*.json")) if r})
                 for d in (self.root / "products").glob("*/*") if d.is_dir()]
         return sum(n > 1 for n in made), sum(n > 0 for n in made)

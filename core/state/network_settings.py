@@ -9,6 +9,7 @@ every cached stack on a network change.
 Persisted as a single diskcache entry under `cache["network_settings"]`.
 """
 import socket
+import uuid
 from dataclasses import dataclass, replace
 from typing import Optional
 
@@ -41,6 +42,11 @@ class NetworkSettings:
     # runs identical code; it's just not reproducible from git, so it's off by
     # default. See state.code_version.
     uncommitted: bool = False
+    # This cluster's name in a shared output folder (`shared_output`): every
+    # file the cluster writes there carries it. Assigned when the machine is
+    # made a head, so a new head is a new cluster; a worker has none, it
+    # works under its head's.
+    cluster_id: Optional[str] = None
 
 
 def get_network_settings() -> NetworkSettings:
@@ -55,9 +61,22 @@ def set_network_settings(ns: NetworkSettings) -> None:
 
 
 def update_network_settings(**fields) -> NetworkSettings:
-    ns = replace(get_network_settings(), **fields)
+    current = get_network_settings()
+    ns = replace(current, **fields)
+    if not ns.ray_head_node_enabled:
+        ns = replace(ns, cluster_id=None)
+    elif ns.cluster_id is None or not current.ray_head_node_enabled:
+        ns = replace(ns, cluster_id=uuid.uuid4().hex)
     set_network_settings(ns)
     return ns
+
+
+def cluster_id() -> str:
+    """The id of the cluster this head leads. A head that has been one since
+    before ids existed gets its id the first time it is asked."""
+    ns = get_network_settings()
+    assert ns.ray_head_node_enabled, "a worker has no cluster id of its own"
+    return ns.cluster_id or update_network_settings().cluster_id
 
 
 def resolve_interface_ip(interface_name: Optional[str]) -> Optional[str]:

@@ -1,11 +1,11 @@
-"""One machine's turn at the shared work: take a subgraph, run it, publish
-its terminals. Called every so often; all it knows of the other machines is
+"""One cluster's turn at the shared work: take a subgraph, run it, publish
+its terminals. Called every so often; all it knows of the other clusters is
 what the folder shows.
 
 The subgraph is the unit. Its interior runs wherever `Runner` runs it (the
 local Ray cluster) and never enters the folder; only the terminal products
-do. A machine takes a subgraph only if every input product is in the folder
-and whole, so work a machine cannot do is work it never claims.
+do. A cluster takes a subgraph only if every input product is in the folder
+and whole, so work a cluster cannot do is work it never claims.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ class Subgraph:
 
 class Runner(Protocol):
     def can_run(self, subgraph: Subgraph) -> bool:
-        """Whether this machine has the tools the interior needs."""
+        """Whether this cluster has the tools the interior needs."""
 
     def start(self, subgraph: Subgraph, inputs: dict[Product, Path]) -> None: ...
 
@@ -67,7 +67,7 @@ class Worker:
 
     def _continue(self) -> None:
         subgraph = self.current
-        if (self._made(subgraph) or self.claims.holder(subgraph.id) != self.folder.machine
+        if (self._made(subgraph) or self.claims.holder(subgraph.id) != self.folder.cluster
                 or (not self.running and self.claims.failure(subgraph.id))):
             # Someone published it, outranks this claim, or already saw it fail: step aside.
             self._drop()
@@ -94,13 +94,13 @@ class Worker:
             self.claims.release(subgraph.id)
 
     def _take(self, work: list[Subgraph]) -> None:
-        """Claim the subgraph this machine is best placed for: ready, not
+        """Claim the subgraph this cluster is best placed for: ready, not
         made, not failed, not held, and first among those where it ranks
-        highest of the machines that are up."""
+        highest of the clusters that are up."""
         alive = self.claims.alive()
 
         def place(subgraph: Subgraph) -> int:
-            return sorted(alive, key=lambda m: rank(subgraph.id, m)).index(self.folder.machine)
+            return sorted(alive, key=lambda m: rank(subgraph.id, m)).index(self.folder.cluster)
 
         ready = [s for s in work
                  if self.runner.can_run(s) and not self._made(s)
