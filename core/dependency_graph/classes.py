@@ -198,7 +198,8 @@ GraphUpdateFn = Callable[..., Any]
 
 
 class Graph(dict[TaskDescriptor, Iterable[TaskDescriptor]]):
-    __slots__ = ("graph_update_fn", "node_status_fn", "version_supersede", "priority", "concluded_fn")
+    __slots__ = ("graph_update_fn", "node_status_fn", "version_supersede", "priority", "concluded_fn",
+                 "terminals")
     graph_update_fn: GraphUpdateFn | None
     node_status_fn: NodeStatusFn | None
     # Fired once with (graph, results) when the runtime of this sub-graph
@@ -215,6 +216,10 @@ class Graph(dict[TaskDescriptor, Iterable[TaskDescriptor]]):
     # object's chain finishes before unstarred work starts (the planner's
     # star, applied to the cluster). Inherited by nested sub-graphs.
     priority: int
+    # The nodes whose results leave this sub-graph, in the order its consumers
+    # index them, when it ends in several images (`tracing.trace_scope`). None
+    # for a sub-graph that ends in the one node nothing in it depends on.
+    terminals: "tuple | None"
 
     def __init__(
         self,
@@ -232,6 +237,7 @@ class Graph(dict[TaskDescriptor, Iterable[TaskDescriptor]]):
         self.version_supersede = version_supersede
         self.priority = priority
         self.concluded_fn = concluded_fn
+        self.terminals = None
 
 
 class CanonicalGraph(dict[Node, list[Node]]):

@@ -14,8 +14,9 @@ import pytest
 from context import context
 from dependency_graph import run_graph
 from dependency_graph.classes import Graph, Node
-from dependency_graph.graph_runtime import GraphRuntime, scope_terminal
+from dependency_graph.graph_runtime import GraphRuntime, scope_terminals
 from dependency_graph._scratch_fixtures import (
+    pair_top,
     FAIL_FLAG, build_nested, build_plain, build_scope, executions, exposed_source, top,
 )
 from file_io.scratch import NAME, in_scratch, scratch_root, wipe
@@ -134,6 +135,37 @@ def test_emptying_scratch_leaves_the_rest_of_the_chosen_folder_alone(out):
 
 # ── the classification, without Ray ───────────────────────────────────────
 
+def test_a_scope_may_end_in_several_images(out):
+    """What makes an image a terminal is that it leaves the scope: both are
+    kept, one of them feeding the other, and only the source is interior."""
+    run_graph(pair_top(11, "a"))
+    assert _counts(out) == (1, 1, 1) and executions(out, "_sc_outer") == 2
+    assert len(_files(out, "_sc_middle")) == 1 and len(_files(out, "_sc_terminal")) == 1
+    assert not (out / "_sc_source").exists() and _files(scratch_root(), "_sc_source") == []
+    wipe()
+    run_graph(pair_top(11, "a"))
+    assert _counts(out) == (1, 1, 1) and executions(out, "_sc_outer") == 2, "both terminals on disk: skipped whole"
+    assert not scratch_root().exists()
+
+
+def test_a_scope_runs_again_when_any_of_its_terminals_is_lost(out):
+    run_graph(pair_top(12, "a"))
+    for f in (out / "_sc_terminal").iterdir():
+        f.unlink()
+    run_graph(pair_top(12, "a"))
+    # the interior is made again; the terminal still on disk is not
+    assert _counts(out) == (2, 1, 2) and len(_files(out, "_sc_terminal")) == 1
+
+
+def test_a_scope_that_reached_one_terminal_resumes_from_it(out):
+    _run_failing(out, pair_top(13, "a"))
+    assert _counts(out)[:2] == (1, 1) and _files(out, "_sc_terminal") == []
+    assert len(_files(scratch_root(), "_sc_source")) == 1 and len(_files(out, "_sc_middle")) == 1
+    run_graph(pair_top(13, "a"))
+    assert _counts(out)[:2] == (1, 1) and len(_files(out, "_sc_terminal")) == 1
+    assert executions(out, "_sc_outer") == 2
+
+
 class _Task:
     def __init__(self, name, image=True, cached=True, display=None):
         def fn():
@@ -163,14 +195,26 @@ def _child(graph):
 
 def test_what_makes_a_scope():
     a, b, t = _n("a"), _n("b", image=False), _n("t")
-    assert scope_terminal({t: [a, b], a: [], b: []}) == t
+    assert scope_terminals({t: [a, b], a: [], b: []}) == (t,)
     # a completion sentinel, a value, two terminals: no single image to end in
-    assert scope_terminal({_n("done", image=False, cached=False): [a], a: []}) is None
-    assert scope_terminal({_n("value", image=False): [a], a: []}) is None
-    assert scope_terminal({t: [], a: []}) is None
+    assert scope_terminals({_n("done", image=False, cached=False): [a], a: []}) is None
+    assert scope_terminals({_n("value", image=False): [a], a: []}) is None
+    assert scope_terminals({t: [], a: []}) is None
     # a plain remote task inside may write anything; a deliverable is a product
-    assert scope_terminal({t: [_n("remote", image=False, cached=False)]}) is None
-    assert scope_terminal({t: [_n("tap", display="Mosaic")]}) is None
+    assert scope_terminals({t: [_n("remote", image=False, cached=False)]}) is None
+    assert scope_terminals({t: [_n("tap", display="Mosaic")]}) is None
+
+
+def test_the_images_a_scope_keeps_are_the_ones_its_terminals_carry():
+    source, made, t2 = _n("source"), _n("made"), _n("t2")
+    note = _n("note", image=False)
+    note.task._annotates = True
+    graph = Graph({t2: [note, source], note: [made, source], made: [source], source: []})
+    graph.terminals = (note, t2)
+    assert scope_terminals(graph, graph.terminals) == (note, t2)
+    _, child = _child(graph)
+    assert child.writes_to_scratch(source)
+    assert not any(child.writes_to_scratch(n) for n in (made, note, t2))
 
 
 def test_who_writes_to_scratch():

@@ -24,6 +24,7 @@ from pathlib import Path
 
 import numpy as np
 import pyvips
+import ray
 import structlog
 
 from decisions.settings import ProcessingConfig
@@ -285,14 +286,9 @@ def stars_channel(
     return Produced(out)
 
 
-@workflow_group
-def native_star_separation(target, filter, config, channel, bxt=True):
-    """The per-(target, filter) native chain as one legible graph group:
-    `bxt_channel → sxt_channel → stars_channel`, returning the
-    `(starless, stars)` layer pair the pipelines place and merge.
-    `bxt=False` (labs only) skips deconvolution — BXT is PSF cosmetics,
-    orthogonal to what the labs gate on, and its rc-astro launches were
-    the largest lab compute lane (Stylistic7, 2026-09-02).
+def _separation(target, filter, config, bxt, channel) -> tuple:
+    """`bxt_channel → sxt_channel → stars_channel` for one panel, returning
+    its `(starless, stars)` layers.
 
     BXT shifts the geometry, so its output is re-solved; the starless and
     stars layers sit on the corrected channel's grid and inherit its
@@ -303,6 +299,31 @@ def native_star_separation(target, filter, config, channel, bxt=True):
     starless = inherit_plate_solution(sxt_channel(target, filter, config, corrected), corrected)
     stars = inherit_plate_solution(stars_channel(target, filter, corrected, starless), corrected)
     return starless, stars
+
+
+@ray.remote(num_cpus=0.1)
+def separation_scope(target, filter, config, bxt, channel, dry_run=False):
+    """One panel's `_separation` as a subgraph that ends in two images, the
+    starless layer and the stars layer. The deconvolved channel between
+    them is a working value: it is written to scratch and deleted once
+    both layers exist, and a panel whose two layers are on disk is skipped
+    whole."""
+    del dry_run
+    from dependency_graph.tracing import trace_scope
+    return trace_scope(_separation, target, filter, config, bxt, channel)
+
+
+@workflow_group
+def native_star_separation(target, filter, config, channel, bxt=True):
+    """The per-(target, filter) native chain as one legible graph group,
+    returning the `(starless, stars)` layer pair the pipelines place and
+    merge (`separation_scope`). `bxt=False` (labs only) skips
+    deconvolution — BXT is PSF cosmetics, orthogonal to what the labs gate
+    on, and its rc-astro launches were the largest lab compute lane
+    (Stylistic7, 2026-09-02)."""
+    from dependency_graph.tracing import record, terminals_of
+    handle = record(separation_scope, target, filter, config, bxt, channel)
+    return terminals_of(handle, _separation, target, filter, config, bxt, channel)
 
 
 def _rgb_join(r: ImageMetadata, g: ImageMetadata, b: ImageMetadata) -> pyvips.Image:

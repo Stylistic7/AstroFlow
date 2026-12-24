@@ -128,6 +128,14 @@ def trace(
     missing panel). The builder uses `record(...)`; every recorded node
     (including the sink) is already a key of the returned graph.
     """
+    g, result = _traced(builder, args, kwargs, graph_update_fn, node_status_fn)
+    if result is None:
+        return None
+    return g
+
+
+def _traced(builder, args, kwargs, graph_update_fn=None, node_status_fn=None) -> tuple:
+    """`(graph, what the builder returned)`."""
     from decisions.decisions import batched_decision_writes
     g = Graph(graph_update_fn=graph_update_fn, node_status_fn=node_status_fn)
     token = _TRACE.set(g)
@@ -136,9 +144,87 @@ def trace(
             result = builder(*args, **kwargs)
     finally:
         _TRACE.reset(token)
-    if result is None:
-        return None
+    return g, result
+
+
+def trace_scope(body: Callable[..., tuple], *args: Any) -> Graph:
+    """The graph of a subgraph that ends in SEVERAL images: `body` returns
+    the handles of its terminals, the results that leave it. What makes a
+    node a terminal is that its result leaves; one terminal may still feed
+    another (a stars layer is computed from its starless one).
+
+    The runtime hands the subgraph's consumers the terminals' results as a
+    tuple in this order (`terminals_of` takes them apart), keeps the images
+    they carry in the output folder, and treats every other image in the
+    subgraph as a working value (`GraphRuntime.writes_to_scratch`)."""
+    g, terminals = _traced(body, args, {})
+    g.terminals = tuple(terminals)
     return g
+
+
+def _terminal_of(index: int, terminals: tuple) -> Any:
+    return terminals[index]
+
+
+class _TerminalOf:
+    """One terminal of a subgraph that ends in several, as a node of the
+    graph that contains the subgraph. Nothing is computed, so nothing is
+    dispatched: the executor asks every node for its cached value before it
+    dispatches it, and this one always has it."""
+    _function = staticmethod(_terminal_of)
+
+    @staticmethod
+    def cached_value(index, terminals, **_):
+        return True, terminals[index]
+
+    @staticmethod
+    def remote(*args, **kwargs):
+        raise AssertionError("a terminal of a subgraph is read, never dispatched")
+
+
+terminal_of = _TerminalOf()
+
+
+def terminals_of(handle: Node, body: Callable[..., tuple], *args: Any) -> tuple:
+    """A handle for each terminal of the subgraph `handle` builds, whose
+    graph is `trace_scope(body, *args)`.
+
+    `body` is traced here once, into a graph that is thrown away, for what
+    the terminals will be: each handle is stamped with the identity its
+    result will carry and the path of the image it will carry, so keys and
+    paths downstream are the ones they would be with the body inline."""
+    g, terminals = _traced(body, args, {})
+    out = []
+    for i, terminal in enumerate(terminals):
+        one = record(terminal_of, i, handle)
+        one.content_hash = terminal.content_hash
+        one._presents_path = str(image_of(g, terminal))
+        out.append(one)
+    return tuple(out)
+
+
+def carrier_of(graph, node: Node) -> Node:
+    """The node that MADE the image `node`'s result carries: `node` itself
+    when it writes an image, else the first input of an op that only
+    annotates one (`sidecar_witness`: a plate solution laid on an existing
+    image), followed back to the op that wrote it."""
+    while not hasattr(node.task, "filename_fn"):
+        assert getattr(node.task, "_annotates", False), (
+            f"{node} neither makes an image nor annotates one: it cannot be a subgraph's terminal")
+        node = next(k for k in graph if k == list(graph[node])[0])
+    return node
+
+
+def image_of(graph, node: Node):
+    """The path of the image `node`'s result will carry, from its traced
+    handles (see `carrier_of`)."""
+    from dependency_graph.classes import reconstruct_call_args
+    maker = carrier_of(graph, node)
+    positions = getattr(maker, "_dep_positions", None)
+    deps = list(graph[maker])
+    if positions is not None:
+        deps = deps[: len(positions)]
+    return maker.task.filename_fn(*reconstruct_call_args(list(maker.args), deps, positions))
 
 
 class IdentityRef:

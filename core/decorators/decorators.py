@@ -405,6 +405,7 @@ class _Node:
         # the same on every op; a node that produces no file simply has nothing
         # to reclaim.
         wrapper._ephemeral = ephemeral
+        wrapper._annotates = sidecar_witness
         if display_name is not None:
             wrapper._display_name = display_name
 

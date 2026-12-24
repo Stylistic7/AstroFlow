@@ -80,13 +80,15 @@ def test_a_survey_panel_over_our_mosaic_is_admitted_by_the_proper_coadd_pipeline
 
     (scope,) = fe["merge_polish_scope"]
     assert _panel_ids(scope) == panels
-    assert "channel_psf" not in fe and "coadd_polish_scope" not in fe and "bxt_channel" in fe
+    assert "channel_psf" not in fe and "coadd_polish_scope" not in fe
+    # each panel's separation is a subgraph; whether it deconvolves is its `bxt` argument
+    assert all(n.args[3] is True for n in fe["separation_scope"])
     (scope,) = pc["coadd_polish_scope"]
     assert _panel_ids(scope) == (*panels, SURVEY_H), "our panels first, the survey's after them"
     (stars,) = pc["coadd_stars_scope"]
     assert _panel_ids(stars) == (*panels, SURVEY_H)
     assert len(pc["channel_psf"]) == 3 and "merge_polish_scope" not in pc
-    assert "bxt_channel" not in pc, "no deconvolution before a coadd"
+    assert all(n.args[3] is False for n in pc["separation_scope"]), "no deconvolution before a coadd"
     assert fe["compute_viewbox_measured"] == pc["compute_viewbox_measured"], "one canvas, measured from our panels"
     assert all(SURVEY_O not in _panel_ids(n) for n in (*pc["coadd_polish_scope"], *pc["coadd_stars_scope"])), \
         "a band we did not shoot joins no channel"

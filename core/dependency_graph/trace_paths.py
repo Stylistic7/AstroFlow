@@ -409,7 +409,9 @@ def resolve_output_paths(graph) -> dict:
             # into every downstream key.
             presented = getattr(n, "_presents_path", None)
             if presented is not None:
-                node_hash[n] = Path(presented).stem
+                # A terminal that annotates its image (`terminals_of`) is
+                # keyed by its own identity, not by the image's.
+                node_hash[n] = getattr(n, "content_hash", None) or Path(presented).stem
                 paths[n] = str(presented)
                 continue
             # A recorded @node handle carries its pure-Merkle stamp:

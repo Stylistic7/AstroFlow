@@ -15,8 +15,9 @@ from astropy.io import fits as pyfits
 from context import context
 from decorators import node
 from dependency_graph.classes import Graph
-from dependency_graph.tracing import IdentityRef, present_terminal, record, trace
+from dependency_graph.tracing import IdentityRef, present_terminal, record, terminals_of, trace, trace_scope
 from file_io.types import FitsFilePath, Produced
+from metadata.classes import ImageMetadata
 
 EXEC_LOG_NAME = "_sc_execs.log"
 FAIL_FLAG = "_sc_fail_terminal"
@@ -76,6 +77,13 @@ def _sc_outer(config: str, inner, *, out: FitsFilePath) -> Produced:
     return Produced(out)
 
 
+@node(sidecar_witness=True)
+def _sc_note(image: ImageMetadata) -> ImageMetadata:
+    """Annotates an image another node made, as a plate solution does."""
+    _note("_sc_note")
+    return image
+
+
 @ray.remote(num_cpus=0.1)
 def _sc_done(*results) -> None:
     return None
@@ -116,6 +124,30 @@ def build_plain(seed, config, dry_run=False):
     def _body():
         return record(_sc_done, _chain(seed, config))
 
+    return Graph(trace(_body))
+
+
+def _pair(seed, config) -> tuple:
+    """Two terminals, the first annotated and feeding the second:
+
+        _sc_source ─▶ _sc_middle ─▶ _sc_note ─▶ _sc_terminal
+        └ scratch ─┘  └──── terminal 1 ─────┘   └ terminal 2 ┘
+    """
+    first = _sc_note(_sc_middle(config, _sc_source(seed)))
+    return first, _sc_terminal(config, first)
+
+
+@ray.remote(num_cpus=0.1)
+def build_pair(seed, config, dry_run=False):
+    del dry_run
+    return trace_scope(_pair, seed, config)
+
+
+def pair_top(seed, config) -> Graph:
+    """A graph that uses each terminal of the pair on its own."""
+    def _body():
+        first, second = terminals_of(record(build_pair, seed, config), _pair, seed, config)
+        return record(_sc_done, _sc_outer("of first", first), _sc_outer("of second", second))
     return Graph(trace(_body))
 
 
