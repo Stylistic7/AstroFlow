@@ -17,7 +17,7 @@ from file_io.sidecar import get_section
 from stacks.foreign import ForeignStack, local_pipeline_stamps
 from stacks.publish_shared import SHARED, publish_shared_masters, shared_dirs_changed
 from testing import make_synthetic_frames
-from testing.shared_masters import describe_for_coadd, write_shared_master
+from testing.shared_masters import declare_identity, describe_for_coadd, write_shared_master
 
 OURS, THEIRS, OTHER = "5" * 16, "e" * 16, "c" * 16
 
@@ -95,6 +95,7 @@ def test_shared_masters_of_our_pointing_join_our_target_and_merge_labelled_by_th
     copy = share / ("0" * 16 + ".fits")
     assert not copy.exists()
     describe_for_coadd(ours.filename)
+    declare_identity(ours.filename)
     context[("concerns", "Stack", local_id)] = {}          # the fixture has no flats; that is its concern, not this test's
     publish_shared_masters(context)
     assert copy.exists() and get_section(copy, "shared")["pipeline"] == "P"

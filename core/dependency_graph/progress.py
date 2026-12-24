@@ -39,6 +39,7 @@ LABELS = {
     "build_shared_library": "Scanning shared folders",
     "identify_foreign_stacks": "Admitting shared masters",
     "foreign_master": "Reading shared masters",
+    "declare_master": "Recording what each master is",
     # flats
     "fit_flat_gain": "Fitting flat gains",
     "build_star_flat": "Building star flats",

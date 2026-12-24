@@ -86,3 +86,14 @@ def describe_for_coadd(path: Path, *, fwhm_arcsec: float = 3.0, scatter: float =
     set_section(path, "analysis", {"version": 3, "noise_px": 1e-4, "pixel_arcsec": 2.0,
                                    "psf": {"fwhm_px": fwhm_arcsec / 2.0, "fwhm_arcsec": fwhm_arcsec, "n_stars": 300}})
     set_section(path, "spfc_calibration", {"scale": 0.01, "n_stars": 2000, "sigma": scatter, "reference": 0.006})
+
+
+def declare_identity(path: Path, *, master: str = "1d" * 8, raw: str = "2d" * 8) -> None:
+    """Give a test master the identity section its pipeline would have
+    declared (`stacks.master_identity`), for a stack read off the master."""
+    from file_io.sidecar import set_section
+    from metadata.sidecar_io import read_image_metadata
+    from stacks.foreign import ForeignStack
+    from stacks.master_identity import SECTION, stack_record
+    stack = ForeignStack.from_master(read_image_metadata(path), same_pipeline=None, shared_dir="")
+    set_section(path, SECTION, {"master": master, "raw": raw, "stack": stack_record(stack)})

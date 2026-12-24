@@ -23,7 +23,8 @@ a plate solution (what a consumer needs to admit them).
 
 WHAT IS WRITTEN. `<call hash>.<ext>` beside `<call hash>.<ext>.json`: the
 producer's own sidecar (metadata, plate solution, calibration certificate),
-plus a `shared` section with what the master itself cannot say — the stack's
+with the identities its pipeline declared (`stacks.master_identity`: the
+stack, the master, the raw master), plus a `shared` section with what the master itself cannot say — the stack's
 first and last night, its effective integration, the subframe count, the
 pipeline's name, and OBSERVER for credit. Nothing else in the app ever
 writes into a shared folder.
@@ -94,8 +95,11 @@ def current_masters(stack_ids: set[str]) -> list[tuple[str, str, Path]]:
 
 def _publishable(path: Path) -> bool:
     """A master a consumer can admit: its SIDECAR (what travels with the
-    copy) carries the stamp, both hashes and a plate solution."""
+    copy) carries the stamp, both hashes, a plate solution and what the
+    master is (`stacks.master_identity`), which makes the consumer's work
+    the same work as ours."""
     from file_io.sidecar import get_section
+    from stacks.master_identity import declared
     from hashing.pipeline_stamp import stamp_of
     from metadata.sidecar_io import read_image_metadata
     try:
@@ -107,6 +111,7 @@ def _publishable(path: Path) -> bool:
     header = meta.header
     solution = get_section(path, "plate_solution")
     return bool(stamp_of(header) and header.get("CALLHASH") and header.get("STBLHASH")
+                and declared(path) is not None
                 and isinstance(solution, dict) and solution.get("data") is not None)
 
 
@@ -139,6 +144,7 @@ def reconcile_folder(folder: Path, masters: list, published: dict, ui_stacks: di
     from file_io.sidecar import set_section, sidecar_path_for
     from metadata.sidecar_io import read_image_metadata
     from metadata.share_gate import stacks_readiness
+    from stacks.master_identity import declared
 
     published = dict(published)
     wanted: dict[str, Path] = {}
@@ -156,7 +162,8 @@ def reconcile_folder(folder: Path, masters: list, published: dict, ui_stacks: di
         wanted[path.stem] = path
         dest = folder / path.name
         try:
-            if dest.exists() and dest.stat().st_size == path.stat().st_size and path.stem in published:
+            if (dest.exists() and dest.stat().st_size == path.stat().st_size and path.stem in published
+                    and declared(dest) == declared(path)):
                 continue
             publish_pair_atomically(path, dest, sidecar_path_for(path), sidecar_path_for(dest))
             section = _shared_section(stack_id, pipeline, ui_stacks.get(stack_id, {}),

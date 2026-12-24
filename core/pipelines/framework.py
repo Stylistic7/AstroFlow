@@ -50,7 +50,8 @@ from mosaics.viewbox_measured import compute_viewbox_measured
 from pipelines.parameters import fix
 from stacks.calibration_selection import calibrate
 from stacks.composite_stack import Stack
-from stacks.foreign import foreign_master, foreign_post_processed_master, is_foreign
+from stacks.foreign import foreign_geometry_master, foreign_post_processed_master, is_foreign
+from stacks.master_identity import declare_master
 from targets.merging.oss import calibrate_channel, hdr_merge_masters, merge_target_channel_oss
 from targets.merging.pixinsight import merge_target_channel
 from targets.types import Target
@@ -90,11 +91,14 @@ def calibrated_master(stack, config, raw_master, post_process):
     `post_stack_calibrate` for the Gaia gain, GraXpert and the pedestal, or
     PixInsight's `post_process_stack`), keeping the raw master's plate
     solution. A stack someone else shared arrives as a master already, so
-    only the post-processing runs on it."""
+    only the post-processing runs on it. The master's sidecar is told what
+    the master is (`stacks.master_identity`), for whoever receives it shared."""
     if is_foreign(stack):
         return foreign_post_processed_master(stack, config, post_process)
-    master = raw_master(stack, config)
-    return inherit_plate_solution(post_process(stack, config, master), master)
+    raw = raw_master(stack, config)
+    master = inherit_plate_solution(post_process(stack, config, raw), raw)
+    declare_master(stack, master, raw)
+    return master
 
 
 def longest_exposure_first(stacks):
@@ -134,7 +138,7 @@ def oss_channel(raw_master, post_processed_master):
         """The channel's plate solution comes from its first raw master, so a
         channel refused at calibration still has a place on the canvas."""
         first = longest_exposure_first(stacks)[0]
-        return foreign_master(first) if is_foreign(first) else raw_master(first, config)
+        return foreign_geometry_master(first) if is_foreign(first) else raw_master(first, config)
 
     return ChannelRecipe(channel, geometry)
 

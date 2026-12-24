@@ -28,7 +28,12 @@ integration: it goes through this instance's own post-stack calibration
 first (`foreign_post_processed_master`), so what the mosaic merges is on the
 same flux scale and background as everything else.
 
-IDENTITY. `stable_hash` is the master's `STBLHASH` — its oldest subframe,
+IDENTITY. A master whose pipeline declared what it is (`stacks.master_identity`)
+is the publisher's own stack here: the same content hash, sensor and
+footprint, and the master and raw-master identities the publisher's later
+steps key on, so this instance keys every later step of the panel as the
+publisher does. Any other master is named by its own hash and the pipeline
+label. `stable_hash` is the master's `STBLHASH` — its oldest subframe,
 stamped by the AstroFlow that stacked it — so a foreign master of the very
 subframes a local stack holds (the user's own published copy coming back;
 a remote-observatory dataset two members both bought) collides with the local
@@ -75,13 +80,29 @@ class ForeignStack(Stack):
     # does not (False), or there is nothing here to compare with yet (None).
     same_pipeline: bool | None = None
     observer: str | None = None   # OBSERVER, for credit — never for merging
+    # Set when the master's pipeline declared its identities
+    # (`stacks.master_identity`): the master as that pipeline hands it on,
+    # and the identity of the raw master its canvas is measured on.
+    master: ImageMetadata | None = None
+    raw_identity: str = ""
 
     @classmethod
     def from_master(cls, meta: ImageMetadata, *, same_pipeline: bool | None, shared_dir: str) -> "ForeignStack":
         from file_io.sidecar import get_section
         from hashing.pipeline_stamp import stamp_of
+        from stacks.master_identity import declared, stack_attributes
         h = meta.header
         shared = get_section(meta.filename, SHARED_SECTION) or {}
+        own = dict(
+            state=frozendict(), contents=RunsDict(), master_path=str(meta.filename), shared_dir=shared_dir,
+            pipeline_stamp=stamp_of(h) or "", pipeline_name=str(shared.get("pipeline") or ""),
+            same_pipeline=same_pipeline,
+            observer=(str(shared.get("observer") or h.get("OBSERVER") or "").strip() or None))
+        identity = declared(meta.filename)
+        if identity is not None:
+            return cls(**stack_attributes(identity["stack"]), **own,
+                       master=dataclasses.replace(meta, content_hash=identity["master"]),
+                       raw_identity=identity["raw"])
         exposure = Seconds(float(h.get("EXPTIME") or h.get("EXPOSURE") or 0.0))
         integration = Seconds(float(shared.get("integration_s") or meta.master_integration_s or exposure))
         temperature = h.get("CCD-TEMP", h.get("SET-TEMP"))
@@ -89,8 +110,9 @@ class ForeignStack(Stack):
         frames = MetadataDict({content_hash: meta})
         astrometric = AstrometricAttributes.from_frames([content_hash], frames)
         return cls(
-            # The label is identity: a stamp that starts matching re-keys the
-            # targets and mosaics the stack is in, so the concern is re-judged.
+            # No declared identity: the label is part of it, so a stamp that
+            # starts matching re-keys the targets and mosaics the stack is
+            # in and the concern is re-judged.
             content_hash=hash_list([content_hash, {True: "same", False: "other", None: "unknown"}[same_pipeline]]),
             # An AstroFlow master names its oldest subframe; any other master
             # is only its pixels.
@@ -105,16 +127,9 @@ class ForeignStack(Stack):
             integration=integration,
             width_pixels=meta.width_pixels,
             height_pixels=meta.height_pixels,
-            state=frozendict(),
-            contents=RunsDict(),
             camera_id_hash=None,
             **dataclasses.asdict(astrometric),
-            master_path=str(meta.filename),
-            shared_dir=shared_dir,
-            pipeline_stamp=stamp_of(h) or "",
-            pipeline_name=str(shared.get("pipeline") or ""),
-            same_pipeline=same_pipeline,
-            observer=(str(shared.get("observer") or h.get("OBSERVER") or "").strip() or None),
+            **own,
         )
 
 
@@ -294,17 +309,69 @@ def foreign_master(stack: ForeignStack) -> ImageMetadata:
     return dataclasses.replace(meta, content_hash="")
 
 
+def other_pipeline_concern(stack: ForeignStack) -> tuple[str, str, dict] | None:
+    """`(title, text, fields)` for a declared master a pipeline other than
+    ours here made; None when ours made it or there is nothing to compare."""
+    if stack.same_pipeline is not False:
+        return None
+    from pipelines.registry import registered_pipeline_names
+    who = Path(stack.master_path).name + (f" ({stack.observer})" if stack.observer else "")
+    name = stack.pipeline_name
+    fields = {"observer": stack.observer, "pipeline_stamp": stack.pipeline_stamp}
+    if name and name in registered_pipeline_names():
+        return (f"Made by another version of {name}",
+                f"{who} was made by a pipeline named {name!r}, as one here, but its stamp matches no "
+                f"master that pipeline built on this instance: another version of AstroFlow, or an "
+                f"edited copy of the pipeline. The same frames would not come out the same here. It is "
+                f"merged as it is.", fields | {"pipeline": name})
+    if name:
+        return (f"Made by {name}",
+                f"{who} was made by the pipeline {name!r}, which is not installed on this instance. It is "
+                f"merged as it is.", fields | {"pipeline": name})
+    return ("Made by a different pipeline",
+            f"{who} was post-processed by an AstroFlow pipeline whose stamp matches no master built "
+            f"on this instance (another pipeline, or another version of the code), and its sidecar "
+            f"does not name it. It is merged as it is.", fields)
+
+
+@node(resources={"diskcache": 0.001}, reports_concerns=True, sidecar_witness=True)
+def note_other_pipeline(stack: ForeignStack, master: ImageMetadata) -> None:
+    """File the concern that labels a declared master our pipeline did not
+    make. It reads the master: a re-published one is judged again."""
+    import concerns
+    concern = other_pipeline_concern(stack)
+    if concern is not None:
+        title, text, fields = concern
+        concerns.warn(title, text, **fields)
+
+
 def foreign_post_processed_master(stack: ForeignStack, config, post_process):
-    """What a pipeline's per-stack recipe returns for a foreign stack: an
-    AstroFlow master as it is (its pipeline post-processed it), any other
-    master through THIS pipeline's post-stack calibration `post_process(stack,
-    config, master)` — a raw integration from another program has neither
-    the Gaia flux scale nor the background treatment the merge assumes."""
+    """What a pipeline's per-stack recipe returns for a foreign stack: a
+    master that declares its identity under that identity, so every later
+    step is keyed as its publisher keys it; another AstroFlow master as it
+    is; any other master through THIS pipeline's post-stack calibration
+    `post_process(stack, config, master)` — a raw integration from another
+    program has neither the Gaia flux scale nor the background treatment the
+    merge assumes."""
     from metadata.solve_nodes import inherit_plate_solution
+    if stack.master is not None:
+        if stack.same_pipeline is False:
+            note_other_pipeline(stack, stack.master)
+        return stack.master
     master = foreign_master(stack)
     if stack.pipeline_stamp:
         return master
     return inherit_plate_solution(post_process(stack, config, master), master)
+
+
+def foreign_geometry_master(stack: ForeignStack):
+    """The master a foreign stack's place on the canvas is measured on: the
+    post-processed master under its RAW master's identity when it declares
+    one (it carries the raw master's plate solution, so the canvas is the
+    publisher's, key and value), the master itself otherwise."""
+    if stack.master is not None:
+        return dataclasses.replace(stack.master, content_hash=stack.raw_identity)
+    return foreign_master(stack)
 
 
 def local_pipeline_stamps() -> tuple[tuple[str, str], ...]:

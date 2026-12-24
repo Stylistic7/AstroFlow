@@ -21,6 +21,7 @@ order first and the light master waits for them (`_after`).
 from metadata.solve_nodes import plate_solve_image
 from pipelines.framework import register
 from stacks.foreign import foreign_post_processed_master, is_foreign
+from stacks.master_identity import declare_master
 from stacks.post_processing.oss import post_process_stack_oss
 from stacks.stacking.oss import calibration_masters_on_disk, stack_files_oss
 
@@ -46,7 +47,10 @@ def post_processed_master(stack, config):
     already."""
     if is_foreign(stack):
         return foreign_post_processed_master(stack, config, post_processed)
-    return post_processed(stack, config, raw_master(stack, config))
+    raw = raw_master(stack, config)
+    master = post_processed(stack, config, raw)
+    declare_master(stack, master, raw)
+    return master
 
 
 for_stack, for_target, for_mosaic, for_sky = register(PIPELINE, post_processed_master)

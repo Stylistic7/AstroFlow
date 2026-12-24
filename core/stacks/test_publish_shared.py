@@ -9,7 +9,7 @@ from frozendict import frozendict
 from decisions.decisions import DecisionKey, DecisionOverride, ObjectType
 from file_io.sidecar import get_section
 from stacks.publish_shared import SHARED, reconcile_folder, sharing_choices, stacks_shared_into
-from testing.shared_masters import describe_for_coadd, write_shared_master
+from testing.shared_masters import declare_identity, describe_for_coadd, write_shared_master
 
 
 def test_sharing_choices_come_from_the_decisions():
@@ -53,8 +53,11 @@ def test_reconcile_copies_new_masters_with_their_sidecars_and_retires_superseded
     # calibration stays home (metadata/share_gate.py says why) ...
     assert reconcile_folder(share, masters, {}, ui_stacks, concerns_of=no_concerns) == {}
     assert not (share / ("1" * 16 + ".fits")).exists()
-    # ... and one that describes itself is published.
+    # ... and so does one that does not say what it is (stacks/master_identity.py):
+    # whoever received it could not key their work as we key ours.
     describe_for_coadd(Path(m1.filename))
+    assert reconcile_folder(share, masters, {}, ui_stacks, concerns_of=no_concerns) == {}
+    declare_identity(Path(m1.filename))
     published = reconcile_folder(share, masters, {}, ui_stacks, concerns_of=no_concerns)
     assert published == {"1" * 16: "1" * 16 + ".fits"}
     copy = share / ("1" * 16 + ".fits")
@@ -68,11 +71,18 @@ def test_reconcile_copies_new_masters_with_their_sidecars_and_retires_superseded
     from file_io.sidecar import get_file_size
     assert get_file_size(copy) == copy.stat().st_size
 
-    # A second pass with the same master is a no-op; a re-stack retires the old file.
+    assert get_section(copy, "identity") == get_section(Path(m1.filename), "identity")
+
+    # A second pass with the same master is a no-op; an identity declared anew
+    # travels; a re-stack retires the old file.
     assert reconcile_folder(share, masters, published, ui_stacks, concerns_of=no_concerns) == published
+    declare_identity(Path(m1.filename), master="3d" * 8)
+    assert reconcile_folder(share, masters, published, ui_stacks, concerns_of=no_concerns) == published
+    assert get_section(copy, "identity")["master"] == "3d" * 8
     m2 = write_shared_master(out / "post_stack_calibrate" / ("2" * 16 + ".fits"),
                              call_hash="2" * 16, stable_hash="s" * 16)
     describe_for_coadd(Path(m2.filename))
+    declare_identity(Path(m2.filename))
     published = reconcile_folder(share, [("s" * 16, "Siril", Path(m2.filename))], published, ui_stacks,
                                  concerns_of=no_concerns)
     assert published == {"2" * 16: "2" * 16 + ".fits"}
