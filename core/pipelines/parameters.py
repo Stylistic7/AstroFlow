@@ -33,6 +33,7 @@ GROUPS = {
 }
 
 _READ: ContextVar["set | None"] = ContextVar("parameter_groups_read", default=None)
+_FIXED: ContextVar["set | None"] = ContextVar("parameter_groups_fixed", default=None)
 
 
 def note(groups: tuple) -> None:
@@ -40,6 +41,15 @@ def note(groups: tuple) -> None:
     read = _READ.get()
     if read is not None:
         read.update(groups)
+
+
+def fix(groups: tuple) -> None:
+    """A pipeline just set these groups' parameters itself (the pipeline
+    with no background extraction switches it off): a change to them would
+    be ignored, so they are not offered."""
+    fixed = _FIXED.get()
+    if fixed is not None:
+        fixed.update(groups)
 
 
 @contextmanager
@@ -53,15 +63,20 @@ def recording():
 
 
 def groups_read(recipe, entity, config: ProcessingConfig) -> list[str]:
-    """The groups `recipe(entity, config)` reaches, in the panel's order. A
-    node inside a scope counts too: the trace computes its key to predict
-    the scope's product."""
+    """The groups `recipe(entity, config)` reaches and leaves to the user,
+    in the panel's order. A node inside a scope counts too: the trace
+    computes its key to predict the scope's product."""
     from dependency_graph.tracing import trace
-    with recording() as read:
-        trace(recipe, entity, config)
-    unknown = read - set(GROUPS)
-    assert not unknown, f"a node names parameter groups that do not exist: {sorted(unknown)}"
-    return [g for g in GROUPS if g in read]
+    fixed: set = set()
+    token = _FIXED.set(fixed)
+    try:
+        with recording() as read:
+            trace(recipe, entity, config)
+    finally:
+        _FIXED.reset(token)
+    unknown = (read | fixed) - set(GROUPS)
+    assert not unknown, f"parameter groups that do not exist: {sorted(unknown)}"
+    return [g for g in GROUPS if g in read - fixed]
 
 
 def _fields(group: str) -> list[tuple[str, dataclasses.Field]]:

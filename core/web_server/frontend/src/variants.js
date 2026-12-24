@@ -28,14 +28,17 @@ const shown = (value) => (typeof value === 'boolean' ? (value ? 'on' : 'off') : 
 export const changesText = (parameters) => Object.entries(parameters || {})
   .map(([name, value]) => `${name.replace('.', ' ').replace(/_/g, ' ')} ${shown(value)}`).join(', ');
 
-/** A pipeline as the user knows it: its name, and beneath it what this entry changed. */
-export function PipelineLabel({ name, variants }) {
+/** A pipeline as the user knows it: its name, and what this entry changed in
+ * small gray text, beneath it or (`inline`, for a one-line pill) after it. */
+export function PipelineLabel({ name, variants, inline = false }) {
   const variant = variants[name];
   if (!variant) return name;
   return (
-    <Box component="span" sx={{ display: 'inline-flex', flexDirection: 'column', lineHeight: 1.2, py: 0.25 }}>
+    <Box component="span" sx={inline
+      ? { display: 'inline-flex', alignItems: 'baseline', gap: '0.5em' }
+      : { display: 'inline-flex', flexDirection: 'column', lineHeight: 1.2, py: 0.25 }}>
       <span>{variant.pipeline}</span>
-      <Typography component="span" variant="caption" color="text.secondary" sx={{ fontSize: '0.7rem' }}>
+      <Typography component="span" variant="caption" color="text.secondary" sx={{ fontSize: '0.7rem', fontWeight: 400 }}>
         {changesText(variant.parameters)}
       </Typography>
     </Box>

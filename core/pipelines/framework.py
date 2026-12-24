@@ -50,6 +50,7 @@ from mosaics.merging.polish import polish_background
 from mosaics.placement.astroflow import place_image
 from mosaics.types import Mosaic
 from mosaics.viewbox_measured import compute_viewbox_measured
+from pipelines.parameters import fix
 from stacks.calibration_selection import calibrate
 from stacks.composite_stack import Stack
 from stacks.foreign import foreign_master, foreign_post_processed_master, is_foreign
@@ -318,7 +319,10 @@ def register(name: str, post_processed_master, channel: ChannelRecipe | None = N
             "doc": caller.f_globals.get("__doc__")}
 
     def _config(config):
-        return config if panel_graxpert else dataclasses.replace(config, background_extraction=False)
+        if panel_graxpert:
+            return config
+        fix(("extraction",))   # this pipeline's own choice: not the user's to change
+        return dataclasses.replace(config, background_extraction=False)
 
     def _viewbox(targets, channels, config, single_panel):
         if geometry is None:
@@ -377,7 +381,7 @@ def register(name: str, post_processed_master, channel: ChannelRecipe | None = N
                                           polish=polish and len(targets_by_id) > 1, merge=merge,
                                           order=(*(t.id for t in panels), *(t.id for t in extra)))
         panel_sources = {
-            f: panel_source_manifest(targets_by_id, f, config, channels)
+            f: panel_source_manifest(targets_by_id, f, config, channels, bxt=(merge or FEATHER).bxt)
             for f in starless
         }
         color = color_post_process(mosaic, starless, stars, config, viewbox,

@@ -587,11 +587,12 @@ def linear_lum_stars(
 
 
 def panel_source_manifest(targets_by_id: dict, filter: str, config,
-                          channels: dict) -> dict:
+                          channels: dict, bxt: bool = True) -> dict:
     """`{panel_id: pre-merge identity}` for `color_post_process(panel_sources=)`.
 
     The identity is `sxt_channel`'s output stem for that panel — the terminal
-    of the native per-panel chain (BXT folds in via its input), computed with
+    of the native per-panel chain (BXT folds in via its input; `bxt=False`
+    for a merge that separates the channel as it is), computed with
     the same `op.filename_fn(...)` + `IdentityRef` arithmetic `place_image`
     refs use, so it is the real product identity rather than a re-derivation
     that could drift from it.
@@ -610,10 +611,9 @@ def panel_source_manifest(targets_by_id: dict, filter: str, config,
         if f != filter or tid not in targets_by_id:
             continue
         target = targets_by_id[tid]
-        bxt_stem = Path(bxt_channel.filename_fn(
-            target, filter, config, channel)).stem
-        out[tid] = Path(sxt_channel.filename_fn(
-            target, filter, config, IdentityRef(bxt_stem))).stem
+        separated = (IdentityRef(Path(bxt_channel.filename_fn(target, filter, config, channel)).stem)
+                     if bxt else channel)
+        out[tid] = Path(sxt_channel.filename_fn(target, filter, config, separated)).stem
     return out
 
 

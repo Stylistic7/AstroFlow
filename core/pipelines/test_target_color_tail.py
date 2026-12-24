@@ -15,6 +15,7 @@ load-bearing pieces WITHOUT running the graph:
   * the traced tail on a Target: one presented `{place → merge}` builder per
     filter, the colour deliverables, and every tap routed to the TARGET.
 """
+import dataclasses
 import datetime
 
 import numpy as np
@@ -236,3 +237,17 @@ def test_the_tail_offers_the_parameters_of_every_tool_it_reaches_scopes_included
     with parameters.recording() as read:
         trace(coadd, t, channels, _CONFIG)
     assert "bxt" not in read and "sxt" in read
+
+    # Nor does the identity it gives each panel read BlurXTerminator's
+    # settings: the panel is separated as it is.
+    from mosaics.color.post_process import panel_source_manifest
+    gentle = dataclasses.replace(_CONFIG, bxt=dataclasses.replace(_CONFIG.bxt, sharpen_stars=0.1))
+    f = _FILTERS[0]
+
+    def sources(config, bxt):
+        return panel_source_manifest({t.id: t}, f, config, channels, bxt=bxt)
+
+    with parameters.recording() as read:
+        plain = sources(_CONFIG, bxt=False)
+    assert "bxt" not in read and plain == sources(gentle, bxt=False)
+    assert sources(_CONFIG, bxt=True) != sources(gentle, bxt=True) != plain

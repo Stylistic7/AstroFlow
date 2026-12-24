@@ -148,6 +148,34 @@ def test_a_pipeline_offers_what_its_trace_reaches_in_the_panel_s_order():
     assert parameters.groups_read(lambda entity, config: _plain(entity), 1, ProcessingConfig()) == []
 
 
+def test_a_group_the_pipeline_sets_itself_is_not_offered():
+    def recipe(entity, config):
+        parameters.fix(("bxt",))
+        _sharpen(entity)
+        return _denoise(entity)
+
+    assert parameters.groups_read(recipe, 1, ProcessingConfig()) == ["nxt", "tiling"]
+    parameters.fix(("nxt",))                                    # nobody asking: nothing kept
+    assert parameters.groups_read(lambda entity, config: _denoise(entity), 1, ProcessingConfig()) == ["nxt"]
+
+
+def test_the_pipelines_that_switch_background_extraction_off_do_not_offer_it(monkeypatch):
+    import pipelines.framework as framework
+    from stacks.composite_stack import Stack
+    reads = []
+
+    def master(stack, config):
+        reads.append(config.background_extraction)
+        parameters.note(("pedestal", "extraction"))
+
+    monkeypatch.setattr(framework, "pipeline", lambda name, processes, home=None: (lambda fn: fn))
+    off, *_ = framework.register("without", master, panel_graxpert=False)
+    on, *_ = framework.register("with", master)
+    assert parameters.groups_read(off, None, ProcessingConfig()) == ["pedestal"]
+    assert parameters.groups_read(on, None, ProcessingConfig()) == ["pedestal", "extraction"]
+    assert reads == [False, True]
+
+
 _PARAMETER_OF = {"background_pedestal": "pedestal", "background_extraction": "extraction",
                  "edge_erosion_px": "placement", "bxt": "bxt", "sxt": "sxt", "nxt": "nxt", "tiling": "tiling"}
 

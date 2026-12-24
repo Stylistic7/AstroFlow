@@ -27,6 +27,7 @@ import SharingMenu from './SharingMenu.jsx';
 import { useFinishes, useSkies } from './useVersions.js';
 import { skyPath } from './sky/AllSkyPage.jsx';
 import { filterLabel } from './filters.js';
+import { PipelineLabel, useVariants } from './variants.js';
 
 function capitalizeFirst(str) {
     return str.charAt(0).toUpperCase() + str.slice(1);
@@ -107,9 +108,10 @@ function PillCrumb({ icon, options, active, exists, onPick, fontColor, activeCol
 
 
 export default function AstroFlowBreadcrumbs() {
-    const { calibrationStacks, stacks, targets, mosaics, computeGraphStatus } = useContext(AstroFlowContext);
+    const { calibrationStacks, stacks, targets, mosaics, computeGraphStatus, shoppingCart } = useContext(AstroFlowContext);
 
     const params = useParams();
+    const variants = useVariants(JSON.stringify(shoppingCart || []));
     const location = useLocation();
     const navigate = useNavigate();
     const theme = useTheme();
@@ -405,6 +407,7 @@ export default function AstroFlowBreadcrumbs() {
                         onPick={goToPipeline}
                         fontColor={fontColor}
                         activeColor={theme.palette.text.primary}
+                        formatOption={(name) => <PipelineLabel name={name} variants={variants} inline />}
                     />
                 )}
                 {/* Finish pill — the display recipe the viewer composes
