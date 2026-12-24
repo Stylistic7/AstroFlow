@@ -12,10 +12,13 @@ in `targets/merging/pixinsight.py` (PixInsight HDRComposition) and
 The graph-building that pipelines do (stack + merge per channel) is in
 each `@pipeline` body now — see `core/pipelines/*.py`.
 """
+import dataclasses
 from dataclasses import dataclass
 from functools import lru_cache
 
 from context import context
+from decisions.decisions import ObjectType
+from hashing import hash_list
 from stacks.composite_stack import Stack
 from targets.types import Target
 
@@ -44,30 +47,21 @@ def group_stacks_by_filter(stacks: list[Stack]) -> dict[str, list[Stack]]:
 
 
 @lru_cache(maxsize=None)
-def _resolved_by_filter(stack_ids: tuple) -> dict[str, tuple[Stack, ...]]:
-    """Read every Stack referenced by `stack_ids` from context and
-    group them by filter. Cached on `stack_ids`: a target's stack-id
-    set is stable in a session (Target is frozen), so this loads
-    each constituent Stack at most once per process.
-
-    Measured cost without the cache: 10.8s for a 24-target pipeline
-    trace because the pipeline body's nested loops re-dereference
-    every stack each time (~13ms per ContextRef.get() over Ray RPC
-    + pickle on the web server). With the cache the same trace
-    pays the deref cost once per (target.stack_ids) tuple and
-    re-uses the by-filter grouping.
-
-    Returned dict is keyed by filter; values are tuples so callers
-    that index `[filter]` get an immutable result. Cache stores
-    a single shared object per key — don't mutate it.
-    """
+def _members(stack_ids: tuple) -> tuple[Stack, ...]:
+    """Every Stack `stack_ids` names, read from context once per process: a
+    target's stack-id set is stable in a session (Target is frozen), and a
+    pipeline body's nested loops would otherwise fetch each stack again and
+    again (10.8 s of a 24-target trace, ~13 ms per fetch over Ray)."""
     from cache.context_ref import ContextRef
     refs = context.stacks
-    stacks = ContextRef.get_many([refs[sid] for sid in stack_ids])
-    return {
-        f: tuple(group)
-        for f, group in group_stacks_by_filter(stacks).items()
-    }
+    return tuple(ContextRef.get_many([refs[sid] for sid in stack_ids]))
+
+
+@lru_cache(maxsize=None)
+def _resolved_by_filter(stack_ids: tuple) -> dict[str, tuple[Stack, ...]]:
+    """`stack_ids`' stacks grouped by filter. One shared object per key:
+    don't mutate it."""
+    return {f: tuple(group) for f, group in group_stacks_by_filter(list(_members(stack_ids))).items()}
 
 
 def channel_stacks_for(target: Target, filter: str) -> tuple[Stack, ...]:
@@ -85,36 +79,72 @@ def _quarantine(decision_overrides):
     return Quarantine(decision_overrides, lambda sid: context.stacks[sid].get())
 
 
-def live_channels(target: Target, decision_overrides) -> dict[str, tuple[Stack, ...]]:
-    """`filter -> member stacks` with the quarantined ones out
-    (`decisions/quarantine.py`): a filter with no member left is absent,
-    and a quarantined target has no channels at all. To every pipeline the
-    panel simply was not imaged in that filter.
+def _withheld(stack: Stack, quarantine, keyed: bool) -> bool:
+    """Whether a quarantine keeps `stack` out. A quarantine withholds what
+    THIS instance makes; a master someone else published with its identity
+    (`stacks.master_identity`) is theirs to withdraw, and is never out here."""
+    if getattr(stack, "master", None) is not None:
+        return False
+    return keyed or quarantine.stack(stack.stable_hash)
+
+
+def _live(target: Target, quarantine, keyed: bool = False) -> Target | None:
+    members = _members(target.stack_ids)
+    keyed = keyed or target.stable_hash in quarantine.explicit[ObjectType.TARGET]
+    kept = [s for s in members if not _withheld(s, quarantine, keyed)]
+    if len(kept) == len(members):
+        return target
+    if not kept:
+        return None
+    return dataclasses.replace(
+        target, stack_ids=tuple(s.stable_hash for s in kept),
+        content_hash=hash_list(sorted(s.content_hash for s in kept)))
+
+
+def live_target(target: Target, decision_overrides) -> Target | None:
+    """`target` as every pipeline sees it: without the stacks a quarantine
+    withholds (`decisions/quarantine.py`), and IDENTIFIED by the ones that
+    remain; None when none does.
+
+    A quarantine is local. It decides which masters this instance makes, so
+    which it publishes, and nothing after a master knows of it: the target
+    here is the target an instance holding only the published masters
+    identifies, content hash included, and the two key every later step
+    alike. An untouched target is returned as it is, and clearing a key
+    brings the old identity, and with it the cache, straight back.
 
     Membership is settled HERE, at trace time, not inside the integration:
     a stack that stays promised with nothing to integrate raises "no frames
     after applying decisions", and one such panel channel held every finish
     of its mosaic at the previous generation (549e 2026-10-24, e308
-    2026-10-27). Identities are untouched — the stack stays in its Target,
-    the Target in its Mosaic — so clearing the key brings the channel
-    straight back from cache. The computed subframe gate reads metadata and
-    stays the integration's to refuse."""
-    quarantine = _quarantine(decision_overrides)
-    if quarantine.target(target.stable_hash, target.stack_ids):
-        return {}
-    channels = {}
-    for filter, stacks in _resolved_by_filter(target.stack_ids).items():
-        members = tuple(s for s in stacks if not quarantine.stack(s.stable_hash))
-        if members:
-            channels[filter] = members
-    return channels
+    2026-10-27). The computed subframe gate reads metadata and stays the
+    integration's to refuse."""
+    return _live(target, _quarantine(decision_overrides))
+
+
+def live_channels(target: Target, decision_overrides) -> dict[str, tuple[Stack, ...]]:
+    """`filter -> member stacks` of the live target (`live_target`): a
+    filter with no member left is absent, and a target with none has no
+    channels at all."""
+    live = live_target(target, decision_overrides)
+    return {} if live is None else dict(_resolved_by_filter(live.stack_ids))
 
 
 def live_panels(mosaic, decision_overrides) -> tuple[Target, ...]:
-    """The mosaic's targets with the quarantined ones out; none when the
-    mosaic itself is. Same rule and reason as `live_channels`."""
+    """The mosaic's live targets (`live_target`). A key on the mosaic
+    withholds every stack of ours in it, like a key on each of its targets."""
     quarantine = _quarantine(decision_overrides)
-    targets = mosaic.targets
-    if quarantine.mosaic(mosaic.stable_hash, ((t.stable_hash, t.stack_ids) for t in targets)):
-        return ()
-    return tuple(t for t in targets if not quarantine.target(t.stable_hash, t.stack_ids))
+    keyed = mosaic.stable_hash in quarantine.explicit[ObjectType.MOSAIC]
+    return tuple(t for t in (_live(t, quarantine, keyed) for t in mosaic.targets) if t is not None)
+
+
+def live_mosaic(mosaic, panels: tuple):
+    """`mosaic` holding just `panels` (its `live_panels`) and identified by
+    them, as an instance that never had the withheld stacks identifies it."""
+    if [t.content_hash for t in mosaic.targets] == [t.content_hash for t in panels]:
+        return mosaic
+    ids = {t.stable_hash for t in panels}
+    return dataclasses.replace(
+        mosaic, target_ids=tuple(t for t in mosaic.target_ids if t in ids),
+        panel_target_ids=tuple(t for t in mosaic.panel_target_ids if t in ids),
+        content_hash=hash_list(sorted(t.content_hash for t in panels)))

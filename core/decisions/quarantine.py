@@ -14,6 +14,14 @@ quarantined a mosaic; and a stack whose every run was keyed stayed promised
 to its mosaic with nothing to integrate, which held every finish of e308 at
 the previous generation.
 
+Local. A quarantine decides which masters THIS instance makes, and so
+which it publishes (`stacks.publish_shared.withheld_stacks`); nothing after
+a master knows of it. A pipeline is handed the target and mosaic without the
+withheld stacks and identified by the rest
+(`targets.target_channel.live_target`), which is what an instance holding
+only the published masters identifies. A master someone else published with
+its identity is never withheld here: its owner withdraws it.
+
 Upward only. A key on a target keeps it out of every mosaic and gives it no
 products of its own; its stacks still integrate (their masters are cheap and
 stay useful) and their frames are not the trash collector's.

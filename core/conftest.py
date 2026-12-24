@@ -240,8 +240,9 @@ def test_context(init_ray):
     # identical stack_ids (e.g. "stack_a"/"stack_b") would get the
     # prior test's stacks back. Clear before each test so resolution
     # reflects the current `context.stacks`.
-    from targets.target_channel import _resolved_by_filter
+    from targets.target_channel import _members, _resolved_by_filter
     _resolved_by_filter.cache_clear()
+    _members.cache_clear()
 
     test_context = make_test_context()
 

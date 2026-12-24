@@ -54,6 +54,9 @@ def _foreign_stack_for_ui(stack) -> dict:
     whether this instance's pipeline admits it."""
     return {
         "foreign": True,
+        # Published by an AstroFlow that says what it is (`stacks.master_identity`):
+        # its owner's to withdraw, so no quarantine here applies to it.
+        "declared": stack.master is not None,
         "same_pipeline": stack.same_pipeline,
         "pipeline_name": stack.pipeline_name,
         "stacked_by": "astroflow" if stack.pipeline_stamp else "unknown",

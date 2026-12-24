@@ -6,9 +6,9 @@ from pathlib import Path
 
 from frozendict import frozendict
 
-from decisions.decisions import DecisionKey, DecisionOverride, ObjectType
+from decisions.decisions import DecisionKey, DecisionOverride, DecisionType, ObjectType
 from file_io.sidecar import get_section
-from stacks.publish_shared import SHARED, reconcile_folder, sharing_choices, stacks_shared_into
+from stacks.publish_shared import SHARED, reconcile_folder, sharing_choices, stacks_shared_into, withheld_stacks
 from testing.shared_masters import declare_identity, describe_for_coadd, write_shared_master
 
 
@@ -107,3 +107,19 @@ def test_an_unstamped_or_unsolved_master_is_not_published(tmp_path):
     write_shared_master(out / "u.fits", meta)
     assert reconcile_folder(share, [("s" * 16, "Siril", out / "u.fits")], {}, {}, concerns_of=lambda sid: []) == {}
     assert not (share / "u.fits").exists()
+
+
+def test_what_is_quarantined_or_kept_out_of_mosaics_stays_home():
+    """A quarantine reaches the group only as a master that is not there."""
+    from decisions.helpers import exclude
+    from mosaics.identification import STANDALONE
+    targets = {"t1": {"stack_ids": ["a", "b"]}, "t2": {"stack_ids": ["c"]}, "t3": {"stack_ids": ["d"]},
+               "t4": {"stack_ids": ["e"]}}
+    mosaics = {"m": {"target_ids": ["t2"]}}
+    overrides = frozendict(
+        exclude(DecisionKey.quarantine(ObjectType.STACK, "a"))
+        | exclude(DecisionKey.quarantine(ObjectType.MOSAIC, "m"))
+        | exclude(DecisionKey.quarantine(ObjectType.TARGET, "t3"))
+        | {DecisionKey(DecisionType.MOSAIC_MEMBERSHIP, ObjectType.TARGET, "t4", "t4"): DecisionOverride(choice=STANDALONE)})
+    assert withheld_stacks(mosaics, targets, overrides, lambda sid: None) == {"a", "c", "d", "e"}
+    assert withheld_stacks(mosaics, targets, frozendict(), lambda sid: None) == set()

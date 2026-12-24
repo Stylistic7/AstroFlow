@@ -17,7 +17,8 @@ masters one stable hash, and the other member's is not mine to touch).
 WHICH MASTERS. Opt-in only: the user marks a stack, a target or a mosaic
 for a folder (`DecisionKey.sharing`), and a target or mosaic choice sends
 every component stack, the way quarantine does. Nothing is published
-unmarked, whatever it overlaps. Only local stacks publish (a foreign stack's
+unmarked, whatever it overlaps, and nothing quarantined or kept out of
+mosaics is published however it is marked (`withheld_stacks`). Only local stacks publish (a foreign stack's
 master is someone else's), and only masters that carry a pipeline stamp and
 a plate solution (what a consumer needs to admit them).
 
@@ -72,6 +73,25 @@ def stacks_shared_into(folder: str, ui_mosaics: dict, ui_targets: dict, ui_stack
     for tid in target_ids:
         stack_ids.update(ui_targets[tid].get("stack_ids", ()))
     return {sid for sid in stack_ids if sid in ui_stacks and not ui_stacks[sid].get("foreign")}
+
+
+def withheld_stacks(ui_mosaics: dict, ui_targets: dict, decision_overrides, stack_of) -> set[str]:
+    """The ids of the stacks whose masters stay home whatever is marked: a
+    quarantined stack, every stack of a quarantined target or mosaic, and
+    every stack of a target kept out of mosaics. A quarantine is local and
+    ends at the master (`targets.target_channel.live_target`): withholding
+    the master is how it reaches the group, whose mosaics re-form without
+    it. A standalone target is in no mosaic here, so it is in nobody's."""
+    from decisions.decisions import ObjectType
+    from decisions.quarantine import Quarantine
+    from mosaics.identification import standalone_targets
+    quarantine = Quarantine(decision_overrides or {}, stack_of)
+    targets = set(quarantine.explicit[ObjectType.TARGET]) | set(standalone_targets(decision_overrides or {}))
+    for mid in quarantine.explicit[ObjectType.MOSAIC]:
+        targets.update(ui_mosaics.get(mid, {}).get("target_ids", ()))
+    out = {sid for tid in targets for sid in ui_targets.get(tid, {}).get("stack_ids", ())}
+    out.update(sid for t in ui_targets.values() for sid in t.get("stack_ids", ()) if quarantine.stack(sid))
+    return out
 
 
 def current_masters(stack_ids: set[str]) -> list[tuple[str, str, Path]]:
@@ -202,13 +222,16 @@ def publish_shared_masters(ctx) -> None:
     ui_targets = ctx.ui_targets or {}
     ui_stacks = ctx.ui_stacks or {}
     choices = sharing_choices(ctx.settings.decision_overrides)
+    stacks = ctx.stacks or {}
+    withheld = withheld_stacks(ui_mosaics, ui_targets, ctx.settings.decision_overrides,
+                               lambda sid: stacks[sid].get() if sid in stacks else None)
 
     for folder in folders:
         if not dir_available(folder) or not folder.is_dir():
             log.warning("shared master folder unavailable — not publishing", folder=str(folder))
             continue
         key = _published_key(folder)
-        stack_ids = stacks_shared_into(str(folder), ui_mosaics, ui_targets, ui_stacks, choices)
+        stack_ids = stacks_shared_into(str(folder), ui_mosaics, ui_targets, ui_stacks, choices) - withheld
         published = reconcile_folder(folder, current_masters(stack_ids), ctx.get(key) or {}, ui_stacks)
         ctx[key] = published
         # The folder now differs from the last scan by exactly our own files,

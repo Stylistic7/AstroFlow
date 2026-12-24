@@ -8,6 +8,7 @@ import AstroFlowContext from './AstroFlowContext.jsx';
 export default function QuarantineToggle({ objectType, objectId, parentId }) {
   const { isQuarantined, refreshDecisions } = useContext(AstroFlowContext);
   const [loading, setLoading] = useState(false);
+  const [refused, setRefused] = useState(null);
 
   const quarantined = isQuarantined(objectType, objectId);
 
@@ -17,9 +18,11 @@ export default function QuarantineToggle({ objectType, objectId, parentId }) {
       ? `/api/quarantine/${objectType}/${objectId}?parent=${parentId}`
       : `/api/quarantine/${objectType}/${objectId}`;
     try {
-      await fetch(url, {
+      const response = await fetch(url, {
         method: 'POST',
       });
+      // The server refuses a quarantine on something only received: say why.
+      setRefused(response.ok ? null : (await response.json()).error);
       await refreshDecisions();
     } finally {
       setLoading(false);
@@ -27,7 +30,8 @@ export default function QuarantineToggle({ objectType, objectId, parentId }) {
   };
 
   return (
-    <Tooltip title={quarantined ? "Un-quarantine (include in processing)" : "Quarantine (exclude from processing)"}>
+    <Tooltip open={refused ? true : undefined} onClose={() => setRefused(null)}
+             title={refused || (quarantined ? "Un-quarantine (include in processing)" : "Quarantine (exclude from processing)")}>
       <span>
         <ToggleIconButton
           name="quarantine"

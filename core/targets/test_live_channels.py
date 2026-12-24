@@ -4,6 +4,7 @@ of no channel, so the panel simply lacks that filter instead of promising a
 master the integration can only refuse — which held every finish of e308 at
 the previous generation (2026-10-27). A STACK key takes every run with it
 (before 2026-10-28 it took only the run carrying the stack's id)."""
+import dataclasses
 import datetime
 
 from frozendict import frozendict
@@ -61,3 +62,50 @@ def test_quarantine_drops_runs_stacks_and_channels(test_context):
     assert target.channels(all_out) == {}
     assert target.channels(frozendict(exclude(
         DecisionKey.quarantine(ObjectType.TARGET, target.stable_hash)))) == {}
+
+
+def test_a_quarantined_stack_leaves_the_targets_identity(test_context):
+    """What is left is the target an instance that never had the stack
+    identifies, so the two key every step after the masters alike."""
+    from targets.target_channel import live_target
+    from targets.types import Target
+    _frames("h1", "H", 1)
+    _frames("o1", "O", 2)
+    run_graph(build_compute_graph())
+    target = context.targets[next(iter(context.targets))].get()
+    (h_stack,), (o_stack,) = target.stacks_for("H"), target.stacks_for("O")
+
+    assert live_target(target, frozendict()) is target, "untouched: the same identity, nothing re-keyed"
+    without_o = live_target(target, frozendict(exclude(DecisionKey.quarantine(ObjectType.STACK, o_stack.stable_hash))))
+    never_had_o = Target.from_stacks([h_stack])
+    assert without_o.stack_ids == (h_stack.stable_hash,)
+    assert without_o.content_hash == never_had_o.content_hash != target.content_hash
+    assert without_o.stable_hash == target.stable_hash, "the pages and products stay this target's"
+    assert without_o.channels(frozendict()) == {"H": (h_stack,)}
+    assert live_target(target, frozendict(exclude(DecisionKey.quarantine(ObjectType.TARGET, target.stable_hash)))) is None
+
+
+def test_a_quarantine_never_removes_a_master_someone_else_published(monkeypatch):
+    """A quarantine keeps back what this instance makes. A master that
+    arrived with its identity is its owner's to withdraw."""
+    from types import SimpleNamespace
+    from decisions.quarantine import Quarantine
+    from targets import target_channel
+    mine = SimpleNamespace(stable_hash="mine", content_hash="m")
+    theirs = SimpleNamespace(stable_hash="theirs", content_hash="t", master=object())
+    undeclared = SimpleNamespace(stable_hash="survey", content_hash="s", master=None)
+    monkeypatch.setattr(target_channel, "_members", lambda ids: (mine, theirs, undeclared))
+
+    @dataclasses.dataclass(frozen=True)
+    class Panel:
+        stable_hash: str
+        stack_ids: tuple
+        content_hash: str
+
+    target = Panel("T", ("mine", "theirs", "survey"), "all")
+    keys = frozendict(exclude(DecisionKey.quarantine(ObjectType.TARGET, "T")))
+    live = target_channel._live(target, Quarantine(keys))
+    assert live.stack_ids == ("theirs",), "ours and the survey's are out; the published one stays"
+    each = frozendict(exclude(DecisionKey.quarantine(ObjectType.STACK, "theirs"))
+                      | exclude(DecisionKey.quarantine(ObjectType.STACK, "survey")))
+    assert target_channel._live(target, Quarantine(each)).stack_ids == ("mine", "theirs")

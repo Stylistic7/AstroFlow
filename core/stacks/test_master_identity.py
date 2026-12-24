@@ -103,6 +103,7 @@ def test_a_received_panel_is_keyed_as_its_owner_keys_it(test_context, tmp_path):
     assert (theirs.content_hash, theirs.stable_hash, theirs.sensor) == (target.content_hash, target.stable_hash, target.sensor)
     context.stacks = {stack_id: ContextRef.store(("stacks", stack_id), received)}
     target_channel._resolved_by_filter.cache_clear()
+    target_channel._members.cache_clear()
     receiver = pipeline(theirs, config)
 
     owners, receivers = _keys(owner), _keys(receiver)
@@ -114,3 +115,56 @@ def test_a_received_panel_is_keyed_as_its_owner_keys_it(test_context, tmp_path):
     assert {name for name, _ in owners - receivers} == {
         "integrate_with_siril", "plate_solve_image", "analyze_master", "post_stack_calibrate",
         "inherit_plate_solution", "declare_master"}
+
+
+def test_a_quarantine_ends_at_the_master(test_context, tmp_path):
+    """The owner has two filters of a panel and quarantines one. Whoever
+    receives the panel gets one master, and keys what follows as the owner
+    does: nothing after a master knows a quarantine was made."""
+    import datetime
+    import math
+    from cache.context_ref import ContextRef
+    from compute_graph import build_compute_graph
+    from context import context
+    from decisions.decisions import DecisionKey, ObjectType
+    from decisions.helpers import exclude
+    from decisions.settings import ProcessingConfig
+    from dependency_graph import run_graph
+    from dependency_graph.classes import Node
+    from frozendict import frozendict
+    from pipelines.registry import discover_pipelines, registered_pipelines
+    from targets import target_channel
+    from targets.types import Target
+    from testing import make_synthetic_frames
+
+    for prefix, filter, day in (("h", "H", 1), ("o", "O", 2)):
+        make_synthetic_frames(ra=100, dec=50, prefix=prefix, number=5, dither=0, filter=filter,
+                              start_datetime=datetime.datetime(2023, 12, day, 20, 0, 0),
+                              dest_dir=context.input_dirs[0])
+    run_graph(build_compute_graph())
+    (target,) = [r.get() for r in context.targets.values()]
+    (h,), (o,) = target.stacks_for("H"), target.stacks_for("O")
+
+    discover_pipelines()
+    pipeline = registered_pipelines()[("Siril + GraXpert + OSS Mosaic", Target)]
+    quarantined = ProcessingConfig(decisions=frozendict(exclude(DecisionKey.quarantine(ObjectType.STACK, o.stable_hash))))
+    owner = pipeline(target, quarantined)
+    (declare,) = [n for n in owner if isinstance(n, Node)
+                  and getattr(getattr(n.task, "_function", None), "__name__", "") == "declare_master"]
+    master, raw = owner[declare]
+
+    shared = write_shared_master(
+        tmp_path / "share" / "m.fits", ra=h.center[0], dec=h.center[1], scale=float(h.image_scale),
+        nx=h.width_pixels, ny=h.height_pixels, rotation_deg=math.degrees(h.rotation_angle),
+        stable_hash=h.stable_hash, filter="H")
+    set_section(shared.filename, SECTION, {"master": master.content_hash, "raw": raw.content_hash,
+                                           "stack": stack_record(h)})
+    received = ForeignStack.from_master(read_image_metadata(shared.filename), same_pipeline=True, shared_dir="")
+    context.stacks = {h.stable_hash: ContextRef.store(("stacks", h.stable_hash), received)}
+    target_channel._resolved_by_filter.cache_clear()
+    target_channel._members.cache_clear()
+    receiver = pipeline(Target.from_stacks([received]), ProcessingConfig())
+
+    owners, receivers = _keys(owner), _keys(receiver)
+    assert receivers <= owners, sorted(receivers - owners)
+    assert "merge_target_channel_oss" in {name for name, _ in receivers}

@@ -52,6 +52,7 @@ from stacks.calibration_selection import calibrate
 from stacks.composite_stack import Stack
 from stacks.foreign import foreign_geometry_master, foreign_post_processed_master, is_foreign
 from stacks.master_identity import declare_master
+from targets.target_channel import live_mosaic, live_target
 from targets.merging.oss import calibrate_channel, hdr_merge_masters, merge_target_channel_oss
 from targets.merging.pixinsight import merge_target_channel
 from targets.types import Target
@@ -308,6 +309,9 @@ def register(name: str, post_processed_master, channel: ChannelRecipe | None = N
         """Per-filter channel masters plus the full colour tail — a Target IS a
         single-panel mosaic, so it runs the same machinery `for_mosaic` does."""
         config = _config(config)
+        target = live_target(target, config.decisions)
+        if target is None:   # quarantined: no products of its own
+            return {}
         channels = {
             (target.id, filter): sink
             for filter, sink in channels_for_target(target, config, post_processed_master, channel).items()
@@ -334,6 +338,7 @@ def register(name: str, post_processed_master, channel: ChannelRecipe | None = N
         panels = mosaic.panels(config.decisions)
         if not panels:   # quarantined: no products
             return {}
+        mosaic = live_mosaic(mosaic, panels)
         extra = _admitted_foreign(mosaic, config) if admits_foreign else ()
         targets_by_id = {t.id: t for t in (*panels, *extra)}
         channels = {}
@@ -377,10 +382,8 @@ def _foreign_channels(mosaic, target, config, post_processed_master, channel) ->
 
 
 def _admitted_foreign(mosaic, config) -> tuple:
-    """The foreign targets overlapping `mosaic`, less the quarantined ones,
-    in a fixed order: a pipeline's extra panels."""
+    """The foreign targets overlapping `mosaic`, as they are live
+    (`live_target`), in a fixed order: a pipeline's extra panels."""
     from mosaics.neighbours import foreign_neighbours
-    from targets.target_channel import _quarantine
-    quarantine = _quarantine(config.decisions)
-    return tuple(sorted((t for t in foreign_neighbours(mosaic) if not quarantine.target(t.stable_hash, t.stack_ids)),
-                        key=lambda t: t.stable_hash))
+    live = (live_target(t, config.decisions) for t in foreign_neighbours(mosaic))
+    return tuple(sorted((t for t in live if t is not None), key=lambda t: t.stable_hash))

@@ -135,6 +135,22 @@ def share_readiness(stack_id):
     return jsonify(_share_readiness(stack_id))
 
 
+def _only_received(object_type: str, object_id: str, parent_stack_id: str | None) -> bool:
+    """Whether every stack under the object is a master someone else
+    published with its identity (`stacks.master_identity`): a quarantine
+    decides what THIS instance makes, and makes none of those."""
+    ui_stacks, ui_targets, ui_mosaics = context.ui_stacks or {}, context.ui_targets or {}, context.ui_mosaics or {}
+    if object_type == "mosaic":
+        targets = ui_mosaics.get(object_id, {}).get("target_ids", ())
+        stack_ids = [sid for tid in targets for sid in ui_targets.get(tid, {}).get("stack_ids", ())]
+    elif object_type == "target":
+        stack_ids = list(ui_targets.get(object_id, {}).get("stack_ids", ()))
+    else:
+        stack_ids = [parent_stack_id or object_id]
+    stacks = [ui_stacks[sid] for sid in stack_ids if sid in ui_stacks]
+    return bool(stacks) and all(s.get("declared") for s in stacks)
+
+
 @settings_bp.route("/api/quarantine/<object_type>/<object_id>", methods=["POST"])
 def toggle_quarantine(object_type, object_id):
     """Toggle quarantine for a stack, target, or mosaic.
@@ -167,6 +183,9 @@ def toggle_quarantine(object_type, object_id):
 
     if is_currently_quarantined:
         new_overrides = frozendict({k: v for k, v in current_overrides.items() if k != key})
+    elif _only_received(object_type, object_id, parent_stack_id):
+        return jsonify({"error": "This was shared by someone else, and only they can withdraw it. "
+                                 "A quarantine keeps back what this AstroFlow makes."}), 409
     else:
         new_overrides = frozendict(dict(current_overrides) | exclude(key))
 
