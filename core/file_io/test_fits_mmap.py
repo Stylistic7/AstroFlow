@@ -88,12 +88,6 @@ def test_fits_never_gets_a_pyramid_built(mono):
     assert needs_display_pyramid(path) is False
 
 
-def test_the_sweep_counts_no_pyramid_beside_a_mapped_master(mono):
-    from cache.orphan_sweep import _siblings_of
-    path, _ = mono
-    assert [p.suffix for p in _siblings_of(str(path))] == [".json"]
-
-
 def test_a_compressed_product_is_not_mappable_but_still_opens(tmp_path):
     from file_io.fits_file_io import write_fits_image
     path = tmp_path / "compressed.fits"

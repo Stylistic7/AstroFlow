@@ -77,40 +77,17 @@ def _last_nodes(graph) -> list:
     return [n for n in graph if n not in depended]
 
 
-def scope_terminals(graph, declared: "tuple | None" = None) -> "tuple | None":
-    """The terminals of a SCOPE, or None when `graph` is not one.
-
-    A scope is a subgraph that exists to make its terminals: the images
-    that leave it. It ends in one image-producing node, or it declares
-    several terminals (`declared`, a graph's `terminals` from
-    `tracing.trace_scope`); every other node is a cached op or a builder
-    presenting a scope of its own, none of them shown to the user. Its
-    interior is then nothing but working values, so the executor writes
-    them to scratch (`file_io.scratch`) and skips the whole scope while its
-    terminals are on disk.
-
-    A graph that ends in a completion sentinel (a pipeline's), or holds a
-    plain remote task (which may write context) or a deliverable, is not a
-    scope: all of it is dispatched, and all of it writes to the output
-    folder."""
-    if declared is not None:
-        terminals = tuple(canonicalize_node(t) for t in declared)
-    else:
-        last = _last_nodes(graph)
-        if len(last) != 1 or not hasattr(getattr(last[0], "task", None), "filename_fn"):
-            return None
-        terminals = (last[0],)
-    for n in {*graph, *(d for deps in graph.values() for d in deps)}:
-        if n in terminals:
-            continue
-        cached_op = hasattr(getattr(n, "task", None), "cached_value")
-        if _is_deliverable(n) or not (cached_op or hasattr(n, "_presents_path")):
-            return None
-    return terminals
+def _declared_terminals(graph) -> "tuple | None":
+    """The terminals a declared subgraph (`tracing.subgraph`) ends in, as a
+    tuple; None for a graph nobody declared."""
+    declared = getattr(graph, "terminals", None)
+    if declared is None:
+        return None
+    return tuple(canonicalize_node(t) for t in (declared if isinstance(declared, tuple) else (declared,)))
 
 
 def _kept_in_scope(graph, terminals: tuple) -> set:
-    """The nodes of a scope whose images stay in the output folder: each
+    """The nodes of a subgraph whose images stay in the output folder: each
     terminal, and when a terminal only annotates an image, the nodes back
     to the one that made it (`tracing.carrier_of`)."""
     from dependency_graph.tracing import carrier_of
@@ -148,7 +125,8 @@ def _terminals_cache_hit(graph: Graph, scratch: bool = False) -> "tuple[bool, An
         from dependency_graph.classes import reconstruct_call_args
 
         declared = getattr(graph, "terminals", None)
-        terminals = list(declared) if declared is not None else _last_nodes(graph)
+        terminals = (_last_nodes(graph) if declared is None
+                     else list(declared) if isinstance(declared, tuple) else [declared])
         if declared is None and len(terminals) != 1:
             return (False, None)
         values = []
@@ -166,7 +144,7 @@ def _terminals_cache_hit(graph: Graph, scratch: bool = False) -> "tuple[bool, An
             if not hit:
                 return (False, None)
             values.append(value)
-        return (True, tuple(values) if declared is not None else values[0])
+        return (True, tuple(values) if isinstance(declared, tuple) else values[0])
     except Exception:
         return (False, None)
 
@@ -180,13 +158,12 @@ class GraphRuntime:
     ) -> None:
         canonical = canonicalize_graph(graph)
 
-        # A subgraph ends in one node, or declares the several it ends in.
-        declared = getattr(graph, "terminals", None)
-        self._declared_terminals: tuple | None = (
-            None if declared is None else tuple(canonicalize_node(t) for t in declared))
+        # A subgraph ends in one node, or declares what it ends in.
+        self._declared_terminals: tuple | None = _declared_terminals(graph)
+        self._several_terminals = isinstance(getattr(graph, "terminals", None), tuple)
         if parent is not None and canonical:
             last = _last_nodes(canonical)
-            if declared is None:
+            if self._declared_terminals is None:
                 assert len(last) == 1, (
                     f"Subgraph has {len(last)} terminal nodes, expected 1: "
                     f"{[str(n) for n in last]}"
@@ -199,10 +176,10 @@ class GraphRuntime:
 
         self.parent = parent
         self.parent_node = parent_node
-        # When this subgraph is a scope (`scope_terminals`): the nodes whose
-        # images stay in the output folder. None otherwise.
-        terminals = scope_terminals(canonical, declared) if parent is not None else None
-        self._kept: set | None = None if terminals is None else _kept_in_scope(canonical, terminals)
+        # In a declared subgraph: the nodes whose images stay in the output
+        # folder. None in any other graph, where every image does.
+        self._kept: set | None = (None if self._declared_terminals is None
+                                  else _kept_in_scope(canonical, self._declared_terminals))
 
         # The dependency graph: node -> list of dependency nodes
         self._graph: dict[Node, list[Node]] = defaultdict(list)
@@ -305,14 +282,15 @@ class GraphRuntime:
             return {}
 
     def writes_to_scratch(self, node: Node) -> bool:
-        """Whether `node`'s image is a working value: interior to a scope
-        here or anywhere above. Such a node is dispatched to write to
-        scratch (`file_io.scratch`) and is deleted when its scope concludes.
+        """Whether `node`'s image is a working value: interior to a declared
+        subgraph (`tracing.subgraph`) here or anywhere above. Such a node is dispatched to write to
+        scratch (`file_io.scratch`), where it is kept until no run has used it
+        for a while.
 
-        A scope's terminal is as exposed as the scope itself: in a pipeline's
-        graph it is a product, inside another scope it is that scope's
-        interior. Everything in the top-level graph and in a graph that is
-        not a scope writes to the output folder, as does any deliverable."""
+        A subgraph's terminal is as exposed as the subgraph itself: in a
+        pipeline's graph it is a product, inside another subgraph it is that
+        one's interior. Everything in a graph nobody declared writes to the
+        output folder, as does any deliverable."""
         if self.parent is None or _is_deliverable(node):
             return False
         if self._kept is not None and node not in self._kept:
@@ -398,11 +376,10 @@ class GraphRuntime:
             # reclaim them again. Skipping hands the consumer the terminal's
             # cached value and never dispatches anything.
             #
-            # A SCOPE is skipped the same way, ephemeral nodes or not: its
+            # A declared subgraph is skipped the same way, ephemeral nodes or not: its
             # interior lives in scratch, which may have been emptied, and
             # nothing reads it once the terminal exists.
-            canonical = canonicalize_graph(result)
-            is_scope = scope_terminals(canonical, getattr(result, "terminals", None)) is not None
+            is_scope = getattr(result, "terminals", None) is not None
             if is_scope or any(_is_ephemeral(n) for n in result):
                 hit, value = _terminals_cache_hit(
                     result, scratch=is_scope and self.writes_to_scratch(node))
@@ -506,11 +483,6 @@ class GraphRuntime:
         # logged version's files — the only deletion moment where supersession
         # is a local fact. Best-effort: a versioning hiccup must never fail the
         # run.
-        #
-        # No runtime census is collected here any more (2026-08-17): the orphan
-        # sweep's live set is the TRACE, which over-pins (safe) where a census
-        # under-pins (needs a completeness guard, and deadlocks without one).
-        # See cache/orphan_sweep.py.
         if succeeded:
             landed = _landed_path(result)
             if landed is not None:
@@ -586,7 +558,7 @@ class GraphRuntime:
         """What this concluded subgraph hands its consumers: its terminal's
         result, or the tuple of them when it declares several. A subgraph
         that did not reach every terminal hands on what stopped it."""
-        if self._declared_terminals is None:
+        if not self._several_terminals:
             return self.final_result
         values = [self.results.get(t, NeverRun) for t in self._declared_terminals]
         if any(v is Skipped or v is NeverRun or isinstance(v, Exception) for v in values):
@@ -629,8 +601,6 @@ class GraphRuntime:
         from cache.reclaim import reclaim_artifact
         from dependency_graph.dependency_graph import _terminals
 
-        from file_io.scratch import in_scratch
-
         keep = {*_terminals(self._graph), *(self._kept or ())}
         deleted = 0
         for node in self._graph:
@@ -639,11 +609,7 @@ class GraphRuntime:
             result = self.results.get(node)
             if result is None:
                 continue
-            # A scope's interior, written to scratch, is a working value
-            # whatever its op declared: nothing reads it again.
-            landed = _landed_path(result)
-            working = landed is not None and in_scratch(landed)
-            if not (_is_ephemeral(node) or working):
+            if not _is_ephemeral(node):
                 continue
             try:
                 reclaim_artifact(node, result, self.make_fn_args(node))

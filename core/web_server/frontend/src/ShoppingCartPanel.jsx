@@ -1,4 +1,4 @@
-import { useState, useContext, useEffect } from "react";
+import { useState, useContext } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Box,
@@ -22,30 +22,17 @@ import AstroFlowContext from "./AstroFlowContext.jsx";
 import DropdownChip from "./DropdownChip.jsx";
 
 
-const gb = (bytes) => `${(bytes / 1e9).toFixed(bytes >= 1e10 ? 0 : 1)} GB`;
-
-// The cart is the declaration of what is kept: removing an entry deletes its
-// products on the next pass. The dialog says what that frees — the footprint
-// the last pass's orphan sweep measured — before the user confirms.
+// Removing an entry stops building it. Nothing it made is deleted: the
+// output folder may be shared, so AstroFlow never deletes from it.
 function RemoveCartItemDialog({ item, open, onClose, onConfirm }) {
-  const [footprint, setFootprint] = useState(null);
-  useEffect(() => {
-    if (!item) return;
-    setFootprint(null);
-    fetch("/api/shopping_cart/footprints")
-      .then((r) => (r.ok ? r.json() : {}))
-      .then((f) => setFootprint(f[`${item.type}/${item.id}/${item.pipeline}`] ?? 0))
-      .catch(() => setFootprint(0));
-  }, [item]);
   if (!item) return null;
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle>Remove from cart</DialogTitle>
       <DialogContent>
         <DialogContentText>
-          Its products are deleted on the next pass
-          {footprint === null ? "" : footprint > 0 ? ` — about ${gb(footprint)} on disk` : " (nothing on disk yet)"}.
-          Raw frames are never touched; putting it back in the cart rebuilds everything.
+          AstroFlow stops building it. What it already made stays in the output folder,
+          so putting it back in the cart picks up where it left off.
         </DialogContentText>
         <Box sx={{ mt: 2 }}>
           <Typography variant="body2" sx={{ fontWeight: 500 }}>

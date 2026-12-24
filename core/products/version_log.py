@@ -21,8 +21,7 @@ Lifecycle (deterministic, write-site-anchored — no global reconciler):
     files and trims the log to the landed one. Steady state = exactly ONE
     version per product on disk; the transient 2× lasts only while a rebuild
     is in flight.
-Readers: the resolver (`catalog.queries.resolve_product`, last-good fallback)
-and the manual sweep (`scripts.sweep_orphans`, which pins every logged path).
+Reader: the resolver (`catalog.queries.resolve_product`, last-good fallback).
 Writes go through the actor-backed `context` (like
 `asiair.guide_event_stream._push_to_buffer`) so the Flask workers see them.
 

@@ -33,19 +33,16 @@ change here never invalidates a product on disk by itself.
 """
 import dataclasses
 import sys
-from pathlib import Path
 from typing import Callable, NamedTuple
-
-import ray
 
 from allsky.recipe import sky_filter
 from allsky.sky import Sky
-from astroflow.pipeline import pipeline, record
-from dependency_graph.tracing import IdentityRef, present_terminal, workflow_group
+from astroflow.pipeline import pipeline
+from dependency_graph.tracing import subgraph, workflow_group
 from metadata.master_analysis import analyze_master
 from metadata.solve_nodes import inherit_plate_solution, plate_solve_image, solved_channel
 from mosaics.color.post_process import color_post_process, native_star_separation, panel_source_manifest
-from mosaics.merging.oss import merge_images_oss, merge_images_stars, merge_scope, merge_stars_scope
+from mosaics.merging.oss import merge_images_oss, merge_scope, merge_stars_scope
 from mosaics.merging.polish import polish_background
 from mosaics.placement.astroflow import place_image
 from mosaics.types import Mosaic
@@ -162,34 +159,14 @@ def channels_for_target(target, config, post_processed_master, channel=None):
     return channels
 
 
-@ray.remote(num_cpus=0.1)
-def merge_polish_scope(mosaic, filter, viewbox, config, targets, *corrected,
-                       dry_run=False):
-    """`merge_scope` with a global background polish appended:
-    `{N x place_image -> merge_images_oss -> polish_background}`. The POLISH
-    is the terminal the caller presents — its output is the "Mosaic" tap
-    and the source identity the colour tail's panel manifests fold in
-    (`present_terminal` stamps `_op_source`). Placements are reclaimed as
-    ephemeral views; the merge persists as a scope intermediate (cheap
-    insurance: a polish-only change replays from the merge file)."""
-    del dry_run
-    from dependency_graph.classes import Graph
-    from dependency_graph.tracing import trace
-    from mosaics.placement.astroflow import place_image
-
-    print("### merge_polish_scope fold %s/%s: %s" % (
-        getattr(mosaic, "stable_hash", "?")[:12], filter,
-        " ".join(str(getattr(c, "content_hash", "?"))[:16] for c in corrected)))
-
-    def _body():
-        placed = [
-            place_image(mosaic, target, filter, viewbox, config, channel)
-            for target, channel in zip(targets, corrected)
-        ]
-        merged = merge_images_oss(mosaic, filter, *placed)
-        return polish_background(mosaic, filter, merged)
-
-    return Graph(trace(_body))
+@subgraph
+def merge_polish_scope(mosaic, filter, viewbox, config, targets, *layers):
+    """`merge_scope` with a global background polish appended. The polish
+    is the terminal: its output is the "Mosaic" tap and the source identity
+    the colour tail's panel manifests fold in."""
+    placed = [place_image(mosaic, target, filter, viewbox, config, layer)
+              for target, layer in zip(targets, layers)]
+    return polish_background(mosaic, filter, merge_images_oss(mosaic, filter, *placed))
 
 
 class FeatheredMerge:
@@ -208,32 +185,17 @@ class FeatheredMerge:
     def starless(self, mosaic, filter, viewbox, config, entries, polish):
         targets = tuple(t for t, _, _, _ in entries)
         layers = [s for _, _, s, _ in entries]
-        placed = [IdentityRef(Path(place_image.filename_fn(mosaic, t, filter, viewbox, config, s)).stem)
-                  for t, _, s, _ in entries]
-        merge_path = merge_images_oss.filename_fn(mosaic, filter, *placed)
-        if polish:
-            # Multi-panel mosaics: the polish is the terminal/tap. Targets skip
-            # it: a single panel was already GraXpert-extracted per stack; a
-            # second global model has nothing panel-relative to fix.
-            polish_path = polish_background.filename_fn(mosaic, filter, IdentityRef(Path(merge_path).stem))
-            handle = record(merge_polish_scope, mosaic, filter, viewbox, config, targets, *layers)
-            return present_terminal(handle, polish_background, path=polish_path)
-        handle = record(merge_scope, mosaic, filter, viewbox, config, targets, *layers)
-        return present_terminal(handle, merge_images_oss, path=merge_path)
+        # Multi-panel mosaics are polished. Targets skip it: a single panel
+        # was already GraXpert-extracted per stack; a second global model
+        # has nothing panel-relative to fix.
+        scope = merge_polish_scope if polish else merge_scope
+        return scope(mosaic, filter, viewbox, config, targets, *layers)
 
     def stars(self, mosaic, filter, viewbox, config, entries):
-        # Placed without erosion (a stars layer is mostly zeros; the eroder
-        # reads zeros as outside the footprint) and merged with no matching:
-        # offsets cancel in `stars = channel − starless`. The path arithmetic
-        # mirrors the stars scope exactly, erosion-0 config included.
-        star_config = dataclasses.replace(config, edge_erosion_px=0)
+        # Merged with no level matching: offsets cancel in
+        # `stars = channel − starless`.
         targets = tuple(t for t, _, _, _ in entries)
-        layers = [s for _, _, _, s in entries]
-        placed = [IdentityRef(Path(place_image.filename_fn(mosaic, t, filter, viewbox, star_config, s)).stem)
-                  for t, _, _, s in entries]
-        stars_path = merge_images_stars.filename_fn(mosaic, filter, *placed)
-        handle = record(merge_stars_scope, mosaic, filter, viewbox, config, targets, *layers)
-        return present_terminal(handle, merge_images_stars, path=stars_path)
+        return merge_stars_scope(mosaic, filter, viewbox, config, targets, *(s for _, _, _, s in entries))
 
 
 FEATHER = FeatheredMerge()

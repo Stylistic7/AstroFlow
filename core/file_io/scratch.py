@@ -4,13 +4,16 @@ A subgraph ends in one image, its terminal. The nodes before it are
 working values: nothing outside the subgraph can read them, and once the
 terminal is on disk the subgraph is skipped whole, so they are never read
 again. The graph executor has them write to the scratch folder instead of
-the output folder (`GraphRuntime.writes_to_scratch`), and deletes them as
-their subgraph concludes.
+the output folder (`GraphRuntime.writes_to_scratch`).
 
-The one promise scratch makes: it can be emptied at the start of any run
-and nothing goes wrong. A cached result whose file is gone is a miss, so a
-subgraph that still needs its interior makes it again; one whose terminal
-is in the output folder never asks.
+The one promise scratch makes: any of it can be deleted at any time and
+nothing goes wrong. A cached result whose file is gone is a miss, so a
+subgraph that still needs its interior makes it again; one whose terminals
+are in the output folder never asks. So nothing tracks what is still
+wanted: each run starts by deleting what no run has used for a while
+(`trim`), and emptying the folder by hand is always fine too. What is kept
+in between is what lets a subgraph that runs again, because one of its
+inputs or settings changed, pick up the parts that did not.
 
 The scratch folder is the user's choice (`context.scratch_dir`, the Folders
 page), apart from the raw data and output folders, and seen at the same
@@ -20,12 +23,17 @@ the user keeps there.
 """
 from __future__ import annotations
 
+import os
 import shutil
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
 NAME = "astroflow-subgraphs"
+
+# How long a working image is kept after its last use.
+KEEP_UNUSED_S = 7 * 24 * 3600.0
 
 _WRITING: ContextVar[bool] = ContextVar("writing_to_scratch", default=False)
 
@@ -60,6 +68,38 @@ def writing(to_scratch: bool):
 
 def writing_to_scratch() -> bool:
     return _WRITING.get()
+
+
+def used(path) -> None:
+    """Note that a run used the working image at `path` just now."""
+    try:
+        os.utime(path)
+    except OSError:
+        pass
+
+
+def trim(keep_unused_s: float = KEEP_UNUSED_S, now: float | None = None) -> int:
+    """Delete the working images no run has used for `keep_unused_s`, each
+    with the files that go with it (its sidecar, its previews: the files
+    whose names start with its stem). Returns the number of files deleted."""
+    now = time.time() if now is None else now
+    deleted = 0
+    for folder, _, names in os.walk(scratch_root()):
+        last_use: dict[str, float] = {}
+        for name in names:
+            stem = name.split(".")[0].removesuffix("_tiles")
+            try:
+                last_use[stem] = max(last_use.get(stem, 0.0), os.stat(os.path.join(folder, name)).st_mtime)
+            except OSError:
+                pass
+        for name in names:
+            if now - last_use.get(name.split(".")[0].removesuffix("_tiles"), now) > keep_unused_s:
+                try:
+                    os.unlink(os.path.join(folder, name))
+                    deleted += 1
+                except OSError:
+                    pass
+    return deleted
 
 
 def wipe() -> None:

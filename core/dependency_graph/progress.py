@@ -103,7 +103,6 @@ LABELS = {
     "pixinsight_session": "Running PixInsight steps",
     "siril_session": "Running Siril steps",
     # housekeeping
-    "sweep_orphans": "Cleaning up unused files",
 }
 
 _HIDDEN = frozenset({

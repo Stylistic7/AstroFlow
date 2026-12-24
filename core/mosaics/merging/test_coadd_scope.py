@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+import ray
 from astropy.io import fits
 from astropy.wcs import WCS
 from frozendict import frozendict
@@ -151,8 +152,8 @@ def test_two_scales_coadd_on_the_canvas(test_context, tmp_path):
               coadd.PsfWidth(fwhm_arcsec=SURVEY["fwhm"], pixel_arcsec=SURVEY["scale"], content_hash="w5ur" * 4))
     targets = (own_t, sur_t)
 
-    run_graph(coadd.coadd_scope._function(mosaic, "H", viewbox, config, targets, own_sl, sur_sl, *widths))
-    run_graph(coadd.coadd_stars_scope._function(mosaic, "H", viewbox, config, targets, own_sl, sur_sl, own_st, sur_st, *widths))
+    run_graph(ray.get(coadd.coadd_scope.remote(mosaic, "H", viewbox, config, targets, own_sl, sur_sl, *widths)))
+    run_graph(ray.get(coadd.coadd_stars_scope.remote(mosaic, "H", viewbox, config, targets, own_sl, sur_sl, own_st, sur_st, *widths)))
     (starless_path,) = Path(context.output_dir, "proper_coadd_images").glob("*.tiff")
     (stars_path,) = Path(context.output_dir, "proper_coadd_stars").glob("*.tiff")
     starless, stars = read_tiff_image(starless_path), read_tiff_image(stars_path)

@@ -216,10 +216,10 @@ class Graph(dict[TaskDescriptor, Iterable[TaskDescriptor]]):
     # object's chain finishes before unstarred work starts (the planner's
     # star, applied to the cluster). Inherited by nested sub-graphs.
     priority: int
-    # The nodes whose results leave this sub-graph, in the order its consumers
-    # index them, when it ends in several images (`tracing.trace_scope`). None
-    # for a sub-graph that ends in the one node nothing in it depends on.
-    terminals: "tuple | None"
+    # What a declared subgraph (`tracing.subgraph`) ends in: the node whose
+    # result leaves it, or a tuple of them in the order its consumers index
+    # them. None for a graph nobody declared: a pipeline's, a test's.
+    terminals: "Node | tuple | None"
 
     def __init__(
         self,

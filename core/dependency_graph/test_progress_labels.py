@@ -19,7 +19,7 @@ def test_plumbing_is_hidden_and_work_is_not():
                  "combine_dicts", "run_pipeline", "merge_dust_epochs"):
         assert hidden(name), name
     for name in ("integrate_with_siril", "compute_image_metadata", "place_image", "store_mosaic_color_channel_subframe",
-                 "sweep_orphans", "measure_dust_run", "build_main_processing_graph", "trace_pipeline", "gather", "process"):
+                 "measure_dust_run", "build_main_processing_graph", "trace_pipeline", "gather", "process"):
         assert not hidden(name), name
 
 

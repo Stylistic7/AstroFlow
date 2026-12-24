@@ -1,7 +1,7 @@
-"""Real `@node` ops and scope builders for `test_scratch_interiors`, in a
+"""Real `@node` ops and subgraphs for `test_scratch_interiors`, in a
 normal module so cloudpickle ships them as it ships a pipeline's.
 
-    _sc_source ─▶ _sc_middle ─▶ _sc_terminal        one scope
+    _sc_source ─▶ _sc_middle ─▶ _sc_terminal        one subgraph
     └───── interior: scratch ─────┘ └─ output ─┘
 
 None of the ops says anything about where it writes or how long its file
@@ -15,7 +15,7 @@ from astropy.io import fits as pyfits
 from context import context
 from decorators import node
 from dependency_graph.classes import Graph
-from dependency_graph.tracing import IdentityRef, present_terminal, record, terminals_of, trace, trace_scope
+from dependency_graph.tracing import record, subgraph, trace
 from file_io.types import FitsFilePath, Produced
 from metadata.classes import ImageMetadata
 
@@ -93,41 +93,28 @@ def _chain(seed, config):
     return _sc_terminal(config, _sc_middle(config, _sc_source(seed)))
 
 
-@ray.remote(num_cpus=0.1)
-def build_scope(seed, config, dry_run=False):
+@subgraph
+def build_scope(seed, config):
     """source → middle → terminal."""
-    del dry_run
-    return Graph(trace(lambda: _chain(seed, config)))
+    return _chain(seed, config)
 
 
-@ray.remote(num_cpus=0.1)
-def build_nested(seed, config, dry_run=False):
-    """{scope} → outer: the inner scope's terminal is the outer's interior."""
-    del dry_run
-
-    def _body():
-        source = Path(_sc_source.filename_fn(seed)).stem
-        middle = Path(_sc_middle.filename_fn(config, IdentityRef(source))).stem
-        handle = record(build_scope, seed, config)
-        present_terminal(handle, _sc_terminal, path=_sc_terminal.filename_fn(config, IdentityRef(middle)))
-        return _sc_outer(config, handle)
-
-    return Graph(trace(_body))
+@subgraph
+def build_nested(seed, config):
+    """{subgraph} → outer: the inner terminal is the outer's interior."""
+    return _sc_outer(config, build_scope(seed, config))
 
 
 @ray.remote(num_cpus=0.1)
 def build_plain(seed, config, dry_run=False):
     """The same chain ending in a completion sentinel, as a pipeline's graph
-    does: not a scope, every image is a product."""
+    does: nobody declared it, every image is a product."""
     del dry_run
-
-    def _body():
-        return record(_sc_done, _chain(seed, config))
-
-    return Graph(trace(_body))
+    return Graph(trace(lambda: record(_sc_done, _chain(seed, config))))
 
 
-def _pair(seed, config) -> tuple:
+@subgraph
+def build_pair(seed, config) -> tuple:
     """Two terminals, the first annotated and feeding the second:
 
         _sc_source ─▶ _sc_middle ─▶ _sc_note ─▶ _sc_terminal
@@ -137,16 +124,10 @@ def _pair(seed, config) -> tuple:
     return first, _sc_terminal(config, first)
 
 
-@ray.remote(num_cpus=0.1)
-def build_pair(seed, config, dry_run=False):
-    del dry_run
-    return trace_scope(_pair, seed, config)
-
-
 def pair_top(seed, config) -> Graph:
     """A graph that uses each terminal of the pair on its own."""
     def _body():
-        first, second = terminals_of(record(build_pair, seed, config), _pair, seed, config)
+        first, second = build_pair(seed, config)
         return record(_sc_done, _sc_outer("of first", first), _sc_outer("of second", second))
     return Graph(trace(_body))
 

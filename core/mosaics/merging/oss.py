@@ -14,13 +14,13 @@ panel-by-panel, and N-1 stacked feather seams accumulate. The math
 below sees every panel at once and is order-independent.
 """
 import numpy as np
-import ray
 import structlog
 from pathlib import Path
 
 import edt
 
 from decorators import node
+from dependency_graph.tracing import subgraph
 from mosaics.placement.panel_io import read_placed_panel
 from file_io.tiff_file_io import write_tiff_image
 from file_io.types import Produced, TiffFilePath
@@ -464,50 +464,19 @@ def merge_images_stars(
                         layer="stars")
 
 
-@ray.remote(num_cpus=0.1)
-def merge_scope(mosaic, filter, viewbox, config, targets, *corrected,
-                dry_run=False):
-    """One filter's `{N× place_image → merge_images_oss}` as a dynamic
-    subgraph with `delete_intermediates=True`: the placements — multi-GB
-    views whose only consumer is this merge — are deleted when the scope
-    concludes; the merge (the "Mosaic" deliverable) is the terminal and
-    persists. The caller presents this builder AS the merge via
-    `present_terminal`, so the tap snapshot, version-supersede map, and
-    path resolution see the deliverable exactly as if it were inline.
-
-    `targets` is a tuple aligned with `*corrected` (the BXT'd channels —
-    GPU outputs, deliberately OUTSIDE the scope so they persist and
-    cache-hit on incremental runs)."""
-    del dry_run
-    from dependency_graph.classes import Graph
-    from dependency_graph.tracing import trace
+@subgraph
+def merge_scope(mosaic, filter, viewbox, config, targets, *layers):
+    """One filter's starless mosaic: each panel's layer placed on the
+    canvas, then merged. `targets` is aligned with `*layers`."""
     from mosaics.placement.astroflow import place_image
-
-    # RUNTIME FOLD CONFESSION: print each resolved input's content hash and
-    # the resulting merge identity. The R-channel anomaly (2026-08-11 —
-    # landed 423e2666 vs predicted 01b99d25 with every data/code check
-    # equal) could not be reconstructed from snapshots; this line makes the
-    # next divergence name its own input instead.
-    print("### merge_scope fold %s/%s: %s" % (
-        getattr(mosaic, "stable_hash", "?")[:12], filter,
-        " ".join(str(getattr(c, "content_hash", "?"))[:16] for c in corrected)))
-
-    def _body():
-        placed = [
-            place_image(mosaic, target, filter, viewbox, config, channel)
-            for target, channel in zip(targets, corrected)
-        ]
-        return merge_images_oss(mosaic, filter, *placed)
-
-    return Graph(trace(_body))
+    placed = [place_image(mosaic, target, filter, viewbox, config, layer)
+              for target, layer in zip(targets, layers)]
+    return merge_images_oss(mosaic, filter, *placed)
 
 
-@ray.remote(num_cpus=0.1)
-def merge_stars_scope(mosaic, filter, viewbox, config, targets, *stars,
-                      dry_run=False):
-    """The STARS-layer twin of `merge_scope`:
-    `{N× place_image → merge_images_stars}`, placements ephemeral, the
-    stars mosaic the presented terminal. Two star-layer specifics:
+@subgraph
+def merge_stars_scope(mosaic, filter, viewbox, config, targets, *stars):
+    """The STARS-layer twin of `merge_scope`. Two star-layer specifics:
 
     * NO edge erosion (`edge_erosion_px=0`): `_erode_edges` reads
       `image != 0` as the footprint, and a stars layer is mostly exact
@@ -518,27 +487,13 @@ def merge_stars_scope(mosaic, filter, viewbox, config, targets, *stars,
     * NO polish ever: GraXpert has no business modelling a background
       that is identically zero.
     """
-    del dry_run
     import dataclasses
 
-    from dependency_graph.classes import Graph
-    from dependency_graph.tracing import trace
     from mosaics.placement.astroflow import place_image
-
-    print("### merge_stars_scope fold %s/%s: %s" % (
-        getattr(mosaic, "stable_hash", "?")[:12], filter,
-        " ".join(str(getattr(c, "content_hash", "?"))[:16] for c in stars)))
-
     star_config = dataclasses.replace(config, edge_erosion_px=0)
-
-    def _body():
-        placed = [
-            place_image(mosaic, target, filter, viewbox, star_config, channel)
-            for target, channel in zip(targets, stars)
-        ]
-        return merge_images_stars(mosaic, filter, *placed)
-
-    return Graph(trace(_body))
+    placed = [place_image(mosaic, target, filter, viewbox, star_config, layer)
+              for target, layer in zip(targets, stars)]
+    return merge_images_stars(mosaic, filter, *placed)
 
 
 @node(

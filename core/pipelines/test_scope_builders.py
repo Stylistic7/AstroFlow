@@ -1,24 +1,21 @@
-"""Every scope builder handed to `record()` must be a decorated remote fn.
+"""Every subgraph the pipelines use is declared with `@subgraph`.
 
-`record()` accepts a bare function without complaint — the failure surfaces
-later, in `Node.__hash__`'s determinism guard, and only at TRACE time, where
+A subgraph handed to the graph as a bare function fails late, in
+`Node.__hash__`'s determinism guard, and only at TRACE time, where
 per-pipeline error handling swallows it: `subframe_scope` shipped undecorated
-(10169404) and every Mosaic-level Subframe trace silently failed for two days
-— snapshots never stored, strict re-traces raised, sweeps aborted. This pins
-the contract at import time instead.
+(10169404) and every Mosaic-level Subframe trace silently failed for two days.
+This pins the contract at import time instead.
 """
 
 
-def test_every_scope_builder_is_remote_decorated():
+def test_every_subgraph_is_declared():
+    from mosaics.color.post_process import separation_scope
     from mosaics.merging.coadd import coadd_polish_scope, coadd_scope, coadd_stars_scope
     from mosaics.merging.oss import merge_scope, merge_stars_scope
+    from mosaics.panels import _panel_stage
     from pipelines.framework import merge_polish_scope
     from pipelines.subframe import subframe_scope
 
-    for builder in (merge_scope, merge_stars_scope, merge_polish_scope, subframe_scope,
-                    coadd_scope, coadd_polish_scope, coadd_stars_scope):
-        assert hasattr(builder, "_function"), (
-            f"{builder!r} is a bare function — Node.__hash__ will refuse it "
-            f"and the pipeline's trace fails silently; decorate it "
-            f"@ray.remote(num_cpus=0.1) like its twins."
-        )
+    for builder in (merge_scope, merge_stars_scope, merge_polish_scope, subframe_scope, separation_scope,
+                    coadd_scope, coadd_polish_scope, coadd_stars_scope, _panel_stage):
+        assert hasattr(builder, "_function") and hasattr(builder, "remote"), f"{builder!r} is not a @subgraph"

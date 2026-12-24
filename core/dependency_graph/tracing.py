@@ -147,27 +147,12 @@ def _traced(builder, args, kwargs, graph_update_fn=None, node_status_fn=None) ->
     return g, result
 
 
-def trace_scope(body: Callable[..., tuple], *args: Any) -> Graph:
-    """The graph of a subgraph that ends in SEVERAL images: `body` returns
-    the handles of its terminals, the results that leave it. What makes a
-    node a terminal is that its result leaves; one terminal may still feed
-    another (a stars layer is computed from its starless one).
-
-    The runtime hands the subgraph's consumers the terminals' results as a
-    tuple in this order (`terminals_of` takes them apart), keeps the images
-    they carry in the output folder, and treats every other image in the
-    subgraph as a working value (`GraphRuntime.writes_to_scratch`)."""
-    g, terminals = _traced(body, args, {})
-    g.terminals = tuple(terminals)
-    return g
-
-
 def _terminal_of(index: int, terminals: tuple) -> Any:
     return terminals[index]
 
 
 class _TerminalOf:
-    """One terminal of a subgraph that ends in several, as a node of the
+    """One terminal of a `subgraph` that ends in several, as a node of the
     graph that contains the subgraph. Nothing is computed, so nothing is
     dispatched: the executor asks every node for its cached value before it
     dispatches it, and this one always has it."""
@@ -183,24 +168,6 @@ class _TerminalOf:
 
 
 terminal_of = _TerminalOf()
-
-
-def terminals_of(handle: Node, body: Callable[..., tuple], *args: Any) -> tuple:
-    """A handle for each terminal of the subgraph `handle` builds, whose
-    graph is `trace_scope(body, *args)`.
-
-    `body` is traced here once, into a graph that is thrown away, for what
-    the terminals will be: each handle is stamped with the identity its
-    result will carry and the path of the image it will carry, so keys and
-    paths downstream are the ones they would be with the body inline."""
-    g, terminals = _traced(body, args, {})
-    out = []
-    for i, terminal in enumerate(terminals):
-        one = record(terminal_of, i, handle)
-        one.content_hash = terminal.content_hash
-        one._presents_path = str(image_of(g, terminal))
-        out.append(one)
-    return tuple(out)
 
 
 def carrier_of(graph, node: Node) -> Node:
@@ -280,6 +247,78 @@ def present_terminal(handle, terminal_op, *, path) -> Any:
     if getattr(fn, "_final", False) or getattr(terminal_op, "_final", False):
         handle._final = True
     return handle
+
+
+def subgraph(fn: Callable) -> Callable:
+    """Declare a subgraph: a piece of a pipeline that exists to make the
+    images it returns, its TERMINALS.
+
+        @subgraph
+        def merge_scope(mosaic, filter, viewbox, config, targets, *layers):
+            placed = [place_image(mosaic, t, filter, viewbox, config, layer)
+                      for t, layer in zip(targets, layers)]
+            return merge_images_oss(mosaic, filter, *placed)
+
+    The body is written like any other piece of a pipeline and returns one
+    terminal or a tuple of them; calling it in a pipeline gives back the
+    same shape, to pass on like the result of any other step. What makes an
+    image a terminal is that it leaves the subgraph: one terminal may feed
+    another (a stars layer is computed from its starless one).
+
+    What the declaration buys:
+    * the terminals are written to the output folder; every other image the
+      subgraph makes is a working value, written to scratch
+      (`file_io.scratch`), except one the user is shown (`display=`,
+      `final=True`);
+    * while every terminal is on disk the subgraph is skipped whole: none of
+      its steps is even looked at;
+    * it is the unit of work one machine claims when several share an
+      output folder.
+
+    Arguments are positional. A step function passed as an argument goes as
+    `(module, name)`: a function has no stable identity to key on."""
+    def _entry(*args: Any, dry_run: bool = False):
+        # Run where the arguments are real values: build the graph to execute.
+        del dry_run
+        print("### %s fold: %s" % (fn.__name__, " ".join(
+            str(getattr(a, "content_hash", None) or getattr(a, "stable_hash", "") or "")[:16]
+            for a in args if hasattr(a, "content_hash") or hasattr(a, "stable_hash"))))
+        g, result = _traced(fn, args, {})
+        g.terminals = tuple(result) if isinstance(result, (tuple, list)) else result
+        return g
+
+    _entry.__name__ = fn.__name__
+    _entry.__qualname__ = fn.__qualname__
+    _entry.__module__ = fn.__module__
+    ray_func = ray.remote(num_cpus=0.1)(_entry)
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any):
+        if _TRACE.get() is None:
+            raise RuntimeError(f"@subgraph {fn.__name__} called outside a pipeline")
+        handle = record(wrapper, *args)
+        # The body is traced here once, into a graph that is thrown away, for
+        # what its terminals will be: each handle handed back is stamped with
+        # the identity its result will carry and the path of the image it will
+        # carry, so keys and paths downstream are the ones they would be with
+        # the body inline.
+        g, result = _traced(fn, args, {})
+        if not isinstance(result, (tuple, list)):
+            present_terminal(handle, carrier_of(g, result).task, path=image_of(g, result))
+            handle.content_hash = result.content_hash
+            return handle
+        out = []
+        for i, terminal in enumerate(result):
+            one = record(terminal_of, i, handle)
+            one.content_hash = terminal.content_hash
+            one._presents_path = str(image_of(g, terminal))
+            out.append(one)
+        return tuple(out)
+
+    wrapper.remote = ray_func.remote
+    wrapper.options = ray_func.options
+    wrapper._function = fn
+    return wrapper
 
 
 def set_workflow_key(*key_parts: Any) -> None:

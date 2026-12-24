@@ -21,16 +21,35 @@ from __future__ import annotations
 import os
 
 
+#: Dispatched over every mosaic by `compute_graph.build_preview_graph`: every
+#: mosaic is implicitly in the cart with the Subframe pipeline.
+_IMPLICIT_MOSAIC_PIPELINES = ("Subframe",)
+
+
+def _cart_items(ctx) -> "list[tuple]":
+    """Every `(object_type, object_id, pipeline)` whose products should
+    exist: the shopping cart, and the implicit per-mosaic pipelines."""
+    items: set[tuple] = set()
+    for entry in (ctx.shopping_cart or []):
+        if entry is None:
+            continue
+        t = tuple(entry)
+        if len(t) >= 3:
+            items.add(tuple(str(x) for x in t[:3]))
+    for mosaic_id in (ctx.mosaics or {}):
+        for pipeline in _IMPLICIT_MOSAIC_PIPELINES:
+            items.add(("mosaic", str(mosaic_id), pipeline))
+    return sorted(items)
+
+
 def missing_products(ctx) -> dict[tuple, list[dict]]:
     """`{cart_item: [trace entries whose path is absent from disk]}`.
 
-    Cart items come from the same declaration the sweep uses
-    (`orphan_sweep._cart_items`: shopping cart + implicit per-mosaic
-    pipelines). An unresolvable trace is itself reported as missing — the
+    Cart items are the shopping cart plus the implicit per-mosaic
+    pipelines (`_cart_items`). An unresolvable trace is itself reported as missing — the
     trace failing AT DRAIN means the just-finished run cannot have built
     what the item needs.
     """
-    from cache.orphan_sweep import _cart_items
     from dependency_graph.trace_paths import TraceResolutionError, traced_paths_for
 
     missing: dict[tuple, list[dict]] = {}
@@ -53,7 +72,6 @@ def missing_products(ctx) -> dict[tuple, list[dict]]:
 
 def log_completeness(ctx) -> None:
     """One loud `### completeness` block after every clean drain."""
-    from cache.orphan_sweep import _cart_items
 
     try:
         n_items = len(_cart_items(ctx))

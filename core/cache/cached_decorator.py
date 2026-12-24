@@ -80,15 +80,17 @@ def _cached_path_missing(cached: Any) -> Optional[Path]:
     return cached if not cached.exists() else None
 
 
-def _in_scratch(cached: Any) -> bool:
-    """Whether a cached result's file lies in scratch (`file_io.scratch`)."""
+def _scratch_file(cached: Any) -> Optional[Path]:
+    """A cached result's file when it lies in scratch (`file_io.scratch`)."""
     from file_io.scratch import in_scratch
     from file_io.types import WithSidecar
     if isinstance(cached, WithSidecar):
         cached = cached.path
     if not isinstance(cached, Path):
         cached = getattr(cached, "filename", None)
-    return isinstance(cached, (Path, str)) and bool(cached) and in_scratch(cached)
+    if isinstance(cached, (Path, str)) and cached and in_scratch(cached):
+        return Path(cached)
+    return None
 
 
 def _witness_carrier(result: Any, bound: inspect.BoundArguments) -> Optional[Path]:
@@ -390,11 +392,15 @@ def make_cached_decorator(
                     f"longer on disk, treating as miss"
                 )
                 return key, call_hash, False, None
-            if not scratch and _in_scratch(cached):
+            working = _scratch_file(cached)
+            if working is not None and not scratch:
                 # A working copy, made while this call was interior to a
                 # subgraph. This caller's result has to outlive scratch.
                 debug_print(f"cache hit on a scratch copy: {key}, treating as miss")
                 return key, call_hash, False, None
+            if working is not None:
+                from file_io.scratch import used
+                used(working)
             if sidecar_witness:
                 gone = _witness_missing(func.__name__, cached, bound, call_hash)
                 if gone is not None:

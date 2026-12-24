@@ -302,8 +302,8 @@ def add_to_shopping_cart(object_type, object_id, pipeline_name):
 
 @app.route("/api/shopping_cart/<object_type>/<object_id>/<path:pipeline_name>", methods=["DELETE"])
 def remove_from_shopping_cart(object_type, object_id, pipeline_name):
-    """Remove an entry from the cart. Its products are no longer declared:
-    the next pass's orphan sweep deletes them (raw frames are never touched)."""
+    """Remove an entry from the cart: nothing builds it any more. What it
+    already made stays in the output folder."""
     from web_server.backend.announcer import announce
     from state.actor import state as state_handle
     cart = list(context.shopping_cart or [])
@@ -319,13 +319,6 @@ def remove_from_shopping_cart(object_type, object_id, pipeline_name):
     state_handle.drain_and_restart()
     announce("reload_data")
     return Response(status=204)
-
-
-@app.route("/api/shopping_cart/footprints")
-def get_cart_footprints():
-    """Bytes on disk per cart entry, keyed "type/id/pipeline", as the last
-    pass's orphan sweep measured them: what removing the entry frees."""
-    return context.get("cart_footprints") or {}
 
 
 def _cached_json(data, max_age=10):

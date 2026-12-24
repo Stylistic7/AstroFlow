@@ -36,12 +36,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-import ray
 
 from decisions.settings import ProcessingConfig
 from decorators import node
-from dependency_graph.classes import Graph
-from dependency_graph.tracing import IdentityRef, present_terminal, record
+from dependency_graph.tracing import subgraph
 from file_io.tiff_file_io import write_tiff_image
 from file_io.tiling import crop_source_region, feather_blend_to_bigtiff
 from file_io.types import Produced, TiffFilePath
@@ -332,31 +330,19 @@ def blend_panels(mosaic: Mosaic, config: ProcessingConfig, viewbox: Viewbox,
 # The user-facing helpers                                                     #
 # --------------------------------------------------------------------------- #
 
-@ray.remote(num_cpus=0.1)
-def _panel_stage(op_ref, mosaic, panel, viewbox, pad, scope_hashes, lead,
-                 source_merged, dry_run=False):
-    """One panel: crop its padded bbox out of the merged source, run `op` on
-    that tile, and hand the tile back. Returned as a dynamic subgraph with
-    `delete_intermediates=True`, so the CROP — a view of `source_merged` that
-    exists only because rc-astro needs a file path — is deleted when this
-    subgraph concludes, while the op's output (GPU minutes) escapes and
-    persists.
+@subgraph
+def _panel_stage(op_ref, mosaic, panel, viewbox, pad, scope_hashes, lead, source_merged):
+    """One panel: crop its padded bbox out of the merged source and run `op`
+    on that tile. The tile is the terminal; the crop, a view of
+    `source_merged` that exists only because rc-astro needs a file path, is
+    a working value.
 
     `op_ref` is `(module, name)` rather than the op wrapper itself: a wrapper
     in a Node's args would be hashed by its address-based repr, which the
     determinism guard rejects (and rightly — it would flap every process)."""
-    del dry_run
     import importlib
-    from dependency_graph.tracing import trace
-
     op = getattr(importlib.import_module(op_ref[0]), op_ref[1])
-
-    def _body():
-        crop = crop_panel(mosaic, panel, viewbox, pad, source_merged,
-                          scope_hashes)
-        return op(*lead, crop)
-
-    return Graph(trace(_body))
+    return op(*lead, crop_panel(mosaic, panel, viewbox, pad, source_merged, scope_hashes))
 
 
 def process_in_panels(op, *op_args, viewbox, blend=blend_panels) -> PanelMosaic:
@@ -382,14 +368,9 @@ def process_in_panels(op, *op_args, viewbox, blend=blend_panels) -> PanelMosaic:
             f"got {type(source).__name__}")
 
     manifest = dict(source.manifest)   # carry non-tiled panels forward unchanged
-    # Each panel becomes a two-node DYNAMIC SUBGRAPH — `crop_panel` then `op`,
-    # with `op` as the terminal — declared `delete_intermediates=True`. That is
-    # the canonical shape for this mechanism: a cheap op feeding an expensive
-    # one. The crop (a view of the merged raster, materialized only because
-    # rc-astro needs a file path) is deleted when its panel's subgraph
-    # concludes; the op's output — GPU minutes — escapes and persists, so
-    # incremental runs still cache-hit it. Before this, 24 panels x several
-    # stages left 235 GB of crops on disk forever.
+    # Each panel is a subgraph (`_panel_stage`): a cheap crop feeding an
+    # expensive op, the op's tile the terminal. Before this, 24 panels x
+    # several stages left 235 GB of crops on disk forever.
     op_ref = (op._function.__module__, op._function.__name__)
     # SCOPE (which panels invalidate which tiles) needs a canvas READABLE AT
     # TRACE TIME, and only a conservative overlap answer. A caller passing a
@@ -418,27 +399,12 @@ def process_in_panels(op, *op_args, viewbox, blend=blend_panels) -> PanelMosaic:
         panel = targets_by_id[pid]
         scope_hashes = tuple(sorted(
             source.manifest[j] for j in scope if j in source.manifest))
-        # Identities are pure `filename_fn` arithmetic — no node in THIS trace.
-        # The crop's stem is its call hash, which is exactly the content_hash
-        # its result will carry, so the op's identity is unchanged from when
-        # the crop handle sat here. A handle viewbox reduces to its stamped
-        # content_hash; the resolved Viewbox carries the same one.
-        crop_id = Path(crop_panel.filename_fn(
-            mosaic, panel, viewbox, pad, source.merged, scope_hashes)).stem
-        # The tile's new identity IS its op's output identity — folds op code,
-        # config (via the op's narrow), and the scoped source, drift-free.
-        tile_path = op.filename_fn(*lead, IdentityRef(crop_id))
-        handle = record(_panel_stage, op_ref, mosaic, panel, viewbox, pad,
-                        scope_hashes, lead, source.merged)
-        # Builder ≡ terminal: the handle presents the op's output — identity
-        # (so `blend`'s key and every downstream key are bit-identical to the
-        # pre-subgraph version), expected path (so the workflow UI's on-disk
-        # checks see the tile, not an opaque stub), and op name. The GPU ops
-        # carry no display=, so nothing UI-facing is stamped here.
-        present_terminal(handle, op, path=tile_path)
+        # The tile's identity is its op's output identity: it folds the op's
+        # code, config (via the op's narrow) and the scoped source.
+        handle = _panel_stage(op_ref, mosaic, panel, viewbox, pad, scope_hashes, lead, source.merged)
         handles.append(handle)
         panels.append(panel)
-        manifest[pid] = Path(tile_path).stem
+        manifest[pid] = handle.content_hash
     merged = blend(mosaic, config, viewbox, tuple(panels), *handles)
     return PanelMosaic(merged=merged, manifest=manifest, mosaic=mosaic)
 

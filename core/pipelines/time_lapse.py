@@ -157,10 +157,8 @@ def nights_window(mosaic, decisions, nights: list[datetime.date]) -> list[dateti
 
     Why windows: every night that adds a run to a stack re-integrates that
     stack and re-separates its stars at the native grid, and those are
-    products — about a gigabyte per run added, kept for as long as a trace
-    references them, and only the orphan sweep (`scripts/sweep_orphans.py`)
-    reclaims them. A trace references only its window, so a window at a
-    time, swept between windows, bounds the disk to one window's worth."""
+    products, about a gigabyte per run added. A trace references only its
+    window, so a window at a time bounds what one pass builds."""
     override = decisions.get(DecisionKey.time_lapse_nights(mosaic.stable_hash))
     if override is None:
         return nights
@@ -311,8 +309,7 @@ def keep_layers(root: str, night: str, caption: str, *layers) -> str:
     """The night's frame inputs — its SHO composite and the starless and
     stars layers, in `LAYERS` order, None where a filter is absent — copied
     to `<root>/layers/<night>/`, with the caption, the moment they exist.
-    They are products otherwise, and the orphan sweep reclaims them once
-    their window is done; kept here, `scripts/time_lapse_bake.py` can
+    Kept here, `scripts/time_lapse_bake.py` can
     re-bake every frame with another look in a minute each, without the
     pipeline. Returns the folder."""
     import shutil

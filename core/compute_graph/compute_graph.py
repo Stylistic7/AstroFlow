@@ -672,7 +672,7 @@ def _store_tap_snapshot(pipeline_fn, pipeline_name: str, entity, graph) -> None:
     # traced.
     #
     # This cart-item snapshot is the COMPLETE trace (every filename node) for
-    # the sweep, archive, discard and polygon readers. The display taps in it
+    # the archive, discard and polygon readers. The display taps in it
     # are ALSO filed per ROUTED entity by `_store_product_taps` below — a
     # mosaic's trace holds its stacks' `Master` taps, its targets' `Channel`
     # taps and its calibration stacks' masters, and each of those objects is
@@ -737,7 +737,7 @@ def _trace_and_snapshot(entity, cfg, pipeline_name: str, type_tag: str):
 
     The snapshot is persisted HERE, on every pass (not in the @node-cached
     build_main_processing_graph, a cache hit on an unchanged cart): the
-    Ray-free web server and the orphan sweep read it."""
+    Ray-free web server reads it."""
     from pipelines.registry import get_pipeline
     from products.product import object_class
     from dependency_graph.trace_paths import pipeline_source_version
@@ -753,34 +753,10 @@ def _trace_and_snapshot(entity, cfg, pipeline_name: str, type_tag: str):
 
 @ray.remote(num_cpus=0.1)
 def trace_cart_item(entity, cfg, pipeline_name: str, type_tag: str) -> tuple:
-    """The trace half of `run_pipeline`, run for every cart entry before the
-    orphan sweep: the sweep's live set is the entries' snapshots. The graph
+    """The trace half of `run_pipeline`, its snapshot stored. The graph
     goes to the entry's `run_pipeline` in a 1-tuple: a bare Graph result
     would be expanded by the runtime as a sub-graph here."""
     return (_trace_and_snapshot(entity, cfg, pipeline_name, type_tag)[1],)
-
-
-@ray.remote(num_cpus=0.1, resources={"diskcache": 0.001})
-def sweep_orphans() -> None:
-    """Delete every output the cart does not declare (`cache.orphan_sweep`):
-    after every cart entry is traced and before any pipeline starts, so the
-    tree is still while it walks and every stale product is gone before the
-    pass writes a new one. Head-pinned: the output volume is local there.
-    The pipelines wait on this node, so it never fails the pass: a cart item
-    that does not trace, or a walk that raises, skips the sweep and is
-    logged. Per-entry footprints go to the context for the cart's removal
-    note."""
-    from cache import orphan_sweep
-
-    try:
-        report = orphan_sweep.sweep(context, delete=True)
-    except Exception as e:
-        log.warning("orphan sweep skipped; the pass runs without it", error=f"{type(e).__name__}: {e}")
-        return
-    context.cart_footprints = report["footprints"]
-    log.info("orphans swept", deleted=report["deleted"], gb=round(report["reclaimable_bytes"] / 1e9, 2),
-             live=report["live_count"],
-             scope_gc_leak_gb=round(sum(b[1] for b in report["scope_gc_leaks"].values()) / 1e9, 2))
 
 
 @ray.remote(num_cpus=0.1)
@@ -1066,8 +1042,7 @@ def build_main_processing_graph(
     from pipelines.registry import registered_pipelines
     registered = registered_pipelines()
     graph = Graph({})
-    traces, pipeline_tasks = [], []
-    sweep = Node(sweep_orphans)
+    pipeline_tasks = []
     for entry in shopping_cart:
         # Cart entries: `(type, id, pipeline_name)`. Each entry is traced
         # (`trace_cart_item`, its snapshot stored), then becomes a
@@ -1087,19 +1062,12 @@ def build_main_processing_graph(
         cfg = config_for(type, entity, id)
         trace = (trace_cart_item, entity, cfg, pipeline_name, type)
         graph[trace] = set()
-        traces.append(trace)
         task = Node(run_pipeline, entity, cfg, pipeline_name, type, (type, id) in stars)
-        task._dep_positions = [5]                                       # the trace is its last arg; the sweep is ordering only
-        graph[task] = [trace, sweep]
+        task._dep_positions = [5]                                       # the trace is its last arg
+        graph[task] = [trace]
         pipeline_tasks.append(task)
 
-    # Traced, swept, then run: every pipeline waits for its own trace and for
-    # the sweep, and the sweep waits for every trace, so it walks a tree that
-    # nothing writes, before the pass writes anything. This gating cost nine
-    # idle minutes behind the slowest trace on 2026-11-06, when a trace took
-    # minutes; since c239f0d9 (2026-12-10) a trace takes seconds.
-    graph[sweep] = set(traces)                                          # ordering only
-    graph[main_processing_graph_done] = [*pipeline_tasks, sweep]      # one terminal, cart empty or not
+    graph[main_processing_graph_done] = pipeline_tasks                # one terminal, cart empty or not
     return graph
 
 

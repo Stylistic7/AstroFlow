@@ -22,7 +22,6 @@ quality master, so showing whatever frames exist is fine.
 """
 from pathlib import Path
 
-import ray
 
 from astroflow.pipeline import pipeline
 from decorators import node
@@ -32,7 +31,7 @@ from mosaics.final_storage import store_mosaic_color_channel_subframe
 from mosaics.merging.oss import merge_images_subframe
 from mosaics.placement.astroflow import place_image
 from mosaics.viewbox_measured import compute_viewbox_measured
-from dependency_graph.tracing import IdentityRef, present_terminal, record
+from dependency_graph.tracing import subgraph
 from mosaics.types import Mosaic
 from stacks.compute_graph import get_stack_subframe_image
 from stacks.composite_stack import Stack
@@ -131,47 +130,18 @@ def for_mosaic(mosaic, config):
         if not entries:
             continue
 
-        # The `{N x place_image -> merge_images_subframe}` scope, SAME SHAPE
-        # as every other pipeline's merge (`merge_scope`): the placements are
-        # ephemeral views whose only consumer is the merge, and the runtime's
-        # terminal-cache-hit check skips the whole subgraph when the merge is
-        # already on disk. Before this wrapper the placements were direct
-        # graph nodes — nothing could skip them, so every boot re-derived all
-        # ~458 of them (~15 min) just to hand each merge a cache hit.
-        placed_refs = [
-            IdentityRef(Path(place_image.filename_fn(
-                mosaic, target, filter, viewbox, config, channel)).stem)
-            for target, channel in entries
-        ]
-        merge_path = merge_images_subframe.filename_fn(
-            mosaic, filter, *placed_refs)
-        handle = record(
-            subframe_scope, mosaic, filter, viewbox, config,
-            tuple(target for target, _ in entries),
-            *[channel for _, channel in entries])
-        merged = present_terminal(
-            handle, merge_images_subframe, path=merge_path)
+        merged = subframe_scope(mosaic, filter, viewbox, config,
+                                tuple(target for target, _ in entries),
+                                *[channel for _, channel in entries])
         out[filter] = store_mosaic_color_channel_subframe(mosaic, filter, merged)
 
     return out
 
 
-@ray.remote(num_cpus=0.1)
-def subframe_scope(mosaic, filter, viewbox, config, targets, *channels,
-                   dry_run=False):
-    """One filter's `{N x place_image -> merge_images_subframe}` as a dynamic
-    subgraph — the Subframe twin of `mosaics.merging.oss.merge_scope`, and
-    presented the same way (builder = terminal, the merge). `targets` is a
-    tuple aligned with `*channels` (the representative subframes)."""
-    del dry_run
-    from dependency_graph.classes import Graph
-    from dependency_graph.tracing import trace
-
-    def _body():
-        placed = [
-            place_image(mosaic, target, filter, viewbox, config, channel)
-            for target, channel in zip(targets, channels)
-        ]
-        return merge_images_subframe(mosaic, filter, *placed)
-
-    return Graph(trace(_body))
+@subgraph
+def subframe_scope(mosaic, filter, viewbox, config, targets, *channels):
+    """One filter's preview mosaic: each panel's representative subframe
+    placed, then merged. The Subframe twin of `mosaics.merging.oss.merge_scope`."""
+    placed = [place_image(mosaic, target, filter, viewbox, config, channel)
+              for target, channel in zip(targets, channels)]
+    return merge_images_subframe(mosaic, filter, *placed)

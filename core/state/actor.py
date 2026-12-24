@@ -157,10 +157,10 @@ class StateActor:
         from dependency_graph.workflow_graph_adapter import store_node_status
         graph.node_status_fn = store_node_status
 
-        # Scratch holds only the interiors of scopes still being built, and
-        # any of them can be made again: every run starts with it empty.
-        from file_io.scratch import wipe
-        wipe()
+        # Scratch holds working images, any of which can be made again:
+        # every run starts by deleting the ones no run has used for a while.
+        from file_io.scratch import trim
+        trim()
 
         try:
             run_graph(
@@ -214,9 +214,8 @@ class StateActor:
                 print(f"### publishing shared masters failed: {e!r}")
         # No completion-time cleanup: display-product N-1s are deleted
         # deterministically at node completion (`version_log.supersede`),
-        # ephemerals by the in-run GC, foreign debris by the janitor, and
-        # everything the cart does not declare by the orphan sweep at the
-        # start of every pass (`compute_graph.sweep_orphans`).
+        # ephemerals by the in-run GC, foreign debris by the janitor. Nothing
+        # else in the output folder is ever deleted for the user.
         return state, [Action(type="announce", message="reload_data")]
 
     # TODO: Complete this. The goal is to iterate over the graph's dry run result,

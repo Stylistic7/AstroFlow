@@ -27,13 +27,12 @@ import math
 from pathlib import Path
 
 import numpy as np
-import ray
 from beartype import beartype
 
 from allsky.coadd import coadd_canvas, psf_sigma_cells
 from cache.content_hashed import ContentHashed
 from decorators import node
-from dependency_graph.tracing import IdentityRef, present_terminal, record
+from dependency_graph.tracing import subgraph
 from file_io.tiff_file_io import write_tiff_image
 from file_io.types import Produced, TiffFilePath
 from hashing import hash_list
@@ -230,88 +229,56 @@ def _split(targets, rest, groups: int):
     return [rest[i * n:(i + 1) * n] for i in range(groups)]
 
 
-@ray.remote(num_cpus=0.1)
-def coadd_scope(mosaic, filter, viewbox, config, targets, *rest, dry_run=False):
-    """One filter's `{N× place_image → proper_coadd_images}`; `rest` is the
-    N starless layers then their N `PsfWidth`s. See `oss.merge_scope`."""
-    del dry_run
-    from dependency_graph.classes import Graph
-    from dependency_graph.tracing import trace
+def _coadded(mosaic, filter, viewbox, config, targets, rest):
     layers, widths = _split(targets, rest, 2)
-
-    def _body():
-        placed = [place_image(mosaic, t, filter, viewbox, config, c) for t, c in zip(targets, layers)]
-        return proper_coadd_images(mosaic, filter, viewbox, *placed, *widths)
-    return Graph(trace(_body))
+    placed = [place_image(mosaic, t, filter, viewbox, config, c) for t, c in zip(targets, layers)]
+    return proper_coadd_images(mosaic, filter, viewbox, *placed, *widths)
 
 
-@ray.remote(num_cpus=0.1)
-def coadd_polish_scope(mosaic, filter, viewbox, config, targets, *rest, dry_run=False):
+@subgraph
+def coadd_scope(mosaic, filter, viewbox, config, targets, *rest):
+    """One filter's starless mosaic: each panel placed, then the proper
+    coadd. `rest` is the N starless layers then their N `PsfWidth`s."""
+    return _coadded(mosaic, filter, viewbox, config, targets, rest)
+
+
+@subgraph
+def coadd_polish_scope(mosaic, filter, viewbox, config, targets, *rest):
     """`coadd_scope` with the global background polish appended; the polish
-    is the terminal the caller presents."""
-    del dry_run
-    from dependency_graph.classes import Graph
-    from dependency_graph.tracing import trace
-    layers, widths = _split(targets, rest, 2)
-
-    def _body():
-        placed = [place_image(mosaic, t, filter, viewbox, config, c) for t, c in zip(targets, layers)]
-        return polish_background(mosaic, filter, proper_coadd_images(mosaic, filter, viewbox, *placed, *widths))
-    return Graph(trace(_body))
+    is the terminal."""
+    return polish_background(mosaic, filter, _coadded(mosaic, filter, viewbox, config, targets, rest))
 
 
-@ray.remote(num_cpus=0.1)
-def coadd_stars_scope(mosaic, filter, viewbox, config, targets, *rest, dry_run=False):
-    """The stars layer: the starless layers placed as the starless scope
+@subgraph
+def coadd_stars_scope(mosaic, filter, viewbox, config, targets, *rest):
+    """The stars layer: the starless layers placed as the starless subgraph
     places them (the same calls, so the same files) for the footprints, the
     stars layers placed without erosion, coadded with no level solve.
     `rest` is N starless layers, N stars layers, N `PsfWidth`s."""
-    del dry_run
-    from dependency_graph.classes import Graph
-    from dependency_graph.tracing import trace
     starless, stars, widths = _split(targets, rest, 3)
     star_config = dataclasses.replace(config, edge_erosion_px=0)
-
-    def _body():
-        placed_starless = [place_image(mosaic, t, filter, viewbox, config, c) for t, c in zip(targets, starless)]
-        placed_stars = [place_image(mosaic, t, filter, viewbox, star_config, c) for t, c in zip(targets, stars)]
-        return proper_coadd_stars(mosaic, filter, viewbox, *placed_starless, *placed_stars, *widths)
-    return Graph(trace(_body))
+    placed_starless = [place_image(mosaic, t, filter, viewbox, config, c) for t, c in zip(targets, starless)]
+    placed_stars = [place_image(mosaic, t, filter, viewbox, star_config, c) for t, c in zip(targets, stars)]
+    return proper_coadd_stars(mosaic, filter, viewbox, *placed_starless, *placed_stars, *widths)
 
 
 # ── the recipe a pipeline hands register(merge=...) ──────────────────────
 
-def _placed_ref(mosaic, target, filter, viewbox, config, layer) -> IdentityRef:
-    return IdentityRef(Path(place_image.filename_fn(mosaic, target, filter, viewbox, config, layer)).stem)
-
-
 class ProperCoadd:
     """The merge recipe (see `pipelines.framework.merged_channels`): no
-    deconvolution before the coadd, each channel's PSF measured, the scopes
-    above recorded with the same path arithmetic they run."""
+    deconvolution before the coadd, each channel's PSF measured."""
     bxt = False
 
     def starless(self, mosaic, filter, viewbox, config, entries, polish):
         targets = tuple(t for t, _, _, _ in entries)
         layers = [s for _, _, s, _ in entries]
         widths = [channel_psf(c) for _, c, _, _ in entries]
-        placed = [_placed_ref(mosaic, t, filter, viewbox, config, s) for t, _, s, _ in entries]
-        merge_path = proper_coadd_images.filename_fn(mosaic, filter, viewbox, *placed, *widths)
-        if polish:
-            polish_path = polish_background.filename_fn(mosaic, filter, IdentityRef(Path(merge_path).stem))
-            handle = record(coadd_polish_scope, mosaic, filter, viewbox, config, targets, *layers, *widths)
-            return present_terminal(handle, polish_background, path=polish_path)
-        handle = record(coadd_scope, mosaic, filter, viewbox, config, targets, *layers, *widths)
-        return present_terminal(handle, proper_coadd_images, path=merge_path)
+        scope = coadd_polish_scope if polish else coadd_scope
+        return scope(mosaic, filter, viewbox, config, targets, *layers, *widths)
 
     def stars(self, mosaic, filter, viewbox, config, entries):
-        star_config = dataclasses.replace(config, edge_erosion_px=0)
         targets = tuple(t for t, _, _, _ in entries)
         starless = [s for _, _, s, _ in entries]
         stars = [s for _, _, _, s in entries]
         widths = [channel_psf(c) for _, c, _, _ in entries]
-        placed = [_placed_ref(mosaic, t, filter, viewbox, config, s) for t, _, s, _ in entries]
-        placed_stars = [_placed_ref(mosaic, t, filter, viewbox, star_config, s) for t, _, _, s in entries]
-        stars_path = proper_coadd_stars.filename_fn(mosaic, filter, viewbox, *placed, *placed_stars, *widths)
-        handle = record(coadd_stars_scope, mosaic, filter, viewbox, config, targets, *starless, *stars, *widths)
-        return present_terminal(handle, proper_coadd_stars, path=stars_path)
+        return coadd_stars_scope(mosaic, filter, viewbox, config, targets, *starless, *stars, *widths)

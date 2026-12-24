@@ -684,8 +684,7 @@ def _add_to_shopping_cart(
 def _remove_from_shopping_cart(
     state: State, action: Action
 ) -> tuple[State, list[Action]]:
-    """Remove an item from the cart: its products are no longer declared, and
-    the next pass's orphan sweep deletes them."""
+    """Remove an item from the cart: nothing builds it any more."""
     cart = list(context.shopping_cart or [])
     if tuple(action["item"]) in cart:
         cart.remove(tuple(action["item"]))

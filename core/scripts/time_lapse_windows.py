@@ -1,17 +1,16 @@
 """Drive a mosaic's time-lapse (`pipelines/time_lapse.py`) through windows of nights.
 
-    uv run python -m scripts.time_lapse_windows <mosaic_id> [--nights 15] [--no-sweep]
+    uv run python -m scripts.time_lapse_windows <mosaic_id> [--nights 15]
 
 With the app UP and the mosaic in the cart under the time-lapse pipeline: set
 the `time_lapse_nights` decision to the next window of nights (the app drains
 and restarts its pass), wait until the pass is idle and every night of the
-window has its PNG in the TimeLapse folder, sweep the orphans the window no
-longer references (`scripts.sweep_orphans --delete`, which is what bounds the
-disk to one window's intermediates), and go on to the next window. A window
+window has its PNG in the TimeLapse folder, and go on to the next window.
+Each window's intermediates stay in the output folder. A window
 whose frames do not all appear is reported and left behind — the boot log says
 why — and the run goes on; re-running the driver later retries only the missing.
 
-Side effects live here, in a CLI, the way the sweep's do: the pipeline itself
+Side effects live here, in a CLI: the pipeline itself
 stays a pure function of the config, and a trace cannot watch a folder or
 rewrite settings mid-pass.
 """
@@ -20,13 +19,9 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
-import subprocess
-import sys
 import time
 import urllib.request
 from pathlib import Path
-
-from scripts.sweep_orphans import nodes_in_flight
 
 API = "http://localhost:8000"
 PIPELINE = "Siril + GraXpert + OSS Time-lapse"
@@ -106,29 +101,20 @@ def pass_idle() -> bool:
 
 
 def wait_for(window: list[datetime.date], folder: Path, poll_s: int = 60) -> bool:
-    """True once every night's PNG is there AND nothing has been in flight
-    for three polls — the sweep that follows must not run under a working
-    node (`scripts.sweep_orphans.nodes_in_flight`); False when the pass went
-    idle without them."""
-    idle_polls = quiet_polls = 0
+    """True once every night's PNG is there; False when the pass went idle
+    without them."""
+    idle_polls = 0
     while True:
         have = [n for n in window if (folder / f"{n}.png").exists()]
-        busy = nodes_in_flight()
-        quiet_polls = quiet_polls + 1 if busy == 0 else 0
-        if len(have) == len(window) and quiet_polls >= 3:
+        if len(have) == len(window):
             return True
         idle_polls = idle_polls + 1 if pass_idle() else 0
         if idle_polls >= 3:      # idle for three polls with frames missing: it failed
             print(f"  idle, but {len(window) - len(have)} frames missing: "
                   f"{[str(n) for n in window if n not in have]}")
             return False
-        print(f"  {time.strftime('%H:%M')}  {len(have)}/{len(window)} frames, {busy} in flight", flush=True)
+        print(f"  {time.strftime('%H:%M')}  {len(have)}/{len(window)} frames", flush=True)
         time.sleep(poll_s)
-
-
-def sweep() -> None:
-    subprocess.run([sys.executable, "-m", "scripts.sweep_orphans", "--delete"], check=True,
-                   cwd="/Users/nobody/Projects/AstroFlow/core")
 
 
 def main() -> None:
@@ -136,7 +122,6 @@ def main() -> None:
     parser.add_argument("mosaic_id")
     parser.add_argument("--nights", type=int, default=15, help="at most this many nights per window")
     parser.add_argument("--runs", type=int, default=70, help="at most this many runs added per window")
-    parser.add_argument("--no-sweep", action="store_true", help="never sweep between windows")
     parser.add_argument("--folder", default="/Volumes/AstroProcessed/TimeLapse",
                         help="where the pipeline keeps the frames (beside the products root)")
     args = parser.parse_args()
@@ -161,9 +146,6 @@ def main() -> None:
             print(f"window {window[0]}..{window[-1]}: frames missing (see the boot log); going on", flush=True)
         else:
             print(f"window {window[0]}..{window[-1]}: done", flush=True)
-        if not args.no_sweep:
-            print("sweeping orphans", flush=True)
-            sweep()
     print("all windows built; the video is", folder / "time_lapse.mp4")
 
 
