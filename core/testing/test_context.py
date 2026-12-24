@@ -12,6 +12,7 @@ from decisions.settings import Settings, ClusteringSettings, DevelopmentSettings
 class TestContext:
     input_dir_obj: Any
     output_dir_obj: Any
+    scratch_dir_obj: Any
 
 
 def make_test_context() -> tuple[
@@ -28,6 +29,8 @@ def make_test_context() -> tuple[
 
     output_dir_obj = tempfile.TemporaryDirectory()
     context.output_dir = Path(output_dir_obj.name)
+    scratch_dir_obj = tempfile.TemporaryDirectory()
+    context.scratch_dir = Path(scratch_dir_obj.name)
 
     context.settings = Settings(
         clustering_settings=ClusteringSettings(
@@ -47,4 +50,4 @@ def make_test_context() -> tuple[
         ),
     )
 
-    return TestContext(input_dir_obj, output_dir_obj)
+    return TestContext(input_dir_obj, output_dir_obj, scratch_dir_obj)

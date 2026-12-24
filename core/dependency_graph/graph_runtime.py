@@ -64,7 +64,42 @@ def _is_ephemeral(node: Node) -> bool:
     return bool(getattr(task, "_ephemeral", False))
 
 
-def _terminal_cache_hit(graph: Graph) -> "tuple[bool, Any]":
+def _is_deliverable(node: Node) -> bool:
+    """Whether `node` is something the user is shown: a `display=` or
+    `final=True` op, or a builder presenting one (`present_terminal`)."""
+    task = getattr(node, "task", None)
+    return bool(getattr(task, "_final", False) or getattr(task, "_display", None)
+                or getattr(node, "_final", False) or getattr(node, "_display", None))
+
+
+def scope_terminal(graph) -> "Node | None":
+    """The terminal of a SCOPE, or None when `graph` is not one.
+
+    A scope is a subgraph that exists to make one image: it ends in a single
+    image-producing node, and every node before it is a cached op or a
+    builder presenting a scope of its own, none of them shown to the user.
+    Its interior is then nothing but working values, so the executor writes
+    them to scratch (`file_io.scratch`) and skips the whole scope while its
+    terminal is on disk.
+
+    A graph that ends in a completion sentinel (a pipeline's), or holds a
+    plain remote task (which may write context) or a deliverable, is not a
+    scope: all of it is dispatched, and all of it writes to the output
+    folder."""
+    depended = {d for deps in graph.values() for d in deps}
+    terminals = [n for n in graph if n not in depended]
+    if len(terminals) != 1 or not hasattr(getattr(terminals[0], "task", None), "filename_fn"):
+        return None
+    for n in {*graph, *depended}:
+        if n is terminals[0]:
+            continue
+        cached_op = hasattr(getattr(n, "task", None), "cached_value")
+        if _is_deliverable(n) or not (cached_op or hasattr(n, "_presents_path")):
+            return None
+    return terminals[0]
+
+
+def _terminal_cache_hit(graph: Graph, scratch: bool = False) -> "tuple[bool, Any]":
     """`(hit, value)` for a subgraph's single terminal — a read-only cache
     probe that never executes anything.
 
@@ -75,6 +110,9 @@ def _terminal_cache_hit(graph: Graph) -> "tuple[bool, Any]":
     `_maybe_use_content_hash`, and a handle is stamped at trace time with
     exactly the `content_hash` its result will have (the
     `content_hash := producer.call_hash` convention).
+
+    `scratch`: the terminal is itself interior to an enclosing scope, so a
+    copy of it in scratch counts.
 
     Never raises: a failed probe just means "expand the subgraph", which is
     always correct and only slower.
@@ -95,7 +133,7 @@ def _terminal_cache_hit(graph: Graph) -> "tuple[bool, Any]":
         if positions is not None:
             deps = deps[: len(positions)]
         args = reconstruct_call_args(list(terminal.args), deps, positions)
-        return cached_value(*args)
+        return cached_value(*args, scratch=scratch)
     except Exception:
         return (False, None)
 
@@ -121,6 +159,8 @@ class GraphRuntime:
 
         self.parent = parent
         self.parent_node = parent_node
+        # This subgraph's terminal when it is a scope (`scope_terminal`).
+        self._scope_terminal: Node | None = scope_terminal(canonical) if parent is not None else None
 
         # The dependency graph: node -> list of dependency nodes
         self._graph: dict[Node, list[Node]] = defaultdict(list)
@@ -222,6 +262,21 @@ class GraphRuntime:
         except Exception:
             return {}
 
+    def writes_to_scratch(self, node: Node) -> bool:
+        """Whether `node`'s image is a working value: interior to a scope
+        here or anywhere above. Such a node is dispatched to write to
+        scratch (`file_io.scratch`) and is deleted when its scope concludes.
+
+        A scope's terminal is as exposed as the scope itself: in a pipeline's
+        graph it is a product, inside another scope it is that scope's
+        interior. Everything in the top-level graph and in a graph that is
+        not a scope writes to the output folder, as does any deliverable."""
+        if self.parent is None or _is_deliverable(node):
+            return False
+        if self._scope_terminal is not None and node != self._scope_terminal:
+            return True
+        return self.parent.writes_to_scratch(self.parent_node)
+
     def _touch(self) -> None:
         rt = self
         while rt is not None:
@@ -300,8 +355,15 @@ class GraphRuntime:
             # every one of them just to hand the terminal a cache hit and
             # reclaim them again. Skipping hands the consumer the terminal's
             # cached value and never dispatches anything.
-            if any(_is_ephemeral(n) for n in result):
-                hit, value = _terminal_cache_hit(result)
+            #
+            # A SCOPE is skipped the same way, ephemeral nodes or not: its
+            # interior lives in scratch, which may have been emptied, and
+            # nothing reads it once the terminal exists.
+            canonical = canonicalize_graph(result)
+            is_scope = scope_terminal(canonical) is not None
+            if is_scope or any(_is_ephemeral(n) for n in result):
+                hit, value = _terminal_cache_hit(
+                    result, scratch=is_scope and self.writes_to_scratch(node))
                 if hit:
                     self._mark_done(node, value, logs, succeeded=True)
                     return
@@ -422,8 +484,10 @@ class GraphRuntime:
         # Opportunistically compute the output filename for the workflow UI.
         if hasattr(node.task, "filename_fn"):
             try:
+                from file_io.scratch import writing
                 args = self.make_fn_args(node)
-                self.filenames[node] = node.task.filename_fn(*args)
+                with writing(self.writes_to_scratch(node)):
+                    self.filenames[node] = node.task.filename_fn(*args)
             except (AttributeError, KeyError, TypeError):
                 pass
 
@@ -512,13 +576,21 @@ class GraphRuntime:
         from cache.reclaim import reclaim_artifact
         from dependency_graph.dependency_graph import _terminals
 
+        from file_io.scratch import in_scratch
+
         keep = set(_terminals(self._graph))
         deleted = 0
         for node in self._graph:
-            if node in keep or not _is_ephemeral(node):
+            if node in keep:
                 continue
             result = self.results.get(node)
             if result is None:
+                continue
+            # A scope's interior, written to scratch, is a working value
+            # whatever its op declared: nothing reads it again.
+            landed = _landed_path(result)
+            working = landed is not None and in_scratch(landed)
+            if not (_is_ephemeral(node) or working):
                 continue
             try:
                 reclaim_artifact(node, result, self.make_fn_args(node))
@@ -527,7 +599,7 @@ class GraphRuntime:
                 print(f"### ephemeral reclaim failed (non-fatal) for "
                       f"{node.name}: {type(e).__name__}: {e}")
         if deleted:
-            print(f"### reclaimed {deleted} ephemeral output(s) from a "
+            print(f"### reclaimed {deleted} working output(s) from a "
                   f"concluded graph")
 
     def is_active(self) -> bool:

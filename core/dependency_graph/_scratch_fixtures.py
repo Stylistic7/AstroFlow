@@ -1,0 +1,128 @@
+"""Real `@node` ops and scope builders for `test_scratch_interiors`, in a
+normal module so cloudpickle ships them as it ships a pipeline's.
+
+    _sc_source ─▶ _sc_middle ─▶ _sc_terminal        one scope
+    └───── interior: scratch ─────┘ └─ output ─┘
+
+None of the ops says anything about where it writes or how long its file
+lives: the executor decides that from where the node sits."""
+from pathlib import Path
+
+import numpy as np
+import ray
+from astropy.io import fits as pyfits
+
+from context import context
+from decorators import node
+from dependency_graph.classes import Graph
+from dependency_graph.tracing import IdentityRef, present_terminal, record, trace
+from file_io.types import FitsFilePath, Produced
+
+EXEC_LOG_NAME = "_sc_execs.log"
+FAIL_FLAG = "_sc_fail_terminal"
+
+
+def _note(op_name: str) -> None:
+    with open(Path(context.output_dir) / EXEC_LOG_NAME, "a") as f:
+        f.write(op_name + "\n")
+
+
+def _must_fail() -> bool:
+    return (Path(context.output_dir) / FAIL_FLAG).exists()
+
+
+def executions(out_dir, op_name: str) -> int:
+    log = Path(out_dir) / EXEC_LOG_NAME
+    return log.read_text().split().count(op_name) if log.exists() else 0
+
+
+def _write(path, seed) -> None:
+    data = (np.arange(32 * 32, dtype=np.float32).reshape(32, 32) + float(seed)) / 1000.0
+    hdu = pyfits.PrimaryHDU(data=data)
+    hdu.header["EXPOSURE"] = 1.0
+    hdu.writeto(str(path), overwrite=True)
+
+
+@node()
+def _sc_source(seed: int, *, out: FitsFilePath) -> Produced:
+    _note("_sc_source")
+    _write(out, seed)
+    return Produced(out)
+
+
+@node()
+def _sc_middle(config: str, source, *, out: FitsFilePath) -> Produced:
+    _note("_sc_middle")
+    assert Path(source.filename).exists()
+    _write(out, len(source.content_hash))
+    return Produced(out)
+
+
+@node(max_retries=0)
+def _sc_terminal(config: str, middle, *, out: FitsFilePath) -> Produced:
+    _note("_sc_terminal")
+    if _must_fail():
+        raise RuntimeError("asked to fail")
+    assert Path(middle.filename).exists()
+    _write(out, len(middle.content_hash))
+    return Produced(out)
+
+
+@node()
+def _sc_outer(config: str, inner, *, out: FitsFilePath) -> Produced:
+    _note("_sc_outer")
+    assert Path(inner.filename).exists()
+    _write(out, len(inner.content_hash))
+    return Produced(out)
+
+
+@ray.remote(num_cpus=0.1)
+def _sc_done(*results) -> None:
+    return None
+
+
+def _chain(seed, config):
+    return _sc_terminal(config, _sc_middle(config, _sc_source(seed)))
+
+
+@ray.remote(num_cpus=0.1)
+def build_scope(seed, config, dry_run=False):
+    """source → middle → terminal."""
+    del dry_run
+    return Graph(trace(lambda: _chain(seed, config)))
+
+
+@ray.remote(num_cpus=0.1)
+def build_nested(seed, config, dry_run=False):
+    """{scope} → outer: the inner scope's terminal is the outer's interior."""
+    del dry_run
+
+    def _body():
+        source = Path(_sc_source.filename_fn(seed)).stem
+        middle = Path(_sc_middle.filename_fn(config, IdentityRef(source))).stem
+        handle = record(build_scope, seed, config)
+        present_terminal(handle, _sc_terminal, path=_sc_terminal.filename_fn(config, IdentityRef(middle)))
+        return _sc_outer(config, handle)
+
+    return Graph(trace(_body))
+
+
+@ray.remote(num_cpus=0.1)
+def build_plain(seed, config, dry_run=False):
+    """The same chain ending in a completion sentinel, as a pipeline's graph
+    does: not a scope, every image is a product."""
+    del dry_run
+
+    def _body():
+        return record(_sc_done, _chain(seed, config))
+
+    return Graph(trace(_body))
+
+
+def top(builder, seed, config) -> Graph:
+    return Graph({(builder, seed, config): []})
+
+
+def exposed_source(seed) -> Graph:
+    """`_sc_source` in a top-level graph: a product."""
+    return Graph(trace(lambda: _sc_source(seed)))

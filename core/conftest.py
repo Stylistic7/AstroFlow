@@ -250,6 +250,7 @@ def test_context(init_ray):
     # Teardown code
     test_context.input_dir_obj.cleanup()
     test_context.output_dir_obj.cleanup()
+    test_context.scratch_dir_obj.cleanup()
 
 
 @dataclass
@@ -286,6 +287,7 @@ def identified_testdata(init_ray, tmp_path_factory):
     context.mosaics = {}
     context.input_dirs = [input_dir]
     context.output_dir = output_dir
+    context.scratch_dir = tmp_path_factory.mktemp("testdata_scratch")
     context.settings = Settings(
         clustering_settings=ClusteringSettings(
             min_frames_in_stack=3,
@@ -422,6 +424,7 @@ def orion_mosaic_snapshot(init_ray):
     print(f"[orion_snapshot TEARDOWN pid={os.getpid()} t={time.time():.1f}]", flush=True)
     ctx.input_dir_obj.cleanup()
     ctx.output_dir_obj.cleanup()
+    ctx.scratch_dir_obj.cleanup()
     print(f"[orion_snapshot CLEANED pid={os.getpid()} t={time.time():.1f}]", flush=True)
 
 

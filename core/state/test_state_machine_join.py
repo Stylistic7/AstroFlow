@@ -60,8 +60,9 @@ def stub_node_settings(monkeypatch):
     return written
 
 
-FOLDERS = {"input_dirs": ["/Volumes/Raw"], "output_dir": "/Volumes/Out", "shared_dirs": []}
+FOLDERS = {"input_dirs": ["/Volumes/Raw"], "scratch_dir": "/Volumes/Scratch", "output_dir": "/Volumes/Out", "shared_dirs": []}
 _FINE = {"input_dirs": [{"path": "/Volumes/Raw", "ok": True, "problem": "", "free_gb": 1.0}],
+         "scratch_dir": {"path": "/Volumes/Scratch", "ok": True, "problem": "", "free_gb": 1.0},
          "output_dir": {"path": "/Volumes/Out", "ok": True, "problem": "", "free_gb": 1.0}, "shared_dirs": []}
 
 

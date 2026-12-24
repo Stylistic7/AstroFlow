@@ -1,13 +1,16 @@
 """Where AstroFlow reads raw frames from and writes everything it makes.
 
 The folders are the user's choice, kept in the durable store
-(`context.input_dirs`, `context.output_dir`). Until both are set nothing is
-scanned or built (`state/actor.py`). Changing them re-runs the graph: a new
-input folder is scanned, and a new output folder is rebuilt from scratch,
-because every product is filed under the output folder.
+(`context.input_dirs`, `context.scratch_dir`, `context.output_dir`). Until
+all three are set nothing is scanned or built (`state/actor.py`). Changing
+them re-runs the graph: a new input folder is scanned, and a new output
+folder is rebuilt, because every product is filed under the output folder.
+The scratch folder holds working files that can be deleted at any time
+(`file_io/scratch.py`).
 """
 import subprocess
 import sys
+from itertools import combinations
 from pathlib import Path
 
 from flask import Blueprint, abort, jsonify, request
@@ -18,9 +21,10 @@ storage_bp = Blueprint("storage", __name__)
 
 
 def _current() -> dict:
-    output = context.output_dir
+    scratch, output = context.scratch_dir, context.output_dir
     return {
         "input_dirs": [str(d) for d in (context.input_dirs or [])],
+        "scratch_dir": str(scratch) if scratch else None,
         "output_dir": str(output) if output else None,
         "shared_dirs": [str(d) for d in (context.shared_dirs or [])],
     }
@@ -45,30 +49,33 @@ def put_storage():
     from state.actor import state
 
     body = request.get_json(force=True)
-    inputs = [_folder(d, "Input folder") for d in body.get("input_dirs") or []]
+    inputs = [_folder(d, "Raw data folder") for d in body.get("input_dirs") or []]
     if not inputs:
-        abort(400, description="Add at least one input folder")
-    if len(set(inputs)) != len(inputs):
-        abort(400, description="The same input folder is listed twice")
+        abort(400, description="Add at least one raw data folder")
+    scratch = _folder(body.get("scratch_dir"), "Scratch folder")
     output = _folder(body.get("output_dir"), "Output folder")
-    for d in inputs:
-        if output == d or output.is_relative_to(d) or d.is_relative_to(output):
-            abort(400, description=f"The output folder can't be inside an input folder, or contain one ({d})")
     # Shared master folders: a group's synced folder of calibrated masters
-    # (`metadata.shared_masters`, `stacks.publish_shared`). Kept apart from
-    # the raw and output folders — a shared folder inside a raw folder would
-    # be scanned as raw data, and one inside the output folder swept.
+    # (`metadata.shared_masters`, `stacks.publish_shared`).
     shared = [_folder(d, "Shared master folder") for d in body.get("shared_dirs") or []]
-    if len(set(shared)) != len(shared):
-        abort(400, description="The same shared master folder is listed twice")
-    for s in shared:
-        for d in (*inputs, output):
-            if s == d or s.is_relative_to(d) or d.is_relative_to(s):
-                abort(400, description=f"A shared master folder can't be inside a raw data or output folder, or contain one ({s})")
+    # Every folder stands apart from every other. Each is treated in its own
+    # way: raw folders are scanned and never written, scratch is emptied,
+    # the output folder is swept of what no graph makes any more, a shared
+    # folder is synced with other people. One inside another would get both
+    # treatments.
+    named = [*(("raw data folder", d) for d in inputs), ("scratch folder", scratch),
+             ("output folder", output), *(("shared master folder", d) for d in shared)]
+    for (what_a, a), (what_b, b) in combinations(named, 2):
+        if a == b:
+            abort(400, description=f"{a} is given twice, as a {what_a} and as a {what_b}. Each folder has one use")
+        if a.is_relative_to(b) or b.is_relative_to(a):
+            inner, outer = ((what_a, a), (what_b, b)) if a.is_relative_to(b) else ((what_b, b), (what_a, a))
+            abort(400, description=f"The {inner[0]} {inner[1]} is inside the {outer[0]} {outer[1]}. "
+                                   "No folder may be inside another")
 
-    changed = (inputs != list(context.input_dirs or []) or output != context.output_dir
-               or shared != list(context.shared_dirs or []))
+    changed = (inputs != list(context.input_dirs or []) or scratch != context.scratch_dir
+               or output != context.output_dir or shared != list(context.shared_dirs or []))
     context.input_dirs = inputs
+    context.scratch_dir = scratch
     context.output_dir = output
     context.shared_dirs = shared
     if changed:

@@ -153,11 +153,12 @@ def check_folder(path: str, *, write: bool = False, must_hold_files: bool = True
 
 def folders_here(folders: dict) -> dict:
     """The head's chosen folders as this node sees them: `folders` is the
-    Folders page's `{"input_dirs", "output_dir", "shared_dirs"}`; the result
+    Folders page's `{"input_dirs", "scratch_dir", "output_dir", "shared_dirs"}`; the result
     has the same keys with a `check_folder` result per folder."""
-    output = folders.get("output_dir")
+    scratch, output = folders.get("scratch_dir"), folders.get("output_dir")
     return {
         "input_dirs": [check_folder(d) for d in folders.get("input_dirs") or []],
+        "scratch_dir": check_folder(scratch, write=True, must_hold_files=False) if scratch else None,
         "output_dir": check_folder(output, write=True, must_hold_files=False) if output else None,
         "shared_dirs": [check_folder(d, must_hold_files=False) for d in folders.get("shared_dirs") or []],
     }
@@ -165,7 +166,7 @@ def folders_here(folders: dict) -> dict:
 
 def folder_problems(seen: dict) -> list[str]:
     """One sentence per folder that is not usable in a `folders_here` result."""
-    checks = [*seen["input_dirs"], *([seen["output_dir"]] if seen["output_dir"] else []), *seen["shared_dirs"]]
+    checks = [*seen["input_dirs"], *(c for c in (seen["scratch_dir"], seen["output_dir"]) if c), *seen["shared_dirs"]]
     return [f"{c['path']}: {c['problem']}" for c in checks if not c["ok"]]
 
 

@@ -52,6 +52,7 @@ const freeText = (gb) => (gb == null ? '' : gb >= 1000 ? `${(gb / 1000).toFixed(
 function FolderRows({ seen }) {
   const rows = [
     ...(seen.input_dirs || []).map((c, i) => ({ label: `Raw data folder ${i + 1}`, ...c })),
+    ...(seen.scratch_dir ? [{ label: 'Scratch folder', ...seen.scratch_dir }] : []),
     ...(seen.output_dir ? [{ label: 'Output folder', ...seen.output_dir }] : []),
     ...(seen.shared_dirs || []).map((c, i) => ({ label: `Shared master folder ${i + 1}`, ...c })),
   ];
@@ -153,10 +154,14 @@ function ClusterFolders({ enabled, version }) {
   );
 }
 
+// The three kinds of folder nothing runs without.
+const complete = (s) => Boolean(s.input_dirs.length && s.scratch_dir && s.output_dir);
+
 export default function StoragePanel() {
   const [saved, setSaved] = useState(null);
   const [checked, setChecked] = useState(0);
   const [inputs, setInputs] = useState([]);
+  const [scratch, setScratch] = useState('');
   const [output, setOutput] = useState('');
   const [shared, setShared] = useState([]);
   const [error, setError] = useState(null);
@@ -166,6 +171,7 @@ export default function StoragePanel() {
   const load = (s) => {
     setSaved(s);
     setInputs(s.input_dirs.length ? s.input_dirs : ['']);
+    setScratch(s.scratch_dir || '');
     setOutput(s.output_dir || '');
     setShared(s.shared_dirs || []);
   };
@@ -179,6 +185,7 @@ export default function StoragePanel() {
 
   const wanted = {
     input_dirs: inputs.map((d) => d.trim()).filter(Boolean),
+    scratch_dir: scratch.trim(),
     output_dir: output.trim(),
     shared_dirs: shared.map((d) => d.trim()).filter(Boolean),
   };
@@ -208,11 +215,13 @@ export default function StoragePanel() {
     <PanelPage title={TITLE} intro={
       'AstroFlow reads your raw frames from the raw data folders, including every folder inside them, '
       + 'and never changes them. Everything it makes (calibrated frames, stacks, mosaics, previews) '
-      + 'goes into the output folder. A shared master folder is how a group pools calibrated masters: '
-      + 'masters you share are copied in, and everyone else\'s are read from it.'}>
-      {!saved.output_dir && (
+      + 'goes into the output folder. Working files that are only needed while something is being built '
+      + 'go into the scratch folder, which can be emptied at any time. A shared master folder is how a group pools calibrated masters: '
+      + 'masters you share are copied in, and everyone else\'s are read from it. '
+      + 'No folder may be inside another.'}>
+      {!complete(saved) && (
         <Alert severity="info">
-          Choose your folders to start. Nothing is scanned until both are set.
+          Choose your folders to start. Nothing is scanned until a raw data folder, a scratch folder and an output folder are set.
         </Alert>
       )}
       <PanelSection title="Raw data folders" meta={`${wanted.input_dirs.length} folder${wanted.input_dirs.length === 1 ? '' : 's'}`}
@@ -225,6 +234,11 @@ export default function StoragePanel() {
           ))}
           <Box><Button onClick={() => setInputs([...inputs, ''])}>Add raw data folder</Button></Box>
         </Stack>
+      </PanelSection>
+      <PanelSection title="Scratch folder"
+        subtitle="Working files that are deleted as each step finishes. A fast local disk is best; anything left here can be deleted.">
+        <FolderField id="scratch-dir" label="Scratch folder" value={scratch} onChange={setScratch}
+          prompt="Choose where AstroFlow keeps its working files" />
       </PanelSection>
       <PanelSection title="Output folder"
         subtitle="Needs plenty of free space: a mosaic's intermediates can run to hundreds of gigabytes.">
@@ -251,13 +265,13 @@ export default function StoragePanel() {
       {error && <Alert severity="error">{error}</Alert>}
       {status && !dirty && <Alert severity="success">{status}</Alert>}
       <Box sx={{ display: 'flex', gap: 1 }}>
-        <Button variant="contained" disabled={!dirty || saving || !wanted.output_dir || !wanted.input_dirs.length}
+        <Button variant="contained" disabled={!dirty || saving || !complete(wanted)}
           onClick={save}>
           {saving ? 'Saving…' : 'Save folders'}
         </Button>
         <Button disabled={!dirty || saving} onClick={() => { load(saved); setError(null); }}>Revert</Button>
       </Box>
-      <ClusterFolders enabled={Boolean(saved.output_dir && saved.input_dirs.length)} version={checked} />
+      <ClusterFolders enabled={complete(saved)} version={checked} />
     </PanelPage>
   );
 }
@@ -269,7 +283,7 @@ export function RequireFolders({ children }) {
   useEffect(() => {
     fetch('/api/storage').then((r) => (r.ok ? r.json() : null))
       .then((s) => {
-        if (s && (!s.output_dir || !s.input_dirs.length)) navigate('/folders', { replace: true });
+        if (s && !complete(s)) navigate('/folders', { replace: true });
       }).catch(() => {});
   }, [navigate]);
   return children;

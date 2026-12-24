@@ -114,9 +114,13 @@ def _submit_node(
             opts["memory"] = memory
         task = node.task.options(**opts)
 
+    # An interior node of a scope writes its image to scratch. Only a cached
+    # op takes the flag: a builder makes no image.
+    where = ({"scratch": True}
+             if hasattr(node.task, "cached_value") and rt.writes_to_scratch(node) else {})
     # TODO: This is hacky. Make it more explicit.
     try:
-        result = task.remote(*fn_args, dry_run=dry_run)
+        result = task.remote(*fn_args, dry_run=dry_run, **where)
     except:
         result = task.remote(*fn_args)
 
@@ -192,7 +196,10 @@ def _call_key(rt, node) -> "tuple | None":
     if key_of is None:
         return None
     try:
-        return key_of(*rt.make_fn_args(node))
+        # Where the image goes is part of what a dispatch is: a call running
+        # into scratch cannot stand in for the same call owed to the output
+        # folder.
+        return (*key_of(*rt.make_fn_args(node)), rt.writes_to_scratch(node))
     except Exception:
         return None
 
@@ -223,7 +230,8 @@ def _complete_if_cached(rt, node) -> bool:
     if probe is None:
         return False
     try:
-        hit, value = probe(*rt.make_fn_args(node), log_hit=True)
+        hit, value = probe(*rt.make_fn_args(node), log_hit=True,
+                           scratch=rt.writes_to_scratch(node))
     except Exception:
         return False
     if not hit:

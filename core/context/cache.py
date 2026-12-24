@@ -170,6 +170,7 @@ _DURABLE_STR_KEYS = frozenset(
         "calibration_stacks",
         "settings",
         "input_dirs",
+        "scratch_dir",
         "output_dir",
         "shared_dirs",
         "astrometry_index_dir",

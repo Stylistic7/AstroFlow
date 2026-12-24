@@ -80,6 +80,17 @@ def _cached_path_missing(cached: Any) -> Optional[Path]:
     return cached if not cached.exists() else None
 
 
+def _in_scratch(cached: Any) -> bool:
+    """Whether a cached result's file lies in scratch (`file_io.scratch`)."""
+    from file_io.scratch import in_scratch
+    from file_io.types import WithSidecar
+    if isinstance(cached, WithSidecar):
+        cached = cached.path
+    if not isinstance(cached, Path):
+        cached = getattr(cached, "filename", None)
+    return isinstance(cached, (Path, str)) and bool(cached) and in_scratch(cached)
+
+
 def _witness_carrier(result: Any, bound: inspect.BoundArguments) -> Optional[Path]:
     """The file a witness belongs to: the result's own when it carries one
     (`plate_solve_image(image)` returns `image`), else the first argument's
@@ -350,7 +361,7 @@ def make_cached_decorator(
         and carries its producer's call hash (see the stamp below)."""
         func = _beartype(func)
 
-        def _key_and_lookup(bound):
+        def _key_and_lookup(bound, scratch: bool = False):
             call_hash = canonical_call_hash(*bound.args, **bound.kwargs)
             key = (func.__name__, call_hash)
             start_time = time.time()
@@ -378,6 +389,11 @@ def make_cached_decorator(
                     f"cache hit on stale entry: {key} -> {missing} no "
                     f"longer on disk, treating as miss"
                 )
+                return key, call_hash, False, None
+            if not scratch and _in_scratch(cached):
+                # A working copy, made while this call was interior to a
+                # subgraph. This caller's result has to outlive scratch.
+                debug_print(f"cache hit on a scratch copy: {key}, treating as miss")
                 return key, call_hash, False, None
             if sidecar_witness:
                 gone = _witness_missing(func.__name__, cached, bound, call_hash)
@@ -416,12 +432,15 @@ def make_cached_decorator(
             *args,
             injected_context: Optional[dict] = None,
             dry_run: bool = False,
+            scratch: bool = False,
             **kwargs,
         ):
+            """`scratch`: the executor runs this call as an interior node of
+            a subgraph, so its image is written to scratch (`file_io.scratch`)."""
             if debug:
                 assert _is_head_node()
             bound = _bind_args(func, args, kwargs, injected_context)
-            key, call_hash, valid, cached_result = _key_and_lookup(bound)
+            key, call_hash, valid, cached_result = _key_and_lookup(bound, scratch)
             if valid:
                 if not dry_run:  # dry-run tracing isn't real work — don't log it
                     _log_node_exec(func.__name__, call_hash, "hit",
@@ -434,7 +453,9 @@ def make_cached_decorator(
             if TRACE_TASKS:
                 print(f">>> {func.__name__} (cache miss, running)")
             start_time = time.time()
-            result = func(*bound.args, **bound.kwargs)
+            from file_io.scratch import writing
+            with writing(scratch):
+                result = func(*bound.args, **bound.kwargs)
             elapsed_time = time.time() - start_time
             size_mb = objsize.get_deep_size(result) / 1024.0 / 1024.0
             _log_node_exec(func.__name__, call_hash, "miss",
@@ -612,7 +633,7 @@ def make_cached_decorator(
         wrapper.call_key = call_key
 
         def cached_value(*args, injected_context=None,
-                         log_hit: bool = False, **kwargs):
+                         log_hit: bool = False, scratch: bool = False, **kwargs):
             """(hit, value): a read-only probe of this call's cache entry —
             never executes the body. `hit` follows the same validity rules as
             a real lookup (including the stale-on-disk check), so a builder
@@ -624,9 +645,12 @@ def make_cached_decorator(
             SUBSTITUTE for a dispatch (the driver's short-circuit), so the
             telemetry stream stays complete and stays owned by this module.
             Plain probes (subgraph skip, delta builders) leave it off: they
-            inform a decision rather than replace a dispatch."""
+            inform a decision rather than replace a dispatch.
+
+            `scratch=True` asks as an interior node of a subgraph would: a
+            copy in scratch is as good as one in the output folder."""
             bound = _bind_args(func, args, kwargs, injected_context)
-            _, call_hash, valid, cached = _key_and_lookup(bound)
+            _, call_hash, valid, cached = _key_and_lookup(bound, scratch)
             if valid and log_hit:
                 _log_node_exec(func.__name__, call_hash, "hit", result=cached)
             return (valid, cached if valid else None)

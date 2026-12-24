@@ -63,7 +63,7 @@ def post_report():
 
 def _probe_folders(settings: dict) -> list[dict]:
     from cluster_probe import folders_here, on_every_node
-    if not settings["output_dir"] or not settings["input_dirs"]:
+    if not (settings["input_dirs"] and settings["scratch_dir"] and settings["output_dir"]):
         return []
     # A folder check is a few directory listings, each bounded on the node;
     # the drawer polls this, so a quiet node costs seconds, not minutes.
@@ -136,13 +136,13 @@ def summarize(settings: dict, folder_nodes: list[dict], reports: list[dict],
         return f" on {_name(node)}" if several else ""
 
     folders: list[tuple[str, str]] = []
-    if not settings["output_dir"] or not settings["input_dirs"]:
-        folders.append(("blocker", "Choose a raw data folder and an output folder: nothing is scanned until both are set"))
+    if not (settings["input_dirs"] and settings["scratch_dir"] and settings["output_dir"]):
+        folders.append(("blocker", "Choose a raw data folder, a scratch folder and an output folder: nothing is scanned until all three are set"))
     for n in folder_nodes:
         if n.get("error"):
             folders.append(("warning", f"{_name(n)} did not answer the folder check: {n['error']}"))
             continue
-        for check in [*n["input_dirs"], *([n["output_dir"]] if n.get("output_dir") else []), *n["shared_dirs"]]:
+        for check in [*n["input_dirs"], *(c for c in (n.get("scratch_dir"), n.get("output_dir")) if c), *n["shared_dirs"]]:
             if not check["ok"]:
                 folders.append(("blocker", f"{check['path']}{where(n)}: {check['problem']}"))
     for r in reports:

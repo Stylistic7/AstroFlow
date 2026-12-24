@@ -174,7 +174,8 @@ def fully_resolve(filename_fn: FilenameFn, op_name: str):
         path_str = os.fspath(filename)
         if os.path.isabs(path_str):
             return filename
-        return filename.resolve_at(output_dir / op_name)
+        from file_io.scratch import root_for
+        return filename.resolve_at(root_for(output_dir) / op_name)
 
     return inner
 
@@ -239,8 +240,9 @@ def makes_image_wrap(
       2. a `display=` op's tile pyramid is built — as the payload itself for a
          TIFF, as a `_tiles.tiff` sibling otherwise; a float TIFF is stored
          snapped to its own noise either way (`file_io.quantise`), unless
-         `quantise` is off: a working file deleted with its graph is not
-         worth the second write;
+         `quantise` is off or the file goes to scratch (`file_io.scratch`):
+         a working file deleted with its graph is not worth the second
+         write, and keeps its full precision for the nodes that read it;
       3. the final path's sidecar takes the body's `sections`, plus the canvas
          the image is drawn on (`mosaics.canvas_stamp`) — merged under the
          sidecar lock, and before the payload lands, so a published file's
@@ -255,6 +257,7 @@ def makes_image_wrap(
 
     @wraps(func)
     def wrapped(*args, **kwargs):
+        from file_io.scratch import writing_to_scratch
         from file_io.sidecar import sidecar_path_for
         final = filename_fn(*args, **kwargs)
         final.parent.mkdir(parents=True, exist_ok=True)
@@ -274,7 +277,7 @@ def makes_image_wrap(
             _publish(out, final, result, canonical_call_hash(*args, **kwargs),
                      image_type, args, kwargs, makes_tiff,
                      stamp=_pipeline_stamp_for(func.__name__, params, args, kwargs),
-                     quantise=quantise)
+                     quantise=quantise and not writing_to_scratch())
         finally:
             for f in litter:
                 f.unlink(missing_ok=True)

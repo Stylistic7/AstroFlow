@@ -62,8 +62,8 @@ def test_an_output_folder_this_machine_cannot_write_is_a_problem(tmp_path):
 
 
 def test_no_output_folder_chosen_yet_is_simply_absent(tmp_path):
-    seen = cp.folders_here({"input_dirs": [], "output_dir": None, "shared_dirs": []})
-    assert seen == {"input_dirs": [], "output_dir": None, "shared_dirs": []}
+    seen = cp.folders_here({"input_dirs": [], "scratch_dir": None, "output_dir": None, "shared_dirs": []})
+    assert seen == {"input_dirs": [], "scratch_dir": None, "output_dir": None, "shared_dirs": []}
     assert cp.folder_problems(seen) == []
 
 

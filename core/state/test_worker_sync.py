@@ -25,7 +25,7 @@ class _Response:
 
 def test_head_folders_reads_the_storage_endpoint(monkeypatch):
     seen = []
-    folders = {"input_dirs": ["/Volumes/Raw"], "output_dir": "/Volumes/Out", "shared_dirs": []}
+    folders = {"input_dirs": ["/Volumes/Raw"], "scratch_dir": "/Volumes/Scratch", "output_dir": "/Volumes/Out", "shared_dirs": []}
     monkeypatch.setattr(ws.urllib.request, "urlopen",
                         lambda url, timeout: (seen.append(url), _Response(json.dumps(folders).encode()))[1])
     assert ws.head_folders("10.0.0.53") == folders
@@ -40,7 +40,7 @@ def test_refusal_report_names_the_machine_and_what_it_saw(monkeypatch):
     import state.ray_control as rc
     monkeypatch.setattr(rc, "get_ip", lambda: "192.168.50.3")
     seen = {"input_dirs": [{"path": "/Volumes/Raw", "ok": False, "problem": "Not found", "free_gb": None}],
-            "output_dir": None, "shared_dirs": []}
+            "scratch_dir": None, "output_dir": None, "shared_dirs": []}
     report = ws.refusal_report("folders", ["/Volumes/Raw: Not found"], folders=seen)
     assert report["host"] == "mbp" and report["ip"] == "192.168.50.3"
     assert report["reason"] == "folders" and report["problems"] == ["/Volumes/Raw: Not found"]
