@@ -156,9 +156,16 @@ def _make_interpolator(
 # to ~2 concurrent Ray tasks. `all_world2pix` is GIL-bound single-core anyway, so
 # the pool only parallelizes the interp step — capping to 4 cuts the peak ~7x for
 # little wall-time cost, and lets Ray run many more place_image TASKS at once
-# (real cross-process parallelism for the single-core transform). Lives in
-# _project_in_tiles, not place_image's source, so no cache invalidation.
+# (real cross-process parallelism for the single-core transform).
 _PROJECTION_THREADS = 4
+
+# How tiles are projected, as a term of `place_image`'s key. An astropy WCS is
+# not safe to share between threads: while the pool shared one, every
+# placement carried hundreds to thousands of isolated mis-sampled pixels (up to
+# 9 px off), different on every run (found 2026-12-24 comparing two runs of
+# one call). Each thread now works on a copy of its own, and this term re-made
+# every placement made before.
+PROJECTION = "wcs-per-thread"
 
 
 def _project_in_tiles(
@@ -180,10 +187,12 @@ def _project_in_tiles(
     pixels are byte-for-byte the full-canvas result — only the destination
     slice is shifted into the smaller buffer.
 
-    `interp` and `wcs` stay in this worker's Python heap; per-tile work runs on
-    a thread pool sharing both references. The interpolation call is numpy-heavy
-    and releases the GIL, so threads get real parallelism without copying."""
+    `interp` stays in this worker's Python heap, shared by the per-tile thread
+    pool: the interpolation call is numpy-heavy and releases the GIL, so
+    threads get real parallelism without copying. The WCS is NOT shared (see
+    `PROJECTION`): a tile borrows one of as many copies as there are threads."""
     from concurrent.futures import ThreadPoolExecutor
+    from queue import SimpleQueue
 
     ty0, ty1, tx0, tx1 = tile_range or (
         0, _num_tiles(viewbox.num_pixels_y), 0, _num_tiles(viewbox.num_pixels_x),
@@ -197,14 +206,20 @@ def _project_in_tiles(
     # tile would throw that away.
     footprint_px = _prepared_footprint_px(wcs, viewbox) if skip_empty else None
 
+    copies: SimpleQueue = SimpleQueue()
+    for _ in range(_PROJECTION_THREADS):
+        copies.put(wcs.deepcopy())
+
+    def project(tile):
+        own = copies.get()
+        try:
+            return place_tile(viewbox, tile[0], tile[1], own, interp, skip_empty, footprint_px)
+        finally:
+            copies.put(own)
+
     tiles = list(product(range(ty0, ty1), range(tx0, tx1)))
     with ThreadPoolExecutor(max_workers=_PROJECTION_THREADS) as ex:
-        for tile_y, tile_x, tile_data in ex.map(
-            lambda tx: place_tile(
-                viewbox, tx[0], tx[1], wcs, interp, skip_empty, footprint_px,
-            ),
-            tiles,
-        ):
+        for tile_y, tile_x, tile_data in ex.map(project, tiles):
             if tile_data is None:
                 continue
             ly = (tile_y - ty0) * _TILE_SIZE
@@ -390,12 +405,13 @@ def _erode_edges(image: np.ndarray, px: int, tile: int = _EROSION_TILE) -> np.nd
 
 def _place_image_narrow(args, kwargs):
     """Cache-key hook: project `config` to its only dependency here,
-    `edge_erosion_px`, in its arg slot. `config` is a literal that sits
-    BEFORE the trailing `image_metadata` data-dependency (the graph
-    appends dep results last), so it's the second-to-last positional."""
+    `edge_erosion_px`, in its arg slot, beside how tiles are projected
+    (`PROJECTION`). `config` is a literal that sits BEFORE the trailing
+    `image_metadata` data-dependency (the graph appends dep results last),
+    so it's the second-to-last positional."""
     mosaic, target, filter, viewbox, config, image_metadata = args
     return (mosaic, target, filter, viewbox,
-            config.edge_erosion_px, image_metadata), kwargs
+            config.edge_erosion_px, PROJECTION, image_metadata), kwargs
 
 
 # ephemeral: a multi-GB reprojection whose ONLY consumer is the merge that

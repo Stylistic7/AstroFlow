@@ -124,3 +124,34 @@ def test_footprint_entirely_off_canvas_returns_none():
     far_wcs = _make_tan_wcs(280.0, 0.0, 10.0, nx, ny)
     vb = _make_viewbox_for_wcs(far_wcs, nx, ny)
     assert _footprint_tile_bbox(wcs, vb, (ny, nx)) is None
+
+
+def test_no_two_threads_project_through_one_wcs(monkeypatch):
+    """An astropy WCS is not safe to share between threads: every tile is
+    projected through a copy nobody else is using at that moment."""
+    import threading
+    import time
+    import mosaics.placement.astroflow as placement
+
+    wcs, interp, vb, _shape = _setup(pad_tiles=2)
+    in_use, shared, seen, lock = set(), [], set(), threading.Lock()
+    real = placement.place_tile
+
+    def watched(viewbox, tile_y, tile_x, tile_wcs, *rest):
+        with lock:
+            if id(tile_wcs) in in_use:
+                shared.append((tile_y, tile_x))
+            in_use.add(id(tile_wcs))
+            seen.add(id(tile_wcs))
+        time.sleep(0.002)   # long enough for the pool to overlap tiles
+        try:
+            return real(viewbox, tile_y, tile_x, tile_wcs, *rest)
+        finally:
+            with lock:
+                in_use.discard(id(tile_wcs))
+
+    monkeypatch.setattr(placement, "place_tile", watched)
+    first, _, _ = _project_in_tiles(vb, interp, wcs)
+    assert not shared and id(wcs) not in seen and len(seen) > 1
+    again, _, _ = _project_in_tiles(vb, interp, wcs)
+    assert np.array_equal(first, again) and first.any()
