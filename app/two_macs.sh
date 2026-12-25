@@ -1,0 +1,123 @@
+#!/bin/bash
+# Two Macs that have nothing in common but a sharing folder build one mosaic.
+#
+#   app/two_macs.sh
+#
+# The installer is built from HEAD and installed on two clones of the tart VM
+# astroflow-clean (app/release.sh), each wiped of AstroFlow's stores first, so
+# each is a new install with a cluster id of its own. Ana's Mac gets six
+# lights of one panel of the suite's Orion mosaic with darks, bias and flats;
+# Ben's gets the other panel. Neither Mac has PixInsight, Siril or RC Astro:
+# the pipeline is app/two_macs_pipeline.py, put on both Macs as a user's own
+# pipeline would be, with ASTROFLOW_MOCK_TOOLS passing the star tools through;
+# stacking, solving, flux calibration, placing and merging are real.
+#
+# Each Mac has its own copy of the sharing folder, on this machine, and a loop
+# here copies whatever is new in one to the other every few seconds: a
+# file-syncing service that knows nothing of AstroFlow. app/two_macs_check.py
+# drives both installs over their APIs and says what it found.
+#
+# Needs the app on this machine stopped (two VMs take 64 GB), the fixtures in
+# core/testdata, and what app/release.sh needs. About an hour.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd -P)
+sha=$(git -C "$repo" rev-parse HEAD)
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/pyproject.toml")
+tart=~/Applications/tart.app/Contents/MacOS/tart
+index_src=${ASTROMETRY_INDEX:-/Volumes/AstroProcessed/astrometry-net}
+gaia_src=${GAIA_CATALOG:-/Volumes/AstroProcessed/Catalogs/GaiaXP/gaia_xp}
+key=(-i "$HOME/.ssh/astroflow_vm" -o BatchMode=yes -o LogLevel=ERROR -o ServerAliveInterval=30
+     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
+tmp=$(cd "$(mktemp -d "${TWO_MACS_TMP:-${TMPDIR:-/tmp}}/two-macs.XXXXXX")" && pwd -P)
+wt=$tmp/tree
+syncpid=
+cleanup() {
+    [ -z "$syncpid" ] || kill "$syncpid" 2>/dev/null || true
+    for vm in astroflow-ana astroflow-ben; do
+        "$tart" stop $vm >/dev/null 2>&1 || true
+        "$tart" delete $vm >/dev/null 2>&1 || true
+    done
+    git -C "$repo" worktree remove --force "$wt" 2>/dev/null || true
+    [ -n "${TWO_MACS_KEEP:-}" ] && echo "kept: $tmp" || rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+if [ -n "${TWO_MACS_DMG:-}" ]; then   # an installer of HEAD built earlier
+    dmg=$TWO_MACS_DMG
+    GIT_LFS_SKIP_SMUDGE=1 git -C "$repo" worktree add --detach -q "$wt" HEAD
+else
+    echo "==> build"
+    GIT_LFS_SKIP_SMUDGE=1 git -C "$repo" worktree add --detach -q "$wt" HEAD
+    (cd "$wt" && nice -n 15 bash app/build_app.sh)
+    dmg=$wt/app/dist/AstroFlow-$version.dmg
+fi
+
+echo "==> frames"
+for who in ana:1 ben:2; do
+    mkdir -p "$tmp/${who%:*}/raw" "$tmp/${who%:*}-sharing"
+    (cd "$repo/core" && ASTROFLOW_MOCK_CACHE=$tmp/stores PYTHONPATH=. uv run python -c "
+from mosaics.orion_mosaic import add_lendable_pane
+add_lendable_pane(${who#*:}, '$tmp/${who%:*}/raw')" >/dev/null)
+    cp "$repo/app/two_macs_pipeline.py" "$tmp/${who%:*}/"
+    cp -c "$dmg" "$tmp/${who%:*}/AstroFlow.dmg"
+done
+while IFS=$'\t' read -r hash size path url; do   # the reference data, as release.sh stages it
+    case $hash in \#*|'') continue;; esac
+    case $path in
+        astrometry-index/*) src=$index_src/${path#astrometry-index/};;
+        gaia_xp/*) src=$gaia_src/${path#gaia_xp/};;
+    esac
+    mkdir -p "$tmp/ana/refdata/${path%/*}" && cp -c "$src" "$tmp/ana/refdata/$path"
+done < "$wt/core/refdata/manifest.txt"
+cp -cR "$tmp/ana/refdata" "$tmp/ben/refdata"
+
+echo "==> two Macs"
+urls=()
+for who in ana ben; do
+    "$tart" delete astroflow-$who >/dev/null 2>&1 || true
+    "$tart" clone astroflow-clean astroflow-$who
+    "$tart" run --no-graphics --dir="share:$tmp/$who" --dir="sharing:$tmp/$who-sharing" astroflow-$who >/dev/null 2>&1 &
+    ip=$("$tart" ip astroflow-$who --wait 300)
+    h=admin@$ip
+    until ssh "${key[@]}" -o ConnectTimeout=5 "$h" true 2>/dev/null; do sleep 5; done
+    # A new install: no stores, no library, no cart, and so a cluster id of its own.
+    ssh "${key[@]}" "$h" "set -e; quit() { pkill -f '[A]stroFlow.app' || true; sleep 3; }
+until pgrep -xq Dock; do sleep 2; done
+quit; rm -rf /Applications/AstroFlow.app \"\$HOME/Pictures/AstroFlow\" \"\$HOME/Library/Application Support/AstroFlow\" \"\$HOME/two-macs\"
+sudo scutil --set ComputerName $who-mac; sudo scutil --set LocalHostName $who-mac
+hdiutil attach -nobrowse -quiet '/Volumes/My Shared Files/share/AstroFlow.dmg'
+ditto /Volumes/AstroFlow/AstroFlow.app /Applications/AstroFlow.app; hdiutil detach -quiet /Volumes/AstroFlow
+d=\"\$HOME/Library/Application Support/AstroFlow\"; mkdir -p \"\$d\" \"\$HOME\"/two-macs/{scratch,output,private}
+cp -R '/Volumes/My Shared Files/share/refdata' \"\$d/refdata\"
+cp -R '/Volumes/My Shared Files/share/raw' \"\$HOME/two-macs/raw\"
+rm -rf \"\$HOME/AstroFlow/pipelines\"; mkdir -p \"\$HOME/AstroFlow/pipelines\"
+cp '/Volumes/My Shared Files/share/two_macs_pipeline.py' \"\$HOME/AstroFlow/pipelines/\"
+quit; printf head > \"\$d/role\"; launchctl setenv ASTROFLOW_MOCK_TOOLS 1; open -a /Applications/AstroFlow.app"
+    urls+=("http://$ip:8000")
+done
+
+# The file-syncing service: every few seconds, whatever one copy of the
+# folder has that the other lacks, or has newer.
+( while :; do
+    rsync -a --update "$tmp/ana-sharing/" "$tmp/ben-sharing/" 2>/dev/null || true
+    rsync -a --update "$tmp/ben-sharing/" "$tmp/ana-sharing/" 2>/dev/null || true
+    sleep 5
+  done ) &
+syncpid=$!
+
+echo "==> one mosaic"
+rc=0
+/usr/bin/python3 "$repo/app/two_macs_check.py" "$sha" "${urls[@]}" "$tmp/ana-sharing" "$tmp/ben-sharing" | tee "$tmp/check.out" || rc=1
+logs=${TWO_MACS_LOGS:-$repo/app/dist/two-macs-logs}
+mkdir -p "$logs"
+for i in 0 1; do
+    who=$([ $i = 0 ] && echo ana || echo ben)
+    scp -q "${key[@]}" "admin@$(echo "${urls[$i]}" | sed "s,http://,,; s,:8000,,"):Library/Logs/AstroFlow/AstroFlow.log" "$logs/$who.log" 2>/dev/null || true
+done
+[ $rc = 0 ] || { echo "FAIL: see $logs"; exit 1; }
+# What Ana took from the folder against what she made herself, from her own log.
+took=$(grep -ac '^.*### shared: took ' "$logs/ana.log" || true)
+made=$(grep -a '### node_exec' "$logs/ana.log" | grep -a 'outcome=miss' | grep -ac 'op=merge_images_oss\|op=place_image' || true)
+echo "Ana took $took files from the folder; placing and merging steps she ran herself: $made"
+[ "$made" = 0 ] || { echo "FAIL: Ana re-made part of the mosaic Ben had finished"; exit 1; }
+echo "Two Macs, one sharing folder, one mosaic ($sha)."

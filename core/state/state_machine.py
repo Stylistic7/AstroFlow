@@ -223,6 +223,9 @@ def _populate_context(
         decision_overrides=existing_overrides,
         development_settings=DevelopmentSettings(
             # skip_preview_graph=True,
+            # A test install with none of the user's tools (app/two_macs.sh):
+            # the star tools and GraXpert pass their input through.
+            mock_pixinsight="ASTROFLOW_MOCK_TOOLS" in os.environ,
         ),
         preview_settings=PreviewSettings(
             subframe_thumbnail_width=1200,
