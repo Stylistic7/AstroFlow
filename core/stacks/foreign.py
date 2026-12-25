@@ -1,7 +1,7 @@
 """Foreign stacks: another user's master, admitted as a Stack with no
 subframes here.
 
-A master found in a shared master folder (`metadata.shared_masters`) becomes
+A master of somebody else in the output folder (`metadata.shared_masters`) becomes
 a `ForeignStack`: every attribute a Target or a mosaic reads (filter,
 exposure, integration, dates, sensor, centre, scale, rotation, footprint)
 comes from the master's own header and sidecar, and its `contents` are
@@ -35,8 +35,8 @@ steps key on, so this instance keys every later step of the panel as the
 publisher does. Any other master is named by its own hash and the pipeline
 label. `stable_hash` is the master's `STBLHASH` — its oldest subframe,
 stamped by the AstroFlow that stacked it — so a foreign master of the very
-subframes a local stack holds (the user's own published copy coming back;
-a remote-observatory dataset two members both bought) collides with the local
+subframes a local stack holds (a remote-observatory dataset two members
+both bought) collides with the local
 stack's key and the local one wins (`combine_dicts`, local last). Two
 foreign masters of one stable hash (a re-push whose predecessor the sync tool
 has not yet deleted) keep the admitted one, then the smaller call hash.
@@ -73,7 +73,6 @@ SHARED_SECTION = "shared"
 class ForeignStack(Stack):
     """A Stack whose master was made elsewhere; `contents` is empty."""
     master_path: str = ""
-    shared_dir: str = ""          # the shared master folder it was found in
     pipeline_stamp: str = ""      # the master's PIPEHASH; "" = stacked outside AstroFlow
     pipeline_name: str = ""       # the pipeline the publisher named; "" = not said
     # The stamp matches a master this instance built with that pipeline (True),
@@ -87,14 +86,14 @@ class ForeignStack(Stack):
     raw_identity: str = ""
 
     @classmethod
-    def from_master(cls, meta: ImageMetadata, *, same_pipeline: bool | None, shared_dir: str) -> "ForeignStack":
+    def from_master(cls, meta: ImageMetadata, *, same_pipeline: bool | None) -> "ForeignStack":
         from file_io.sidecar import get_section
         from hashing.pipeline_stamp import stamp_of
         from stacks.master_identity import declared, stack_attributes
         h = meta.header
         shared = get_section(meta.filename, SHARED_SECTION) or {}
         own = dict(
-            state=frozendict(), contents=RunsDict(), master_path=str(meta.filename), shared_dir=shared_dir,
+            state=frozendict(), contents=RunsDict(), master_path=str(meta.filename),
             pipeline_stamp=stamp_of(h) or "", pipeline_name=str(shared.get("pipeline") or ""),
             same_pipeline=same_pipeline,
             observer=(str(shared.get("observer") or h.get("OBSERVER") or "").strip() or None))
@@ -153,7 +152,7 @@ def _first(header, keys):
 #: missing — said on the stack as a concern, so the user knows what was
 #: assumed. (FILTER "none" is `normalize_header`'s stand-in for no FILTER.)
 _IMPORTANT_HEADERS = (
-    ("IMAGETYP", "read as a light master (it sits in a shared master folder)"),
+    ("IMAGETYP", "read as a light master (it was imported as one)"),
     ("FILTER", "no filter: it cannot be flux-calibrated or joined to a channel"),
     ("EXPTIME", "exposure unknown (0 s)"),
     ("INSTRUME", "camera unknown"),
@@ -168,15 +167,6 @@ def missing_headers(header) -> list[str]:
 
 def is_foreign(stack) -> bool:
     return isinstance(stack, ForeignStack)
-
-
-def shared_dir_of(path: str | Path, shared_dirs: tuple[str, ...]) -> str:
-    """The configured shared folder `path` lies under ('' when none does)."""
-    p = Path(path)
-    for d in shared_dirs:
-        if p.is_relative_to(Path(d)):
-            return str(d)
-    return ""
 
 
 def same_pipeline_as_here(meta: ImageMetadata, local_stamps: tuple) -> bool | None:
@@ -219,7 +209,7 @@ def choose_foreign_masters(masters: dict, hashes, local_stamps) -> list[tuple[Im
 
 @node(resources={"diskcache": 0.001})
 def identify_foreign_stacks(
-    shared_ref: ContextRef, hashes: tuple, local_stamps: tuple, shared_dirs: tuple,
+    shared_ref: ContextRef, hashes: tuple, local_stamps: tuple,
     local: StacksDict | None = None,
 ) -> StacksDict:
     """The foreign stacks for the shared masters `hashes` (keys into
@@ -227,9 +217,8 @@ def identify_foreign_stacks(
     pipeline made the same masters here (`local_stamps`: the `(pipeline,
     stamp)` pairs of the masters this instance built). A master of subframes this
     library holds itself — the stable hash is one of `local`'s, the stacks
-    identified for the same pointing — is skipped: it is our own published
-    copy coming back, or a remote-observatory dataset two members both own,
-    and the local stack IS that stack."""
+    identified for the same pointing — is skipped: it is a remote-observatory
+    dataset two members both own, and the local stack IS that stack."""
     out = StacksDict()
     n_same = n_ours = 0
     for meta, same in choose_foreign_masters(shared_ref.get(), hashes, local_stamps):
@@ -237,9 +226,7 @@ def identify_foreign_stacks(
             n_ours += 1
             continue
         try:
-            stack = ForeignStack.from_master(
-                meta, same_pipeline=same,
-                shared_dir=shared_dir_of(meta.filename, shared_dirs))
+            stack = ForeignStack.from_master(meta, same_pipeline=same)
         except Exception as e:
             log.warning("shared master not admissible as a stack",
                         file=str(meta.filename), error=str(e))

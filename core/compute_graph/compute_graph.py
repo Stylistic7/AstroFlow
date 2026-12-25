@@ -289,22 +289,21 @@ def scatter_spatial_groups(
     shared_ref = context["shared_ref"]
     shared_masters = shared_ref.get() if shared_ref is not None else {}
     local_stamps = local_pipeline_stamps() if shared_masters else ()
-    shared_dirs = tuple(str(d) for d in (context.shared_dirs or ()))
     foreign_by_group, foreign_own_groups = assign_to_spatial_groups(
         shared_masters, metadata, spatial_groups, clustering_settings.overlap_fraction)
     if shared_masters:
-        print(f"### shared masters: {len(shared_masters)} in {len(shared_dirs)} folder(s), "
+        print(f"### masters of other people: {len(shared_masters)}, "
               f"{sum(len(v) for v in foreign_by_group.values())} joining local pointings, "
               f"{sum(len(g) for g in foreign_own_groups)} in {len(foreign_own_groups)} pointing(s) of "
               f"their own; {len(local_stamps)} local pipeline stamp(s)")
 
     def foreign_task(hashes):
-        return (identify_foreign_stacks, shared_ref, tuple(sorted(hashes)), local_stamps, shared_dirs)
+        return (identify_foreign_stacks, shared_ref, tuple(sorted(hashes)), local_stamps)
 
     # Foreign stacks are identified IN SERIES after every local stack is: each
     # foreign task takes the union of the local stacks as `local`, so a master
-    # of subframes this library holds — our own published copy coming back, a
-    # dataset two members both own — is skipped, never stored twice.
+    # of subframes this library holds (a dataset two members both own) is
+    # skipped, never stored twice.
     local_tasks = []
     all_local = Node(combine_stacks, name="local-stacks")
 

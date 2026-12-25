@@ -40,7 +40,7 @@ class DecisionType(str, Enum):
     SKY_FLAT_SOURCE = "fringe_source"
     PROJECT_KIND = "project_kind"          # planner: "lrgb" or "narrowband" (R/G/B = star colour)
     MOSAIC_MEMBERSHIP = "mosaic_membership"  # "standalone": kept out of every mosaic however it overlaps
-    SHARING = "sharing"                      # subject = a shared master folder; "shared": this object's masters go there
+    SHARING = "sharing"                      # no longer made or read; stored keys of it exist (see above), so the value stays
     TIME_LAPSE_CANVAS = "time_lapse_canvas"  # subject = a mosaic; the night (ISO date) whose extent frames its time-lapse
     TIME_LAPSE_NIGHTS = "time_lapse_nights"  # subject = a mosaic; "A..B" (ISO dates): the nights its time-lapse builds this pass
     TIME_LAPSE_LOOK = "time_lapse_look"      # subject = a mosaic; the id of the saved Hubble look its time-lapse bakes with
@@ -176,14 +176,6 @@ class DecisionKey:
         2026-03-10): the refusal is right and deterministic, and left in it
         fails every frame until the stack's next run (23 nights)."""
         return cls(DecisionType.TIME_LAPSE_SKIP, ObjectType.MOSAIC, mosaic_id, mosaic_id)
-
-    @classmethod
-    def sharing(cls, object_type: "ObjectType", object_id: str, folder: str) -> "DecisionKey":
-        """This stack's, target's or mosaic's masters are published into the
-        shared master folder `folder` (`stacks.publish_shared`). Opt-in, one
-        key per object and folder; a target or mosaic choice sends every
-        component stack, the way quarantine does. Absent: never shared."""
-        return cls(DecisionType.SHARING, object_type, object_id, folder)
 
     @classmethod
     def rotation_outlier(cls, stack_id: str, run_id: str) -> "DecisionKey":
@@ -334,9 +326,8 @@ def get_decisions_for_object(
 
 
 # Decisions that change nothing a pipeline computes, so they must not enter
-# any cache key: SHARING only says where a finished master is copied
-# (`stacks.publish_shared`) — baked into the stack's key it would re-stack the
-# master on every toggle.
+# any cache key: SHARING once said where a finished master was copied, and a
+# stored one must still re-stack nothing.
 OUTSIDE_THE_PIPELINE = frozenset({DecisionType.SHARING})
 
 

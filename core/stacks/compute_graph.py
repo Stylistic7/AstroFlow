@@ -61,7 +61,6 @@ def _foreign_stack_for_ui(stack) -> dict:
         "pipeline_name": stack.pipeline_name,
         "stacked_by": "astroflow" if stack.pipeline_stamp else "unknown",
         "observer": stack.observer,
-        "shared_dir": stack.shared_dir,
         "pipeline_stamp": stack.pipeline_stamp,
         "stable_hash": stack.stable_hash,
         "content_hash": stack.content_hash,

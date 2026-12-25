@@ -1,7 +1,7 @@
 // Folders: where AstroFlow reads raw frames (one or more raw data folders),
-// where it writes everything it makes (one output folder), and the shared
-// master folders a group exchanges calibrated masters through (any number;
-// a synced folder — AstroFlow never learns how it syncs). `GET/PUT
+// where it writes what it makes (an output folder, which may be a folder
+// synced with other people; AstroFlow never learns how it syncs, a private
+// folder and a scratch folder). `GET/PUT
 // /api/storage`; "Choose…" opens the Mac's own folder picker on the machine
 // running AstroFlow (`POST /api/storage/choose_folder`). Below the settings,
 // every machine in the cluster reports the folders as it sees them at those
@@ -55,7 +55,6 @@ function FolderRows({ seen }) {
     ...(seen.scratch_dir ? [{ label: 'Scratch folder', ...seen.scratch_dir }] : []),
     ...(seen.output_dir ? [{ label: 'Output folder', ...seen.output_dir }] : []),
     ...(seen.private_dir ? [{ label: 'Private folder', ...seen.private_dir }] : []),
-    ...(seen.shared_dirs || []).map((c, i) => ({ label: `Shared master folder ${i + 1}`, ...c })),
   ];
   return (
     <TableContainer sx={{ overflowX: 'auto' }}>
@@ -192,7 +191,7 @@ export function OutputSharing({ enabled }) {
   return (
     <PanelSection title="Sharing the output folder"
       meta={state.shared ? `shared, owned by ${state.owner}` : 'not shared'}
-      subtitle="When several people point AstroFlow at one synced output folder, each computer takes part of the work and uses what the others finish. The first to share the folder owns it: everyone works with the owner's versions of AstroFlow and its tools.">
+      subtitle="When several people point AstroFlow at one synced output folder (Dropbox, Drive, Syncthing: your choice), each sees the others' masters on their starmap and in their mosaics, takes part of the work and uses what the others finish. The first to share the folder owns it: everyone works with the owner's versions of AstroFlow and its tools.">
       <Stack spacing={1.5}>
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
           <TextField id="sharing-email" label="Your email address" value={email} size="small" fullWidth
@@ -225,7 +224,6 @@ export default function StoragePanel() {
   const [scratch, setScratch] = useState('');
   const [output, setOutput] = useState('');
   const [privateDir, setPrivateDir] = useState('');
-  const [shared, setShared] = useState([]);
   const [error, setError] = useState(null);
   const [status, setStatus] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -236,7 +234,6 @@ export default function StoragePanel() {
     setScratch(s.scratch_dir || '');
     setOutput(s.output_dir || '');
     setPrivateDir(s.private_dir || '');
-    setShared(s.shared_dirs || []);
   };
 
   useEffect(() => {
@@ -251,7 +248,6 @@ export default function StoragePanel() {
     scratch_dir: scratch.trim(),
     output_dir: output.trim(),
     private_dir: privateDir.trim(),
-    shared_dirs: shared.map((d) => d.trim()).filter(Boolean),
   };
   const dirty = JSON.stringify(wanted) !== JSON.stringify(saved);
   const outputMoves = saved.output_dir && wanted.output_dir !== saved.output_dir;
@@ -273,7 +269,6 @@ export default function StoragePanel() {
   };
 
   const setInput = (i) => (v) => setInputs(inputs.map((d, j) => (j === i ? v : d)));
-  const setSharedAt = (i) => (v) => setShared(shared.map((d, j) => (j === i ? v : d)));
 
   return (
     <PanelPage title={TITLE} intro={
@@ -281,8 +276,8 @@ export default function StoragePanel() {
       + 'and never changes them. The masters it makes, and everything made from them (mosaics, colour images), '
       + 'go into the output folder. What it works out on the way to a master (the stack of each kind of frame, '
       + 'star flats, dust maps, previews of single frames) stays in the private folder. Working files that are only needed while something is being built '
-      + 'go into the scratch folder, which can be emptied at any time. A shared master folder is how a group pools calibrated masters: '
-      + 'masters you share are copied in, and everyone else\'s are read from it. '
+      + 'go into the scratch folder, which can be emptied at any time. The output folder may be a folder you sync with other people: '
+      + 'everyone\'s masters meet there, and each computer uses what the others have finished. '
       + 'No folder may be inside another.'}>
       {!complete(saved) && (
         <Alert severity="info">
@@ -306,7 +301,7 @@ export default function StoragePanel() {
           prompt="Choose where AstroFlow keeps its working files" />
       </PanelSection>
       <PanelSection title="Output folder"
-        subtitle="Needs plenty of free space: a mosaic's intermediates can run to hundreds of gigabytes.">
+        subtitle="Needs plenty of free space: a mosaic's intermediates can run to hundreds of gigabytes. Masters made by another program are picked up from a folder named imported_masters inside it.">
         <FolderField id="output-dir" label="Output folder" value={output} onChange={setOutput}
           prompt="Choose where AstroFlow writes its results" />
         {outputMoves && (
@@ -321,18 +316,6 @@ export default function StoragePanel() {
           prompt="Choose where AstroFlow keeps what it makes on the way to a master" />
       </PanelSection>
       <OutputSharing enabled={Boolean(saved.output_dir)} />
-      <PanelSection title="Shared master folders" meta={`${wanted.shared_dirs.length} folder${wanted.shared_dirs.length === 1 ? '' : 's'}`}
-        subtitle="A folder a group keeps in sync (Dropbox, Drive, Syncthing — your choice). Only the stacked, calibrated masters you choose to share are copied in; everyone else's appear on your starmap and join your mosaics when the same pipeline made them.">
-        <Stack spacing={1.5}>
-          {shared.map((d, i) => (
-            <FolderField key={i} id={`shared-dir-${i}`} label={`Shared master folder ${i + 1}`} value={d}
-              onChange={setSharedAt(i)} prompt="Choose a shared master folder" placeholder="/Users/you/Dropbox/Orion Mosaic"
-              removeTitle="Stop using this shared master folder"
-              onRemove={() => setShared(shared.filter((_, j) => j !== i))} />
-          ))}
-          <Box><Button onClick={() => setShared([...shared, ''])}>Add shared master folder</Button></Box>
-        </Stack>
-      </PanelSection>
       {error && <Alert severity="error">{error}</Alert>}
       {status && !dirty && <Alert severity="success">{status}</Alert>}
       <Box sx={{ display: 'flex', gap: 1 }}>

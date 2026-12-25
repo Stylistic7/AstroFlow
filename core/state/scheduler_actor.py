@@ -70,7 +70,7 @@ class SchedulerActor:
     async def start_folder_watch(
         self, interval_s: float, start_delay_s: float = 0.0, sync_s: float = 60.0,
     ) -> None:
-        """Watch the raw data and shared master folders (`state.folder_watch`):
+        """Watch the raw data folders and the imported masters (`state.folder_watch`):
         OS change notifications settle into a check within minutes, and every
         `interval_s` the same check runs anyway, for changes no notification
         reports (another machine writing to a network share). The watched
@@ -325,26 +325,29 @@ def _drain_due(new_files: int) -> bool:
 
 
 def _watched_folders() -> dict[str, float]:
-    """{folder: quiet seconds}: raw data folders settle quickly; a shared
-    folder outwaits the age at which a first-seen master is measured."""
+    """{folder: quiet seconds}: raw data folders settle quickly; the
+    imported masters outwait the age at which a first-seen one is measured.
+    The masters other clusters list are found by the periodic check."""
     from context import context
-    from metadata.shared_masters import SETTLED_AFTER_S
+    from metadata.shared_masters import SETTLED_AFTER_S, imports_dir
     from state.folder_watch import RAW_QUIET_S
     folders = {str(d): RAW_QUIET_S for d in (context.input_dirs or [])}
-    folders.update({str(d): SETTLED_AFTER_S + 30.0 for d in (context.shared_dirs or [])})
+    if context.output_dir:
+        folders[str(imports_dir(context.output_dir))] = SETTLED_AFTER_S + 30.0
     return folders
 
 
 def _check_folders_and_maybe_restart() -> None:
-    """A raw data folder or a shared master folder differs from its last
-    scan (frames copied in, another member pushed or retired a master):
+    """A raw data folder or the output folder's masters of other people
+    differ from their last scan (frames copied in, another member listed or
+    dropped a master):
     drain and queue a pass."""
     from context import context
     from state.folder_watch import folders_changed
 
     if not folders_changed(context):
         return
-    print("### input or shared folders changed: draining graph")
+    print("### input folders or other people's masters changed: draining graph")
     state = ray.get_actor("state", namespace=_get_namespace())
     ray.get(state.drain_and_restart.remote())
 

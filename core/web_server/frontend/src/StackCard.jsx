@@ -12,7 +12,7 @@ import useShareReadiness from './useShareReadiness.js';
 // The card's edge carries the share gate's verdict (metadata/share_gate.py):
 // grey for a master that cannot be shared, amber for one shared with caveats,
 // so a stack that needs attention is visible from the list, not only from
-// its own page. The sharing button on the page says why.
+// its own page.
 const EDGE = { blocked: 'grey.600', caveats: 'warning.main' };
 
 export default function StackCard({ stack_id }) {

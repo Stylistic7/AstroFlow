@@ -14,7 +14,7 @@ from testing.shared_masters import solved_master_metadata, write_shared_master
 def _a_stack(tmp_path, **kw):
     """Any Stack will do for the record; a foreign one needs no frames."""
     return ForeignStack.from_master(solved_master_metadata(tmp_path / "source.fits", **kw),
-                                    same_pipeline=None, shared_dir="")
+                                    same_pipeline=None)
 
 
 def test_a_stack_survives_its_record(tmp_path):
@@ -33,7 +33,7 @@ def test_a_declared_master_is_its_owners_stack_here(tmp_path):
     meta = write_shared_master(tmp_path / "share" / "m.fits", nx=400, ny=300, stable_hash="0" * 16)
     set_section(meta.filename, SECTION, {"master": "a" * 16, "raw": "b" * 16, "stack": stack_record(owner)})
     assert declared(meta.filename)["master"] == "a" * 16
-    received = [ForeignStack.from_master(read_image_metadata(meta.filename), same_pipeline=same, shared_dir="")
+    received = [ForeignStack.from_master(read_image_metadata(meta.filename), same_pipeline=same)
                 for same in (True, False, None)]
     for stack in received:
         assert stack.content_hash == owner.content_hash, "the label is no part of a declared identity"
@@ -46,9 +46,9 @@ def test_a_declared_master_is_its_owners_stack_here(tmp_path):
 
 def test_a_master_that_declares_nothing_is_named_as_before(tmp_path):
     meta = write_shared_master(tmp_path / "m.fits")
-    stack = ForeignStack.from_master(read_image_metadata(meta.filename), same_pipeline=True, shared_dir="")
+    stack = ForeignStack.from_master(read_image_metadata(meta.filename), same_pipeline=True)
     assert stack.master is None and stack.raw_identity == ""
-    assert stack.content_hash != ForeignStack.from_master(meta, same_pipeline=False, shared_dir="").content_hash
+    assert stack.content_hash != ForeignStack.from_master(meta, same_pipeline=False).content_hash
 
 
 def _keys(graph) -> set:
@@ -97,7 +97,7 @@ def test_a_received_panel_is_keyed_as_its_owner_keys_it(test_context, tmp_path):
                                            "stack": stack_record(mine)})
 
     # The receiver: the same library with the subframes' stack replaced by the master.
-    received = ForeignStack.from_master(read_image_metadata(shared.filename), same_pipeline=True, shared_dir="")
+    received = ForeignStack.from_master(read_image_metadata(shared.filename), same_pipeline=True)
     assert received.content_hash == mine.content_hash
     theirs = Target.from_stacks([received])
     assert (theirs.content_hash, theirs.stable_hash, theirs.sensor) == (target.content_hash, target.stable_hash, target.sensor)
@@ -159,7 +159,7 @@ def test_a_quarantine_ends_at_the_master(test_context, tmp_path):
         stable_hash=h.stable_hash, filter="H")
     set_section(shared.filename, SECTION, {"master": master.content_hash, "raw": raw.content_hash,
                                            "stack": stack_record(h)})
-    received = ForeignStack.from_master(read_image_metadata(shared.filename), same_pipeline=True, shared_dir="")
+    received = ForeignStack.from_master(read_image_metadata(shared.filename), same_pipeline=True)
     context.stacks = {h.stable_hash: ContextRef.store(("stacks", h.stable_hash), received)}
     target_channel._resolved_by_filter.cache_clear()
     target_channel._members.cache_clear()

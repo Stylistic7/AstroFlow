@@ -238,7 +238,7 @@ function App() {
     });
   }, []);
 
-  // Other people's masters (shared master folders) and everything made from
+  // Other people's masters (in the output folder) and everything made from
   // them: a target with any foreign stack, a mosaic with any such target.
   const isForeign = useCallback(
     (objectType, objectId) => {
@@ -260,24 +260,6 @@ function App() {
       .filter(({ key, choice }) => key.decision_type === "mosaic_membership" && choice === "standalone")
       .map(({ key }) => key.subject_id)
   ), [decisionOverrides]);
-
-  // Shared master folders each stack/target/mosaic is published into
-  // (decision "sharing": subject = the folder). Opt-in; see SharingMenu.jsx.
-  const sharingMarks = useMemo(() => {
-    const marks = new Map();
-    decisionOverrides
-      .filter(({ key, choice }) => key.decision_type === "sharing" && choice === "shared")
-      .forEach(({ key }) => {
-        const k = `${key.object_type}/${key.parent_stack_id}`;
-        if (!marks.has(k)) marks.set(k, new Set());
-        marks.get(k).add(key.subject_id);
-      });
-    return marks;
-  }, [decisionOverrides]);
-  const sharedFolders = useCallback(
-    (objectType, objectId) => sharingMarks.get(`${objectType}/${objectId}`) || new Set(),
-    [sharingMarks]
-  );
 
   const skyFlatSourceSet = useMemo(() => new Set(skyFlatSources), [skyFlatSources]);
 
@@ -325,7 +307,6 @@ function App() {
             refreshAsiairDevices,
             isQuarantined,
             standaloneTargets,
-            sharedFolders,
             isSkyFlatSource,
             showQuarantined,
             toggleShowQuarantined,

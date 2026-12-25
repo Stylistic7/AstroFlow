@@ -18,8 +18,7 @@ class _Context(dict):
 def client(monkeypatch):
     ctx = _Context()
     monkeypatch.setattr(nodes, "context", ctx)
-    monkeypatch.setattr(nodes, "_settings", lambda: {"input_dirs": ["/Volumes/Raw"], "scratch_dir": "/Volumes/Scratch", "output_dir": "/Volumes/Out",
-                                                     "shared_dirs": []})
+    monkeypatch.setattr(nodes, "_settings", lambda: {"input_dirs": ["/Volumes/Raw"], "scratch_dir": "/Volumes/Scratch", "output_dir": "/Volumes/Out"})
     app = Flask(__name__)
     app.register_blueprint(nodes.nodes_bp)
     return app.test_client(), ctx
@@ -41,7 +40,7 @@ def test_the_cluster_folders_route_merges_probes_and_reports(client, monkeypatch
     probe = [{"ip": "10.0.0.53", "head": True, "node": {"host": "studio", "summary": "Mac Studio"},
               "input_dirs": [{"path": "/Volumes/Raw", "ok": True, "problem": "", "free_gb": 100.0}],
               "scratch_dir": {"path": "/Volumes/Scratch", "ok": True, "problem": "", "free_gb": 1.0},
-         "output_dir": {"path": "/Volumes/Out", "ok": True, "problem": "", "free_gb": 100.0}, "shared_dirs": []}]
+         "output_dir": {"path": "/Volumes/Out", "ok": True, "problem": "", "free_gb": 100.0}}]
     monkeypatch.setattr(nodes, "_probe_folders", lambda settings: probe)
     c.post("/api/nodes/report", json={"host": "mbp", "reason": "folders", "problems": ["/Volumes/Raw: Not found"]})
     d = c.get("/api/folders/cluster").get_json()
@@ -50,7 +49,7 @@ def test_the_cluster_folders_route_merges_probes_and_reports(client, monkeypatch
     assert [r["host"] for r in d["reports"]] == ["mbp"]
 
 
-SETTINGS = {"input_dirs": ["/Volumes/Raw"], "scratch_dir": "/Volumes/Scratch", "output_dir": "/Volumes/Out", "shared_dirs": []}
+SETTINGS = {"input_dirs": ["/Volumes/Raw"], "scratch_dir": "/Volumes/Scratch", "output_dir": "/Volumes/Out"}
 NAMES = {"siril": "Siril", "pixinsight": "PixInsight", "solve-field": "astrometry.net"}
 
 
@@ -58,12 +57,12 @@ def _node(host, **folders):
     base = {"ip": "1.2.3.4", "head": False, "node": {"host": host, "summary": ""},
             "input_dirs": [{"path": "/Volumes/Raw", "ok": True, "problem": "", "free_gb": 1.0}],
             "scratch_dir": {"path": "/Volumes/Scratch", "ok": True, "problem": "", "free_gb": 1.0},
-         "output_dir": {"path": "/Volumes/Out", "ok": True, "problem": "", "free_gb": 1.0}, "shared_dirs": []}
+         "output_dir": {"path": "/Volumes/Out", "ok": True, "problem": "", "free_gb": 1.0}}
     return {**base, **folders}
 
 
 def test_nothing_chosen_yet_is_the_one_blocker_a_fresh_install_has():
-    s = nodes.summarize({"input_dirs": [], "scratch_dir": None, "output_dir": None, "shared_dirs": []}, [], [], [], None, NAMES)
+    s = nodes.summarize({"input_dirs": [], "scratch_dir": None, "output_dir": None}, [], [], [], None, NAMES)
     assert s["folders"]["level"] == "blocker"
     assert s["folders"]["items"] == ["Choose a raw data folder, a scratch folder and an output folder: nothing is scanned until all three are set"]
     assert s["tools"] == {"level": "ok", "items": []}

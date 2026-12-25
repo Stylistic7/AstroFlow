@@ -5,6 +5,7 @@ to the sky. App down, conftest on:
 
     pytest allsky/test_sky_graph.py
 """
+from metadata.shared_masters import imports_dir
 from frozendict import frozendict
 
 from compute_graph import build_compute_graph
@@ -44,9 +45,8 @@ def test_skies_are_identified_per_filter_and_the_recipe_covers_them(test_context
     make_synthetic_frames(ra=100, dec=50.0, prefix="a", number=5, dither=0, dest_dir=frames)             # H
     make_synthetic_frames(ra=100, dec=50.1, prefix="b", number=5, dither=0, dest_dir=frames)             # H, overlapping
     make_synthetic_frames(ra=100, dec=50.0, prefix="o", number=5, dither=0, dest_dir=frames, filter="OIII")
-    share = tmp_path / "share"
+    share = imports_dir(context.output_dir)
     share.mkdir()
-    context.shared_dirs = [share]
     write_shared_master(share / "survey_h.fits", ra=100.0, dec=50.05, scale=3.15, nx=600, ny=600,
                         filter="H-Alpha 656/3", call_hash=SURVEY, stable_hash=SURVEY, stamp="")
     run_graph(build_compute_graph())

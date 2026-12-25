@@ -1,4 +1,4 @@
-"""Watching the raw data folders and the shared master folders.
+"""Watching the raw data folders and the output folder's imported masters.
 
 The operating system says when something under a folder changes (FSEvents
 on macOS, inotify on Linux, ReadDirectoryChanges on Windows, through
@@ -8,7 +8,7 @@ queues a pass — exactly what the hourly check does, an hour sooner.
 
 Two rules keep it from starting passes nobody needs:
 * QUIET first: a copy or a sync in progress keeps resetting the folder's
-  clock, so a pass never starts on half a batch. A shared folder waits out
+  clock, so a pass never starts on half a batch. The imported masters wait out
   `shared_masters.SETTLED_AFTER_S`, so the files that woke it are old
   enough to be measured by the pass they start.
 * A DIFFERENCE, not an event: AstroFlow's own sidecars, a file the ASIAir
@@ -52,8 +52,8 @@ def raw_dirs_changed(ctx) -> bool:
 
 
 def folders_changed(ctx) -> bool:
-    from stacks.publish_shared import shared_dirs_changed
-    return raw_dirs_changed(ctx) or bool(ctx.shared_dirs and shared_dirs_changed(ctx))
+    from metadata.shared_masters import changed
+    return raw_dirs_changed(ctx) or changed(ctx.output_dir)
 
 
 class FolderWatcher:

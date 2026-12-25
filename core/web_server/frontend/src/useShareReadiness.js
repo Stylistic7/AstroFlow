@@ -1,4 +1,4 @@
-// Whether a stack's master may go into a shared master folder, with the
+// Whether a stack's master is lent to the others in a shared output folder, with the
 // reasons (`GET /api/share_readiness/stack/<id>`, metadata/share_gate.py):
 // `{ ready, blocking: [{code, title, detail}], warnings: [...] }`, or null
 // while loading. One fetch per stack per page load, shared by the card and

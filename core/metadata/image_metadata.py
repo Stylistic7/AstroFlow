@@ -219,24 +219,25 @@ def scatter_compute_image_metadata(*filenames_in: list[Path]) -> Graph:
     # of a value-consuming node's cache key — never pass it as a set.
     graph_dict[union] = pieces
 
-    # Shared master folders (`metadata.shared_masters`): other people's
-    # masters. Same per-folder piece + union shape as the raw library above;
-    # a file whose sidecar is missing, or recorded other bytes, is measured
-    # in place first (plate solve included).
+    # Other people's masters in the output folder (`metadata.shared_masters`):
+    # the ones other clusters stand behind, and the ones dropped in from
+    # elsewhere. Same piece + union shape as the raw library above; an
+    # imported file whose sidecar is missing, or recorded other bytes, is
+    # measured in place first (plate solve included).
     from metadata.shared_masters import (
-        build_shared_dicts, build_shared_library, compute_shared_master,
-        measurements_due, scan_shared_dir,
+        build_shared_dicts, build_shared_library, compute_shared_master, imports_dir,
+        measurements_due, scan_listed_masters, scan_shared_dir,
     )
     shared_pieces: list[tuple] = []
-    for dir in context.shared_dirs or []:
+    for dir, scanner in ((imports_dir(context.output_dir), scan_shared_dir), (context.output_dir, scan_listed_masters)):
         old = load_record(dir)
-        record, fresh = scan_or_reuse(dir, scanner=scan_shared_dir)
+        record, fresh = scan_or_reuse(dir, scanner=scanner)
         if fresh and (old is None or old.fingerprint != record.fingerprint):
             records_to_persist.append((record.dir, record.fingerprint, record.listing))
         root = Path(record.dir)
         to_measure = {
             (compute_shared_master, *due)
-            for due in (measurements_due(root, old, record) if fresh else ())
+            for due in (measurements_due(root, old, record) if fresh and scanner is scan_shared_dir else ())
         }
         log.info("shared masters scan", dir=str(dir), files=len(record.listing), fresh=fresh,
                  to_measure=len(to_measure))
@@ -615,7 +616,7 @@ def publish_library_refs(
     * `context["metadata_ref"]` / `context["defects_ref"]` — the fixed keys
       every other consumer (web server, trace cache keys,
       `identify_camera_fingerprints`) reads with one cheap RPC.
-    * `context["shared_ref"]` — the shared master folders' masters
+    * `context["shared_ref"]` — other people's masters in the output folder
       (`metadata.shared_masters`), which `scatter_spatial_groups` turns into
       foreign stacks.
     * Persist each fresh dir record — deliberately HERE, after the pieces

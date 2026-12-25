@@ -11,7 +11,7 @@ from cache.context_ref import ContextRef
 from metadata.classes import MetadataDict
 from stacks.composite_stack import StacksDict
 from stacks.foreign import (
-    ForeignStack, assign_to_spatial_groups, choose_foreign_masters, is_foreign, shared_dir_of,
+    ForeignStack, assign_to_spatial_groups, choose_foreign_masters, is_foreign,
 )
 from targets.target_channel import group_stacks_by_filter
 from testing.shared_masters import solved_master_metadata, write_shared_master
@@ -24,7 +24,7 @@ def test_a_foreign_stack_carries_what_the_master_says(tmp_path):
         "oldest_date": "2026-09-01T03:00:00", "newest_date": "2026-10-02T05:00:00",
         "integration_s": 7200.0, "n_frames": 12, "pipeline": "Siril + GraXpert + OSS Mosaic",
     })
-    s = ForeignStack.from_master(meta, same_pipeline=True, shared_dir=str(tmp_path))
+    s = ForeignStack.from_master(meta, same_pipeline=True)
     assert is_foreign(s)
     assert s.stable_hash == meta.header["STBLHASH"]
     assert s.filter == "Ha" and float(s.exposure) == 600.0 and float(s.integration) == 7200.0
@@ -41,8 +41,8 @@ def test_a_foreign_stack_carries_what_the_master_says(tmp_path):
 
 def test_the_pipeline_label_is_identity(tmp_path):
     meta = solved_master_metadata(tmp_path / "m.fits")
-    yes = ForeignStack.from_master(meta, same_pipeline=True, shared_dir="")
-    no = ForeignStack.from_master(meta, same_pipeline=False, shared_dir="")
+    yes = ForeignStack.from_master(meta, same_pipeline=True)
+    no = ForeignStack.from_master(meta, same_pipeline=False)
     assert yes.stable_hash == no.stable_hash
     assert yes.content_hash != no.content_hash
 
@@ -75,10 +75,10 @@ def test_a_foreign_stack_joins_the_group_of_its_pointing_or_stands_alone(tmp_pat
 
 def test_every_foreign_stack_reaches_the_channels(tmp_path):
     meta = solved_master_metadata(tmp_path / "m.fits")
-    ours = ForeignStack.from_master(meta, same_pipeline=True, shared_dir="")
+    ours = ForeignStack.from_master(meta, same_pipeline=True)
     other = ForeignStack.from_master(
         solved_master_metadata(tmp_path / "p.fits", stable_hash="p" * 16, call_hash="p" * 16),
-        same_pipeline=False, shared_dir="")
+        same_pipeline=False)
     assert group_stacks_by_filter([other, ours]) == {"H": sorted([ours, other], key=lambda s: s.stable_hash)}
 
 
@@ -88,15 +88,10 @@ def test_a_master_from_another_program_is_named_by_its_pixels(tmp_path):
         del meta.header[k]
     import dataclasses
     meta = dataclasses.replace(meta, stable_hash=meta.content_hash)   # as compute_image_metadata leaves it
-    s = ForeignStack.from_master(meta, same_pipeline=False, shared_dir="")
+    s = ForeignStack.from_master(meta, same_pipeline=False)
     assert s.stable_hash == meta.content_hash and s.pipeline_stamp == "" and not s.same_pipeline
     chosen = choose_foreign_masters({meta.content_hash: meta}, (meta.content_hash,), ("x",))
     assert chosen == [(meta, False)]
-
-
-def test_shared_dir_of_finds_the_configured_folder():
-    assert shared_dir_of("/Users/w/Dropbox/Orion/abc.xisf", ("/Users/w/Dropbox/Orion", "/x")) == "/Users/w/Dropbox/Orion"
-    assert shared_dir_of("/elsewhere/abc.xisf", ("/Users/w/Dropbox/Orion",)) == ""
 
 
 class _Ref(ContextRef):
@@ -119,16 +114,15 @@ def test_identify_foreign_stacks_stores_one_stack_per_stable_hash(tmp_path, monk
     fresh = solved_master_metadata(tmp_path / "b.fits", call_hash="b" * 16, stable_hash="s" * 16, stamp="feed000000000001")
     masters = {m.content_hash: m for m in (stale, fresh)}
     out = foreign.identify_foreign_stacks._function(
-        _Ref(masters), tuple(sorted(masters)), (("P", "feed000000000001"),), (str(tmp_path),))
+        _Ref(masters), tuple(sorted(masters)), (("P", "feed000000000001"),))
     assert list(out) == ["s" * 16]
     stack = out["s" * 16].get()
     assert isinstance(stack, ForeignStack) and stack.same_pipeline and stack.master_path == str(tmp_path / "b.fits")
-    assert stack.shared_dir == str(tmp_path)
     assert set(stored) == {("stacks", "s" * 16)}
     # a master of subframes a local stack holds is skipped, not stored twice
     stored.clear()
     out = foreign.identify_foreign_stacks._function(
-        _Ref(masters), tuple(sorted(masters)), (("P", "feed000000000001"),), (str(tmp_path),),
+        _Ref(masters), tuple(sorted(masters)), (("P", "feed000000000001"),),
         StacksDict({"s" * 16: _Ref("the local stack", content_hash="L")}))
     assert list(out) == [] and stored == {}
 
@@ -164,7 +158,7 @@ def test_a_survey_master_is_dated_to_its_end_and_says_what_it_lacks(tmp_path):
                         "DATE-OBS": datetime.datetime(2019, 11, 14, 1, 14, 45, tzinfo=utc),
                         "DATE-END": datetime.datetime(2020, 8, 25, 8, 22, 31, tzinfo=utc)})
     write_shared_master(tmp_path / "mdw.fits", meta)
-    s = ForeignStack.from_master(meta, same_pipeline=False, shared_dir=str(tmp_path))
+    s = ForeignStack.from_master(meta, same_pipeline=False)
     assert float(s.exposure) == 1200.0
     assert s.oldest_date == datetime.datetime(2019, 11, 14, 1, 14, 45, tzinfo=utc)
     assert s.newest_date == datetime.datetime(2020, 8, 25, 8, 22, 31, tzinfo=utc)
@@ -191,7 +185,7 @@ def test_a_shared_master_is_judged_against_the_masters_its_own_pipeline_built_he
     assert same_pipeline_as_here(master("5", "b" * 16), here) is True                                    # unnamed: any master here
     assert same_pipeline_as_here(master("6", "c" * 16), ()) is None                                      # nothing built here yet
     assert same_pipeline_as_here(master("7", ""), ()) is False                                           # no stamp: outside AstroFlow
-    assert ForeignStack.from_master(master("8", "c" * 16), same_pipeline=None, shared_dir="").same_pipeline is None
+    assert ForeignStack.from_master(master("8", "c" * 16), same_pipeline=None).same_pipeline is None
 
 
 def test_the_concern_says_which_kind_of_mismatch_it_is(tmp_path, monkeypatch):
@@ -209,7 +203,7 @@ def test_the_concern_says_which_kind_of_mismatch_it_is(tmp_path, monkeypatch):
                                    stamp=stamp, observer="A friend")
         if pipeline:
             set_section(tmp_path / f"{name}.fits", "shared", {"pipeline": pipeline})
-        return ForeignStack.from_master(meta, same_pipeline=same, shared_dir=str(tmp_path))
+        return ForeignStack.from_master(meta, same_pipeline=same)
 
     run = foreign_master._function
     run(stack("1", "a" * 16, "Siril + GraXpert + OSS Mosaic", False))

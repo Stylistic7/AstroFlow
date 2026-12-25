@@ -10,7 +10,7 @@ import web_server.backend.storage as storage
 
 @pytest.fixture
 def client(monkeypatch, tmp_path_factory):
-    ctx = SimpleNamespace(input_dirs=None, scratch_dir=None, output_dir=None, private_dir=None, shared_dirs=None)
+    ctx = SimpleNamespace(input_dirs=None, scratch_dir=None, output_dir=None, private_dir=None)
     restarts = []
     monkeypatch.setattr(storage, "context", ctx)
     import file_io.private
@@ -29,7 +29,7 @@ def test_a_fresh_install_has_no_folders(client):
     seen = client.get("/api/storage").get_json()
     mark = seen.pop("private_mark")
     assert seen == {"input_dirs": [], "scratch_dir": None, "output_dir": None,
-                    "private_dir": str(client.ctx.default_private), "shared_dirs": []}
+                    "private_dir": str(client.ctx.default_private)}
     assert mark and (client.ctx.default_private / ".astroflow-private").read_text() == mark
 
 
@@ -57,19 +57,6 @@ def test_saving_folders_stores_them_and_reruns_the_graph(client, tmp_path):
     assert client.restarts == [1], "saving the same folders again changes nothing"
 
 
-def test_shared_master_folders_are_kept_apart_from_the_others(client, tmp_path):
-    raw, scratch, out, share = tmp_path / "raw", tmp_path / "scratch", tmp_path / "out", tmp_path / "share"
-    raw.mkdir(), scratch.mkdir(), out.mkdir(), share.mkdir()
-    body = {"input_dirs": [str(raw)], "scratch_dir": str(scratch), "output_dir": str(out)}
-    r = client.put("/api/storage", json={**body, "shared_dirs": [str(share)]})
-    assert r.status_code == 200 and r.get_json()["shared_dirs"] == [str(share)]
-    assert client.ctx.shared_dirs == [share]
-    for bad in (raw / "inside", out, scratch):
-        bad.mkdir(exist_ok=True)
-        assert client.put("/api/storage", json={**body, "shared_dirs": [str(bad)]}).status_code == 400
-    assert client.put("/api/storage", json={**body, "shared_dirs": [str(share), str(share)]}).status_code == 400
-
-
 @pytest.mark.parametrize("body, message", [
     ({"input_dirs": [], "scratch_dir": "SCRATCH", "output_dir": "OUT"}, b"at least one raw data folder"),
     ({"input_dirs": ["relative/raw"], "scratch_dir": "SCRATCH", "output_dir": "OUT"}, b"full path"),
@@ -84,8 +71,6 @@ def test_shared_master_folders_are_kept_apart_from_the_others(client, tmp_path):
     ({"input_dirs": ["RAW"], "scratch_dir": "OUT/in", "output_dir": "OUT"}, b"No folder may be inside another"),
     ({"input_dirs": ["RAW"], "scratch_dir": "SCRATCH", "output_dir": "SCRATCH/in"}, b"No folder may be inside another"),
     ({"input_dirs": ["RAW"], "scratch_dir": "RAW/in", "output_dir": "OUT"}, b"No folder may be inside another"),
-    ({"input_dirs": ["RAW"], "scratch_dir": "SCRATCH", "output_dir": "OUT", "shared_dirs": ["SCRATCH/in"]},
-     b"No folder may be inside another"),
 ])
 def test_bad_folders_are_refused_and_nothing_changes(client, tmp_path, body, message):
     for d in ("raw", "scratch", "out"):

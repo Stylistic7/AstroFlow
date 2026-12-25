@@ -72,7 +72,7 @@ export default function Starmap() {
 
 		markersPlugs.clearMarkers();
 
-		// A target made only of other people's masters (shared master folders)
+		// A target made only of other people's masters (in the output folder)
 		// is drawn dashed. A target we hold frames in is drawn as ours, whoever
 		// else contributed. Which pipeline made a foreign master is a concern on
 		// its stack, not a colour here.

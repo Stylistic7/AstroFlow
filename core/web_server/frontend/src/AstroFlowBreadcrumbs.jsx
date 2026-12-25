@@ -23,7 +23,6 @@ import QuarantineToggle from './QuarantineToggle.jsx';
 import ShoppingCartMenu from './ShoppingCartMenu.jsx';
 import SuggestionBadge from './suggestions/SuggestionBadge.jsx';
 import MosaicMembershipToggle from './MosaicMembershipToggle.jsx';
-import SharingMenu from './SharingMenu.jsx';
 import { useFinishes, useSkies } from './useVersions.js';
 import { skyPath } from './sky/AllSkyPage.jsx';
 import { filterLabel } from './filters.js';
@@ -435,7 +434,6 @@ export default function AstroFlowBreadcrumbs() {
                     <QuarantineToggle objectType={pageObjectType} objectId={pageObjectId} />
                     {pageObjectType === "target" && <MosaicMembershipToggle targetId={pageObjectId} />}
                     {pageObjectType !== "stack" && (<>
-                        <SharingMenu objectType={pageObjectType} objectId={pageObjectId} />
                         <SuggestionBadge objectType={pageObjectType} objectId={pageObjectId} />
                     </>)}
                 </>)}

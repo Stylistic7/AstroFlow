@@ -136,7 +136,7 @@ A master AstroFlow makes carries a pipeline stamp in its header, `PIPEHASH`:
 a hash of the science code, the chain of steps that made it, and the settings
 the pipeline set (background extraction on or off, the pedestal). Two
 machines running the same pipeline file on the same AstroFlow release make
-masters with the same stamp. When a shared master folder brings in someone
+masters with the same stamp. When a shared output folder brings in someone
 else's master, AstroFlow compares its stamp with the masters the same-named
 pipeline has built here: a match merges silently; a different stamp merges
 with a concern on the stack saying whether it is another version of the same

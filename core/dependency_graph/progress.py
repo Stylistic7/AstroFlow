@@ -36,7 +36,7 @@ LABELS = {
     "download_from_asiair": "Downloading from the ASIAir",
     # shared masters
     "compute_shared_master": "Reading shared masters",
-    "build_shared_library": "Scanning shared folders",
+    "build_shared_library": "Reading other people's masters",
     "identify_foreign_stacks": "Admitting shared masters",
     "foreign_master": "Reading shared masters",
     "declare_master": "Recording what each master is",

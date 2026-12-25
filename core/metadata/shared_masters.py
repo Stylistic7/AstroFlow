@@ -1,28 +1,37 @@
-"""Shared master folders: other people's masters, read like a raw folder.
+"""Other people's masters, read out of the output folder.
 
-A shared master folder (`context.shared_dirs`; a Dropbox folder, a synced
-bucket — AstroFlow never learns which) holds masters published by every
-AstroFlow instance in a group (`stacks.publish_shared`), and whatever else a
-member drops in: a master from another program is foreign all the same. This
-module READS such a folder and derives what it must: a master that brings no
-sidecar is plate-solved and measured in place, the sidecar written beside it
-exactly as in a raw data folder, so the first member to see it does the work
-for all through the sync tool. The master itself is never modified.
+An output folder may be shared: several clusters point at one synced
+directory (Dropbox, a NAS share; AstroFlow never learns which) and each
+writes its products there. This module READS the masters in it that this
+cluster did not make. They come from two places.
 
-Two things differ from a raw folder, because a shared folder has many
-writers and a sync tool between them. A file can change under us — it
-arrives in pieces, or is re-pushed under its name — so a sidecar is trusted
-only for the bytes it recorded: its size must be the file's, and when THIS
+* `<output>/_shared/masters/<cluster>.json`: the masters each cluster
+  stands behind (`stacks.publish_shared`), by their path in the folder.
+  Another cluster's list is the only thing that makes a file in the folder
+  somebody else's master: a master its maker dropped from the list (the
+  stack was quarantined, or stacked again) is no longer read, wherever the
+  file still lies. Such a master brings its own sidecar and is believed
+  once the sidecar's recorded size is the file's.
+* `<output>/imported_masters/`: whatever a member drops in. A master from
+  another program is foreign all the same. One that brings no sidecar is
+  plate-solved and measured in place, the sidecar written beside it exactly
+  as in a raw data folder, so the first member to see it does the work for
+  all through the sync tool. The master itself is never modified.
+
+Two things differ from a raw folder, because the folder has many writers
+and a sync tool between them. A file can change under us (it arrives in
+pieces, or is pushed again under its name), so a sidecar is trusted only
+for the bytes it recorded: its size must be the file's, and when THIS
 machine's scan sees the file's size or mtime move, the pixels are hashed
 once and compared with the sidecar's content hash before the sidecar is
 believed (a sync tool's mtimes are its own business, so no machine's mtime
-is ever written into the shared sidecar, and only a genuine change costs a
-read). A file nobody has described yet is measured only once it has sat
-unchanged since the previous scan or is minutes old, never while arriving.
-And two members may write the same sidecar at once; the sync tool keeps one
-as a conflicted copy, which pairs with no data file and is ignored. The
-pieces and their union follow the raw library (`metadata.image_metadata`):
-per-folder, fingerprint keyed, disconnected = unchanged.
+is ever written into the sidecar, and only a genuine change costs a read).
+A file nobody has described yet is measured only once it has sat unchanged
+since the previous scan or is minutes old, never while arriving. And two
+members may write the same sidecar at once; the sync tool keeps one as a
+conflicted copy, which pairs with no data file and is ignored. The pieces
+and their union follow the raw library (`metadata.image_metadata`):
+fingerprint keyed, disconnected = unchanged.
 """
 from __future__ import annotations
 
@@ -39,6 +48,71 @@ log = structlog.get_logger()
 
 _IMAGE_SUFFIXES = (".xisf", ".fits", ".fit", ".tiff", ".tif")
 
+#: Where a member drops masters made elsewhere, inside the output folder.
+IMPORTS = "imported_masters"
+#: The lists of the masters each cluster stands behind, inside the output
+#: folder's sharing folder (`shared_output.session.ROOT`).
+LISTS = "masters"
+
+
+def imports_dir(output_dir: str | Path) -> Path:
+    return Path(output_dir) / IMPORTS
+
+
+def lists_dir(output_dir: str | Path) -> Path:
+    from shared_output.session import ROOT
+    return Path(output_dir) / ROOT / LISTS
+
+
+def listed_by_others(output_dir: str | Path, cluster: str) -> list[str]:
+    """The masters every OTHER cluster stands behind, as paths inside the
+    output folder. A list still arriving is read when it is whole."""
+    from shared_output.folder import read_json
+    out: set[str] = set()
+    for path in lists_dir(output_dir).glob("*.json"):
+        if path.name.startswith(".") or path.stem == cluster:
+            continue
+        out.update(str(rel) for rel in (read_json(path) or {}).get("masters") or ())
+    return sorted(out)
+
+
+def scan_listed_masters(output_dir: str | Path) -> ScanRecord:
+    """Fresh scan of the masters other clusters stand behind: the listed
+    files that are here, with their size and mtime. As in `scan_shared_dir`,
+    the sidecars' stats enter the fingerprint."""
+    from state.network_settings import cluster_id
+    root = Path(output_dir)
+    entries: list[tuple[str, int, int]] = []
+    sidecars: list[tuple[str, int, int]] = []
+    for rel in (listed_by_others(root, cluster_id()) if lists_dir(root).is_dir() else ()):
+        data = root / rel
+        if data.suffix.lower() not in _IMAGE_SUFFIXES or not data.resolve().is_relative_to(root.resolve()):
+            continue
+        try:
+            st = data.stat()
+            ss = data.with_suffix(data.suffix + ".json").stat()
+        except OSError:
+            continue  # not here yet: the next scan sees it
+        entries.append((rel, st.st_size, st.st_mtime_ns))
+        sidecars.append((rel, ss.st_size, ss.st_mtime_ns))
+    listing = tuple(sorted(entries))
+    return ScanRecord(dir=str(root), listing=listing,
+                      fingerprint=hash_call("listed_masters_v1", listing, tuple(sorted(sidecars))))
+
+
+def changed(output_dir: str | Path | None) -> bool:
+    """Whether the masters of other people in the output folder differ from
+    their last scan: the periodic check's reason to drain and identify
+    again."""
+    from metadata.library_scan import dir_available, load_record
+    if output_dir is None or not dir_available(output_dir):
+        return False
+    for folder, scanner in ((imports_dir(output_dir), scan_shared_dir), (Path(output_dir), scan_listed_masters)):
+        known, now = load_record(folder), scanner(folder)
+        if now.fingerprint != known.fingerprint if known else now.listing:
+            return True
+    return False
+
 
 def _sidecar_data_path(sidecar: Path) -> Path | None:
     """`foo.xisf.json` → `foo.xisf`, when that is an image file name."""
@@ -49,7 +123,7 @@ def _sidecar_data_path(sidecar: Path) -> Path | None:
 
 
 def scan_shared_dir(dir: str | Path) -> ScanRecord:
-    """Fresh scan of a PRESENT shared folder: every image file, recursively,
+    """Fresh scan of the imported masters: every image file, recursively,
     skipping dot-prefixed names (a sync tool's temporaries and conflict
     markers). The listing carries the DATA files' size and mtime, so the
     scan delta speaks of the masters alone; the sidecars' stats enter the

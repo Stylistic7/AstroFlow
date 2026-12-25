@@ -30,7 +30,6 @@ def _current() -> dict:
         "scratch_dir": str(scratch) if scratch else None,
         "output_dir": str(output) if output else None,
         "private_dir": str(context.private_dir or default()),
-        "shared_dirs": [str(d) for d in (context.shared_dirs or [])],
     }
 
 
@@ -74,17 +73,12 @@ def put_storage():
     if not str(body.get("private_dir") or "").strip() or Path(body["private_dir"]).expanduser() == default():
         default().mkdir(parents=True, exist_ok=True)
     private = _folder(body.get("private_dir") or default(), "Private folder")
-    # Shared master folders: a group's synced folder of calibrated masters
-    # (`metadata.shared_masters`, `stacks.publish_shared`).
-    shared = [_folder(d, "Shared master folder") for d in body.get("shared_dirs") or []]
     # Every folder stands apart from every other. Each is treated in its own
     # way: raw folders are scanned and never written, scratch is emptied,
-    # the output folder may be shared whole, the private folder never is, a
-    # shared folder is synced with other people. One inside another would
-    # get both treatments.
+    # the output folder may be shared whole with other people, the private
+    # folder never is. One inside another would get both treatments.
     named = [*(("raw data folder", d) for d in inputs), ("scratch folder", scratch),
-             ("output folder", output), ("private folder", private),
-             *(("shared master folder", d) for d in shared)]
+             ("output folder", output), ("private folder", private)]
     for (what_a, a), (what_b, b) in combinations(named, 2):
         if a == b:
             abort(400, description=f"{a} is given twice, as a {what_a} and as a {what_b}. Each folder has one use")
@@ -94,13 +88,12 @@ def put_storage():
                                    "No folder may be inside another")
 
     changed = (inputs != list(context.input_dirs or []) or scratch != context.scratch_dir
-               or output != context.output_dir or shared != list(context.shared_dirs or [])
+               or output != context.output_dir
                or private != Path(_current()["private_dir"]))
     context.input_dirs = inputs
     context.scratch_dir = scratch
     context.output_dir = output
     context.private_dir = private
-    context.shared_dirs = shared
     if changed:
         state.drain_and_restart()
     return jsonify(_current())

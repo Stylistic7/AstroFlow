@@ -238,7 +238,7 @@ export function PipelineSection({ objectType, objectId, pipeline, hierarchy, mas
 
 
 // Whose masters are in this mosaic besides ours (foreign stacks, from the
-// shared master folders): credit, nothing more.
+// output folder): credit, nothing more.
 function ContributorsLine({ mosaic }) {
     const { targets, stacks } = useContext(AstroFlowContext);
     const names = new Set();

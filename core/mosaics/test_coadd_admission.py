@@ -5,6 +5,7 @@ neighbour, and admitted as an extra panel by the proper-coadd pipeline
 alone. The feathered pipeline's trace merges our two panels, the coadd's
 three, on one canvas measured from ours; a quarantined survey panel stays
 out; a survey panel in a band we did not shoot joins no channel."""
+from metadata.shared_masters import imports_dir
 from frozendict import frozendict
 
 from compute_graph import build_compute_graph
@@ -49,9 +50,8 @@ def test_a_survey_panel_over_our_mosaic_is_admitted_by_the_proper_coadd_pipeline
     frames = context.input_dirs[0]
     make_synthetic_frames(ra=100, dec=50.0, prefix="a", number=5, dither=0, dest_dir=frames)
     make_synthetic_frames(ra=100, dec=50.1, prefix="b", number=5, dither=0, dest_dir=frames)   # 6' north: half overlap
-    share = tmp_path / "share"
+    share = imports_dir(context.output_dir)
     share.mkdir()
-    context.shared_dirs = [share]
     run_graph(build_compute_graph())
     assert len(context.targets) == 2 and len(context.mosaics) == 1, "two panels, one mosaic"
     assert not context.mosaic_neighbours

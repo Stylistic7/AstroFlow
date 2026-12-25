@@ -1,38 +1,30 @@
-"""Publishing masters into the shared master folders.
+"""The masters this cluster stands behind in a shared output folder.
 
-At the end of every full pass (`state.actor`), each shared master folder
-(`context.shared_dirs`) is brought to hold exactly the post-stack-calibrated
-masters this instance currently has for the targets it shares into that
-folder: a master missing there is copied in with its sidecar (payload last,
-atomically — `file_io.publish`), and a master this instance published before
-but no longer has (re-stacked under a new call hash, or dropped from the
-cart) is deleted, so the other members' sync tools carry the deletion and
-the group's mosaic re-forms without it. The folder is a mirror of a slice of
-this instance's products, recomputed from them every pass; the only memory
-kept is the durable set of call hashes published per folder, which is what
-makes a file in a shared folder MINE to delete — never a name, never a
-stable hash (a remote-observatory dataset two members both own gives two
-masters one stable hash, and the other member's is not mine to touch).
+Every master is written into the output folder, and a shared output folder
+carries all of them to the other clusters. What makes one of them a panel in
+somebody else's mosaic is this cluster's LIST: at the end of every full
+pass, `<output>/_shared/masters/<cluster>.json` is rewritten to name exactly
+the post-stack-calibrated masters this cluster currently has and would lend.
+A master that is no longer named (stacked again under a new call hash, its
+stack quarantined, its frames deleted) stops being read by the others
+(`metadata.shared_masters`), and their mosaics form again without it. The
+file itself stays where it is: nothing is deleted from an output folder.
+The list is this cluster's alone to write, recomputed from its products
+every pass, and nothing is remembered between passes.
 
-WHICH MASTERS. Opt-in only: the user marks a stack, a target or a mosaic
-for a folder (`DecisionKey.sharing`), and a target or mosaic choice sends
-every component stack, the way quarantine does. Nothing is published
-unmarked, whatever it overlaps, and nothing quarantined or kept out of
-mosaics is published however it is marked (`withheld_stacks`). Only local stacks publish (a foreign stack's
-master is someone else's), and only masters that carry a pipeline stamp and
-a plate solution (what a consumer needs to admit them).
+WHICH MASTERS. Every local stack's, except a quarantined stack's and one
+kept out of mosaics (`withheld_stacks`), and one the share gate holds back
+(`metadata.share_gate`). Only local stacks are listed (another cluster's
+master is theirs to list), and only masters that carry a pipeline stamp, a
+plate solution and their identities (what a receiver needs to admit them).
 
-WHAT IS WRITTEN. `<call hash>.<ext>` beside `<call hash>.<ext>.json`: the
-producer's own sidecar (metadata, plate solution, calibration certificate),
-with the identities its pipeline declared (`stacks.master_identity`: the
-stack, the master, the raw master), plus a `shared` section with what the master itself cannot say — the stack's
-first and last night, its effective integration, the subframe count, the
-pipeline's name, and OBSERVER for credit. Nothing else in the app ever
-writes into a shared folder.
+WHAT IS WRITTEN. The list, and into each listed master's own sidecar a
+`shared` section with what the master cannot say itself: the stack's first
+and last night, its effective integration, the subframe count, the
+pipeline's name, and OBSERVER for credit.
 """
 from __future__ import annotations
 
-import datetime
 from pathlib import Path
 
 import structlog
@@ -41,42 +33,9 @@ from stacks.foreign import SHARED_SECTION
 
 log = structlog.get_logger()
 
-SHARED = "shared"
-_PUBLISHED_NS = "shared_published"   # durable: ("shared_published", <folder>) → {call_hash: file name}
-
-
-def _published_key(folder: Path) -> tuple:
-    return (_PUBLISHED_NS, str(folder))
-
-
-def sharing_choices(decision_overrides) -> dict[tuple[str, str], set[str]]:
-    """`{(object_type, object_id): {folder, ...}}` from the user's decisions."""
-    from decisions.decisions import DecisionType
-    out: dict[tuple[str, str], set[str]] = {}
-    for key, override in (decision_overrides or {}).items():
-        if key.decision_type == DecisionType.SHARING and str(override.choice) == SHARED:
-            out.setdefault((str(key.object_type.value), str(key.parent_stack_id)), set()).add(str(key.subject_id))
-    return out
-
-
-def stacks_shared_into(folder: str, ui_mosaics: dict, ui_targets: dict, ui_stacks: dict, choices: dict) -> set[str]:
-    """The ids of the LOCAL stacks published into `folder`: marked
-    themselves, or inside a marked target, or inside a target of a marked
-    mosaic."""
-    target_ids = {oid for (kind, oid), folders in choices.items()
-                  if kind == "target" and folder in folders and oid in ui_targets}
-    for (kind, oid), folders in choices.items():
-        if kind == "mosaic" and folder in folders and oid in ui_mosaics:
-            target_ids.update(t for t in ui_mosaics[oid].get("target_ids", ()) if t in ui_targets)
-    stack_ids = {sid for (kind, oid), folders in choices.items()
-                 if kind == "stack" and folder in folders for sid in (oid,)}
-    for tid in target_ids:
-        stack_ids.update(ui_targets[tid].get("stack_ids", ()))
-    return {sid for sid in stack_ids if sid in ui_stacks and not ui_stacks[sid].get("foreign")}
-
 
 def withheld_stacks(ui_mosaics: dict, ui_targets: dict, decision_overrides, stack_of) -> set[str]:
-    """The ids of the stacks whose masters stay home whatever is marked: a
+    """The ids of the stacks whose masters are not listed: a
     quarantined stack, every stack of a quarantined target or mosaic, and
     every stack of a target kept out of mosaics. A quarantine is local and
     ends at the master (`targets.target_channel.live_target`): withholding
@@ -143,7 +102,6 @@ def _shared_section(stack_id: str, pipeline: str, ui_stack: dict, header: dict) 
         "integration_s": ui_stack.get("integration"),
         "n_frames": len(ui_stack.get("filenames") or ()),
         "pipeline": pipeline,
-        "published_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
 
 
@@ -153,104 +111,55 @@ def _concerns_from_the_cache(stack_id: str) -> list[dict]:
     return concerns_from_cache(get_cache(), stack_id)
 
 
-def reconcile_folder(folder: Path, masters: list, published: dict, ui_stacks: dict,
-                     concerns_of=_concerns_from_the_cache) -> dict:
-    """Make `folder` hold exactly `masters` (`(stack_id, pipeline, path)`) of
-    ours: copy in what is missing, retire what we published before and no
-    longer have. Returns the new published record `{call_hash: file name}`.
-    `concerns_of(stack_id)` feeds the share gate: the cache by default, a
-    test's own answer otherwise."""
-    from file_io.publish import publish_pair_atomically
-    from file_io.sidecar import set_section, sidecar_path_for
+def lendable(output_dir: Path, masters: list, ui_stacks: dict, concerns_of=_concerns_from_the_cache) -> list[str]:
+    """The paths inside `output_dir` of the `masters` (`(stack_id, pipeline,
+    path)`) a receiver can admit and the share gate lets go, each described
+    in its sidecar. `concerns_of(stack_id)` feeds the gate: the cache by
+    default, a test's own answer otherwise."""
+    from file_io.sidecar import get_section, set_section
     from metadata.sidecar_io import read_image_metadata
     from metadata.share_gate import stacks_readiness
-    from stacks.master_identity import declared
 
-    published = dict(published)
-    wanted: dict[str, Path] = {}
     # The share gate (metadata/share_gate.py): what would make the group's
     # map worse stays home, and the UI has already said why.
     verdicts = stacks_readiness(ui_stacks, masters, concerns_of)
+    out: set[str] = set()
     for stack_id, pipeline, path in masters:
-        if not _publishable(path):
+        if not path.is_relative_to(output_dir) or not _publishable(path):
             continue
         verdict = verdicts.get(stack_id)
         if verdict and not verdict["ready"]:
-            log.info("shared master withheld by the share gate", folder=str(folder), file=path.name,
+            log.info("master held back by the share gate", file=path.name,
                      stack=stack_id[:8], reasons=[r["code"] for r in verdict["blocking"]])
             continue
-        wanted[path.stem] = path
-        dest = folder / path.name
-        try:
-            if (dest.exists() and dest.stat().st_size == path.stat().st_size and path.stem in published
-                    and declared(dest) == declared(path)):
-                continue
-            publish_pair_atomically(path, dest, sidecar_path_for(path), sidecar_path_for(dest))
-            section = _shared_section(stack_id, pipeline, ui_stacks.get(stack_id, {}),
-                                      read_image_metadata(path).header)
-            set_section(dest, SHARED_SECTION, section)   # after the payload: the sidecar's size stamp is the real one
-            published[path.stem] = path.name
-            log.info("published shared master", folder=str(folder), file=path.name,
-                     stack=stack_id[:8], pipeline=pipeline)
-        except OSError as e:
-            log.warning("publishing a shared master failed", file=str(path), dest=str(dest), error=str(e))
-    for call_hash, name in list(published.items()):
-        if call_hash in wanted:
-            continue
-        stale = folder / name
-        try:
-            stale.unlink(missing_ok=True)
-            sidecar_path_for(stale).unlink(missing_ok=True)
-            log.info("retired shared master", folder=str(folder), file=name)
-            del published[call_hash]
-        except OSError as e:
-            log.warning("retiring a shared master failed", file=str(stale), error=str(e))
-    return published
+        section = _shared_section(stack_id, pipeline, ui_stacks.get(stack_id, {}), read_image_metadata(path).header)
+        if get_section(path, SHARED_SECTION) != section:
+            set_section(path, SHARED_SECTION, section)
+        out.add(path.relative_to(output_dir).as_posix())
+    return sorted(out)
 
 
-def publish_shared_masters(ctx) -> None:
-    """Bring every shared master folder up to date with this instance's
-    masters (see the module docstring). Never raises: a folder that cannot
-    be reached is left as it is, and so is its published set."""
-    from metadata.library_scan import dir_available, store_record
-    from metadata.shared_masters import scan_shared_dir
+def list_masters(ctx) -> None:
+    """Bring this cluster's list in a shared output folder up to date with
+    its masters (see the module docstring). A folder that is not shared, or
+    that this cluster may not write to, is left as it is."""
+    from metadata.shared_masters import lists_dir
+    from shared_output import session
+    from shared_output.folder import read_json, write_json
 
-    folders = [Path(d) for d in (ctx.shared_dirs or [])]
-    if not folders:
+    shared = session.folder()
+    if shared is None or session.refusal():
         return
+    output_dir = Path(ctx.output_dir)
     ui_mosaics = ctx.ui_mosaics or {}
     ui_targets = ctx.ui_targets or {}
     ui_stacks = ctx.ui_stacks or {}
-    choices = sharing_choices(ctx.settings.decision_overrides)
     stacks = ctx.stacks or {}
     withheld = withheld_stacks(ui_mosaics, ui_targets, ctx.settings.decision_overrides,
                                lambda sid: stacks[sid].get() if sid in stacks else None)
-
-    for folder in folders:
-        if not dir_available(folder) or not folder.is_dir():
-            log.warning("shared master folder unavailable — not publishing", folder=str(folder))
-            continue
-        key = _published_key(folder)
-        stack_ids = stacks_shared_into(str(folder), ui_mosaics, ui_targets, ui_stacks, choices) - withheld
-        published = reconcile_folder(folder, current_masters(stack_ids), ctx.get(key) or {}, ui_stacks)
-        ctx[key] = published
-        # The folder now differs from the last scan by exactly our own files,
-        # which the next pass dedupes against our stacks: record it so the
-        # hourly check does not drain a pass over our own publish.
-        store_record(scan_shared_dir(folder))
-        log.info("shared master folder reconciled", folder=str(folder),
-                 stacks=len(stack_ids), published=len(published))
-
-
-def shared_dirs_changed(ctx) -> bool:
-    """Whether any reachable shared master folder differs from its last
-    scan — the hourly poll's reason to drain and re-identify."""
-    from metadata.library_scan import dir_available, load_record
-    from metadata.shared_masters import scan_shared_dir
-    for folder in (ctx.shared_dirs or []):
-        if not dir_available(folder):
-            continue
-        known = load_record(folder)
-        if known is None or known.fingerprint != scan_shared_dir(folder).fingerprint:
-            return True
-    return False
+    stack_ids = {sid for sid, stack in ui_stacks.items() if not stack.get("foreign")} - withheld
+    mine = {"masters": lendable(output_dir, current_masters(stack_ids), ui_stacks)}
+    path = lists_dir(output_dir) / f"{shared.cluster}.json"
+    if read_json(path) != mine:
+        write_json(path, mine)
+        log.info("listed this cluster's masters", masters=len(mine["masters"]))

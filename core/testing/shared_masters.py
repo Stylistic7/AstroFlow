@@ -95,5 +95,5 @@ def declare_identity(path: Path, *, master: str = "1d" * 8, raw: str = "2d" * 8)
     from metadata.sidecar_io import read_image_metadata
     from stacks.foreign import ForeignStack
     from stacks.master_identity import SECTION, stack_record
-    stack = ForeignStack.from_master(read_image_metadata(path), same_pipeline=None, shared_dir="")
+    stack = ForeignStack.from_master(read_image_metadata(path), same_pipeline=None)
     set_section(path, SECTION, {"master": master, "raw": raw, "stack": stack_record(stack)})
