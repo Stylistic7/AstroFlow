@@ -28,8 +28,7 @@ def checked_path(path: str) -> Path:
     if not p.is_file():
         raise ValueError(f"{p} does not exist")
     roots = [Path(r).resolve() for r in (context.input_dirs or [])]
-    if context.output_dir:
-        roots.append(Path(context.output_dir).resolve())
+    roots += [Path(d).resolve() for d in (context.output_dir, context.private_dir) if d]
     if not any(p == r or r in p.parents for r in roots):
         raise ValueError(f"{p} is outside the library roots {[str(r) for r in roots]}")
     return p

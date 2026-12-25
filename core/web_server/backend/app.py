@@ -47,6 +47,7 @@ from web_server.backend.finish_export import finish_export_bp
 from web_server.backend.router import stateful_route
 from web_server.backend.planner import planner_bp
 from web_server.backend.storage import storage_bp
+from web_server.backend.sharing import sharing_bp
 from web_server.backend.tools_api import tools_bp
 from web_server.backend.nodes import nodes_bp
 from web_server.backend.healpix import healpix_bp
@@ -107,6 +108,7 @@ def _ray_not_up(_e):
     return jsonify({"status": "starting", "detail": "AstroFlow is still starting"}), 503, {"Retry-After": "5"}
 
 app.register_blueprint(files_bp)
+app.register_blueprint(sharing_bp)
 app.register_blueprint(tiles_bp)
 app.register_blueprint(healpix_bp)
 app.register_blueprint(sky_bp)

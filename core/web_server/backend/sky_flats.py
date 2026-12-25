@@ -91,7 +91,7 @@ def _sky_flat_record(sf: dict) -> dict:
     from file_io.sidecar import get_section
     from stacks.sky_flat import sky_flat_master_path
     from stacks.sky_flat_ramp import ramp_of
-    path = sky_flat_master_path(sf["stable_hash"], context.output_dir)
+    path = sky_flat_master_path(sf["stable_hash"], context.private_dir)
     q = (get_section(path, "sky_flat") or {}) if path else {}
     try:
         ramp = ramp_of(path) if path else None
@@ -294,7 +294,7 @@ def sky_flat_thumbnail(sky_flat_id):
     from stacks.sky_flat import sky_flat_master_path
     from stacks.sky_flat_ramp import SAMPLE, ramp_of, views_of
 
-    path = sky_flat_master_path(sky_flat_id, context.output_dir)
+    path = sky_flat_master_path(sky_flat_id, context.private_dir)
     if path is None:
         abort(404, description=f"night-sky flat {sky_flat_id} is not built")
     view = request.args.get("view", "flat")

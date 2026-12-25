@@ -6,7 +6,9 @@ all three are set nothing is scanned or built (`state/actor.py`). Changing
 them re-runs the graph: a new input folder is scanned, and a new output
 folder is rebuilt, because every product is filed under the output folder.
 The scratch folder holds working files that can be deleted at any time
-(`file_io/scratch.py`).
+(`file_io/scratch.py`). The private folder keeps what the steps before a
+master make (`file_io/private.py`); it has a place of its own until the
+user chooses another.
 """
 import subprocess
 import sys
@@ -21,13 +23,27 @@ storage_bp = Blueprint("storage", __name__)
 
 
 def _current() -> dict:
+    from file_io.private import default
     scratch, output = context.scratch_dir, context.output_dir
     return {
         "input_dirs": [str(d) for d in (context.input_dirs or [])],
         "scratch_dir": str(scratch) if scratch else None,
         "output_dir": str(output) if output else None,
+        "private_dir": str(context.private_dir or default()),
         "shared_dirs": [str(d) for d in (context.shared_dirs or [])],
     }
+
+
+def for_nodes() -> dict:
+    """The folders as every machine of the cluster must see them: the
+    choices, and the private folder's mark (`file_io.private.mark`)."""
+    from file_io.private import mark
+    folders = _current()
+    try:
+        Path(folders["private_dir"]).mkdir(parents=True, exist_ok=True)
+        return {**folders, "private_mark": mark(folders["private_dir"], make=True)}
+    except OSError:
+        return {**folders, "private_mark": None}
 
 
 def _folder(raw, what: str) -> Path:
@@ -41,7 +57,7 @@ def _folder(raw, what: str) -> Path:
 
 @storage_bp.route("/api/storage", methods=["GET"])
 def get_storage():
-    return jsonify(_current())
+    return jsonify(for_nodes())
 
 
 @storage_bp.route("/api/storage", methods=["PUT"])
@@ -54,16 +70,21 @@ def put_storage():
         abort(400, description="Add at least one raw data folder")
     scratch = _folder(body.get("scratch_dir"), "Scratch folder")
     output = _folder(body.get("output_dir"), "Output folder")
+    from file_io.private import default
+    if not str(body.get("private_dir") or "").strip() or Path(body["private_dir"]).expanduser() == default():
+        default().mkdir(parents=True, exist_ok=True)
+    private = _folder(body.get("private_dir") or default(), "Private folder")
     # Shared master folders: a group's synced folder of calibrated masters
     # (`metadata.shared_masters`, `stacks.publish_shared`).
     shared = [_folder(d, "Shared master folder") for d in body.get("shared_dirs") or []]
     # Every folder stands apart from every other. Each is treated in its own
     # way: raw folders are scanned and never written, scratch is emptied,
-    # the output folder is swept of what no graph makes any more, a shared
-    # folder is synced with other people. One inside another would get both
-    # treatments.
+    # the output folder may be shared whole, the private folder never is, a
+    # shared folder is synced with other people. One inside another would
+    # get both treatments.
     named = [*(("raw data folder", d) for d in inputs), ("scratch folder", scratch),
-             ("output folder", output), *(("shared master folder", d) for d in shared)]
+             ("output folder", output), ("private folder", private),
+             *(("shared master folder", d) for d in shared)]
     for (what_a, a), (what_b, b) in combinations(named, 2):
         if a == b:
             abort(400, description=f"{a} is given twice, as a {what_a} and as a {what_b}. Each folder has one use")
@@ -73,10 +94,12 @@ def put_storage():
                                    "No folder may be inside another")
 
     changed = (inputs != list(context.input_dirs or []) or scratch != context.scratch_dir
-               or output != context.output_dir or shared != list(context.shared_dirs or []))
+               or output != context.output_dir or shared != list(context.shared_dirs or [])
+               or private != Path(_current()["private_dir"]))
     context.input_dirs = inputs
     context.scratch_dir = scratch
     context.output_dir = output
+    context.private_dir = private
     context.shared_dirs = shared
     if changed:
         state.drain_and_restart()

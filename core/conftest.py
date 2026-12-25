@@ -289,6 +289,7 @@ def identified_testdata(init_ray, tmp_path_factory):
     context.input_dirs = [input_dir]
     context.output_dir = output_dir
     context.scratch_dir = tmp_path_factory.mktemp("testdata_scratch")
+    context.private_dir = tmp_path_factory.mktemp("testdata_private")
     context.settings = Settings(
         clustering_settings=ClusteringSettings(
             min_frames_in_stack=3,

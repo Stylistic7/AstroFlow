@@ -341,6 +341,9 @@ class GraphStatus:
 class RunStats:
     num_nodes_run: int = 0
     trace: list[Node] = field(default_factory=list)
+    # Units of work left to other clusters sharing the output folder
+    # (`shared_output.turns`): {unit: the cluster making it}.
+    elsewhere: dict = field(default_factory=dict)
 
 
 class ResultDict(dict[Node, Any]):

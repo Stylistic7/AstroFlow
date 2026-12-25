@@ -314,7 +314,7 @@ def merge_sky_flats(
     return CalibrationStacksDict({**cal_stacks, **sky_flats})
 
 
-def sky_flat_master_path(stable_hash, output_dir=None) -> Path | None:
+def sky_flat_master_path(stable_hash, private_dir=None) -> Path | None:
     """The built flat for this sky-flat stack, or None when it is not on disk.
 
     Found by scanning the producer's output directory for the file whose
@@ -322,12 +322,12 @@ def sky_flat_master_path(stable_hash, output_dir=None) -> Path | None:
     argument tuple through the cache: the preview path does not have the
     dark and flat `ImageMetadata` those arguments carry, and a preview must
     never trigger a build. `gate()` locates star-flat masters the same way.
-    `output_dir`: the web server passes its own (Ray-free) context's.
+    `private_dir`: the web server passes its own (Ray-free) context's.
     """
-    if output_dir is None:
+    if private_dir is None:
         from context import context
-        output_dir = context.output_dir
-    out = Path(output_dir) / "build_sky_flat"
+        private_dir = context.private_dir
+    out = Path(private_dir) / "build_sky_flat"
     if not out.is_dir():
         return None
     for f in sorted(out.glob("*.fits")):
@@ -505,7 +505,7 @@ def read_sky_flat(path) -> np.ndarray:
 # solve, and the solver raising `PlateSolveFailedException` fails the node and
 # sends it round again forever. The OLD map solved only because its star
 # rejection leaked 16k residuals; removing them properly exposed this.
-@node(num_cpus=4, display="Fringe Frame", resources={"diskcache": 0.001})
+@node(num_cpus=4, display="Fringe Frame", private=True, resources={"diskcache": 0.001})
 def build_sky_flat(
     sky_flat: SkyFlatStack, dark: ImageMetadata | None, *, out: FitsFilePath,
 ) -> Produced:

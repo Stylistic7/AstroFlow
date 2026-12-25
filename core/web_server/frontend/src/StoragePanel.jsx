@@ -54,6 +54,7 @@ function FolderRows({ seen }) {
     ...(seen.input_dirs || []).map((c, i) => ({ label: `Raw data folder ${i + 1}`, ...c })),
     ...(seen.scratch_dir ? [{ label: 'Scratch folder', ...seen.scratch_dir }] : []),
     ...(seen.output_dir ? [{ label: 'Output folder', ...seen.output_dir }] : []),
+    ...(seen.private_dir ? [{ label: 'Private folder', ...seen.private_dir }] : []),
     ...(seen.shared_dirs || []).map((c, i) => ({ label: `Shared master folder ${i + 1}`, ...c })),
   ];
   return (
@@ -154,6 +155,66 @@ function ClusterFolders({ enabled, version }) {
   );
 }
 
+// Sharing the output folder with other people's AstroFlow (`GET/POST
+// /api/sharing`). Whoever shares it first owns it; the others join with
+// their own email address. An install the folder was not made with may not
+// write to it, and is told why.
+export function OutputSharing({ enabled }) {
+  const [state, setState] = useState(null);
+  const [email, setEmail] = useState('');
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const show = (s) => { setState(s); setEmail(s.email || ''); };
+  useEffect(() => {
+    if (!enabled) return;
+    fetch('/api/sharing').then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then(show).catch((e) => setError(String(e)));
+  }, [enabled]);
+  if (!enabled || !state) return null;
+
+  const send = async () => {
+    setBusy(true); setError(null);
+    const r = await fetch('/api/sharing', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email.trim() }),
+    });
+    setBusy(false);
+    if (!r.ok) {
+      const html = await r.text();
+      setError(new DOMParser().parseFromString(html, 'text/html').querySelector('p')?.textContent || `HTTP ${r.status}`);
+      return;
+    }
+    show(await r.json());
+  };
+  const owns = state.shared && state.owner && state.owner.trim().toLowerCase() === (state.email || '').trim().toLowerCase();
+  const action = !state.shared ? 'Share this output folder' : owns ? 'Update the folder to this AstroFlow' : 'Join with this address';
+
+  return (
+    <PanelSection title="Sharing the output folder"
+      meta={state.shared ? `shared, owned by ${state.owner}` : 'not shared'}
+      subtitle="When several people point AstroFlow at one synced output folder, each computer takes part of the work and uses what the others finish. The first to share the folder owns it: everyone works with the owner's versions of AstroFlow and its tools.">
+      <Stack spacing={1.5}>
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+          <TextField id="sharing-email" label="Your email address" value={email} size="small" fullWidth
+            onChange={(e) => setEmail(e.target.value)} placeholder="you@example.org" />
+          <Button variant="outlined" sx={{ flex: '0 0 auto' }} disabled={busy || !email.includes('@')} onClick={send}>
+            {action}
+          </Button>
+        </Box>
+        {state.refusal.map((reason) => (
+          <Alert key={reason} severity="warning">Nothing is built while this holds: {reason}.</Alert>
+        ))}
+        {state.shared && state.clusters.length > 1 && (
+          <Typography variant="body2" color="text.secondary">
+            {state.clusters.length} AstroFlow installs have worked in this folder.
+          </Typography>
+        )}
+        {error && <Alert severity="error">{error}</Alert>}
+      </Stack>
+    </PanelSection>
+  );
+}
+
 // The three kinds of folder nothing runs without.
 const complete = (s) => Boolean(s.input_dirs.length && s.scratch_dir && s.output_dir);
 
@@ -163,16 +224,18 @@ export default function StoragePanel() {
   const [inputs, setInputs] = useState([]);
   const [scratch, setScratch] = useState('');
   const [output, setOutput] = useState('');
+  const [privateDir, setPrivateDir] = useState('');
   const [shared, setShared] = useState([]);
   const [error, setError] = useState(null);
   const [status, setStatus] = useState(null);
   const [saving, setSaving] = useState(false);
 
-  const load = (s) => {
+  const load = ({ private_mark: _, ...s }) => {
     setSaved(s);
     setInputs(s.input_dirs.length ? s.input_dirs : ['']);
     setScratch(s.scratch_dir || '');
     setOutput(s.output_dir || '');
+    setPrivateDir(s.private_dir || '');
     setShared(s.shared_dirs || []);
   };
 
@@ -187,6 +250,7 @@ export default function StoragePanel() {
     input_dirs: inputs.map((d) => d.trim()).filter(Boolean),
     scratch_dir: scratch.trim(),
     output_dir: output.trim(),
+    private_dir: privateDir.trim(),
     shared_dirs: shared.map((d) => d.trim()).filter(Boolean),
   };
   const dirty = JSON.stringify(wanted) !== JSON.stringify(saved);
@@ -214,8 +278,9 @@ export default function StoragePanel() {
   return (
     <PanelPage title={TITLE} intro={
       'AstroFlow reads your raw frames from the raw data folders, including every folder inside them, '
-      + 'and never changes them. Everything it makes (calibrated frames, stacks, mosaics, previews) '
-      + 'goes into the output folder. Working files that are only needed while something is being built '
+      + 'and never changes them. The masters it makes, and everything made from them (mosaics, colour images), '
+      + 'go into the output folder. What it works out on the way to a master (the stack of each kind of frame, '
+      + 'star flats, dust maps, previews of single frames) stays in the private folder. Working files that are only needed while something is being built '
       + 'go into the scratch folder, which can be emptied at any time. A shared master folder is how a group pools calibrated masters: '
       + 'masters you share are copied in, and everyone else\'s are read from it. '
       + 'No folder may be inside another.'}>
@@ -250,6 +315,12 @@ export default function StoragePanel() {
           </Alert>
         )}
       </PanelSection>
+      <PanelSection title="Private folder"
+        subtitle="Kept like the output folder, and never shared. With more than one machine, choose a folder on a disk they all reach at the same path.">
+        <FolderField id="private-dir" label="Private folder" value={privateDir} onChange={setPrivateDir}
+          prompt="Choose where AstroFlow keeps what it makes on the way to a master" />
+      </PanelSection>
+      <OutputSharing enabled={Boolean(saved.output_dir)} />
       <PanelSection title="Shared master folders" meta={`${wanted.shared_dirs.length} folder${wanted.shared_dirs.length === 1 ? '' : 's'}`}
         subtitle="A folder a group keeps in sync (Dropbox, Drive, Syncthing — your choice). Only the stacked, calibrated masters you choose to share are copied in; everyone else's appear on your starmap and join your mosaics when the same pipeline made them.">
         <Stack spacing={1.5}>

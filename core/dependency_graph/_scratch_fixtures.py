@@ -139,3 +139,38 @@ def top(builder, seed, config) -> Graph:
 def exposed_source(seed) -> Graph:
     """`_sc_source` in a top-level graph: a product."""
     return Graph(trace(lambda: _sc_source(seed)))
+
+
+@node(private=True)
+def _sc_stack(seed: int, *, out: FitsFilePath) -> Produced:
+    """A step before the master: its image is the owner's alone."""
+    _note("_sc_stack")
+    _write(out, seed)
+    return Produced(out)
+
+
+@node(private=True, display="Stack")
+def _sc_shown_stack(seed: int, *, out: FitsFilePath) -> Produced:
+    """A step before the master that the user is shown."""
+    _note("_sc_shown_stack")
+    _write(out, seed)
+    return Produced(out)
+
+
+def master_plain(seed, config) -> Graph:
+    """_sc_stack ─▶ _sc_terminal in a graph nobody declared."""
+    return Graph(trace(lambda: record(_sc_done, _sc_terminal(config, _sc_stack(seed)))))
+
+
+@subgraph
+def build_master(seed, config):
+    """_sc_shown_stack ─▶ _sc_middle ─▶ _sc_terminal: the stack is interior
+    and shown, so it is kept; it is private, so not in the output folder."""
+    return _sc_terminal(config, _sc_middle(config, _sc_shown_stack(seed)))
+
+
+@subgraph
+def build_private_end(seed, config):
+    """A subgraph that ends in a private image."""
+    del config
+    return _sc_stack(seed)

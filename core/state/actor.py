@@ -51,6 +51,19 @@ def _announce(state: State, action: Action) -> tuple[State, list[Action]]:
     return state, []
 
 
+def _may_not_write() -> bool:
+    """Whether a shared output folder is closed to this install: it was
+    made with other versions, or this install has not joined it
+    (`shared_output.session.refusal`). Everything a run makes goes to the
+    output folder, so then nothing runs."""
+    from shared_output.session import refusal
+    reasons = refusal()
+    if reasons:
+        print("### The shared output folder is read-only for this AstroFlow; not running the graph: "
+              + "; ".join(reasons))
+    return bool(reasons)
+
+
 @ray.remote
 def command_done() -> None:
     pass
@@ -62,6 +75,12 @@ def command_done() -> None:
 class StateActor:
     def __init__(self):
         self.state = State()
+        # A library set up before there was a private folder keeps its
+        # private images in the default place (`file_io.private`).
+        if context.output_dir and context.private_dir is None:
+            from file_io.private import default
+            default().mkdir(parents=True, exist_ok=True)
+            context.private_dir = default()
         self._q: deque[Action] = deque()
         self._busy = False
         self._cv = Condition()
@@ -163,12 +182,14 @@ class StateActor:
         trim()
 
         try:
-            run_graph(
+            _, stats = run_graph(
                 graph,
                 status_fn=status_fn,
                 status_interval=5,
                 drain_event=self._drain_event,
             )
+            if stats.elsewhere:
+                self._look_again()
         except GraphCancelled:
             print("### Graph drained; restart already enqueued")
             from context.context import _get_namespace
@@ -218,6 +239,25 @@ class StateActor:
         # else in the output folder is ever deleted for the user.
         return state, [Action(type="announce", message="reload_data")]
 
+    def _look_again(self) -> None:
+        """Other clusters sharing the output folder are making part of what
+        this run wanted: run again in a while, to use what they finished and
+        to take over what they dropped. One timer however many runs ask."""
+        from threading import Timer
+        from shared_output.session import LOOK_AGAIN_S
+        if getattr(self, "_again", None) is not None and self._again.is_alive():
+            return
+
+        def go():
+            with self._cv:
+                queued = any(a.get("type") == "run_entire_graph" for a in self._q)
+            if not queued:
+                self.enqueue(Action(type="run_entire_graph"))
+
+        self._again = Timer(LOOK_AGAIN_S, go)
+        self._again.daemon = True
+        self._again.start()
+
     # TODO: Complete this. The goal is to iterate over the graph's dry run result,
     # deleting all of the cached results, and then running the Graph again. This
     # should be a generic operation.
@@ -241,6 +281,8 @@ class StateActor:
                 # A fresh install: nothing to scan or build until the user
                 # picks folders (Folders page, web_server/backend/storage.py).
                 print("### Folders not chosen yet (input, scratch, output); not running the graph")
+            case "update_settings" | "run_entire_graph" if _may_not_write():
+                pass
             case "update_settings" | "run_entire_graph":
                 # PHASE 1 — previews to COMPLETION before any heavy work: the
                 # Subframe defaults exist for every mosaic before the main

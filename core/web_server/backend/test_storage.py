@@ -9,10 +9,13 @@ import web_server.backend.storage as storage
 
 
 @pytest.fixture
-def client(monkeypatch):
-    ctx = SimpleNamespace(input_dirs=None, scratch_dir=None, output_dir=None, shared_dirs=None)
+def client(monkeypatch, tmp_path_factory):
+    ctx = SimpleNamespace(input_dirs=None, scratch_dir=None, output_dir=None, private_dir=None, shared_dirs=None)
     restarts = []
     monkeypatch.setattr(storage, "context", ctx)
+    import file_io.private
+    ctx.default_private = tmp_path_factory.mktemp("home") / "private"
+    monkeypatch.setattr(file_io.private, "default", lambda: ctx.default_private)
     import state.actor
     monkeypatch.setattr(state.actor, "state", SimpleNamespace(drain_and_restart=lambda: restarts.append(1)))
     app = flask.Flask(__name__)
@@ -23,8 +26,23 @@ def client(monkeypatch):
 
 
 def test_a_fresh_install_has_no_folders(client):
-    assert client.get("/api/storage").get_json() == {
-        "input_dirs": [], "scratch_dir": None, "output_dir": None, "shared_dirs": []}
+    seen = client.get("/api/storage").get_json()
+    mark = seen.pop("private_mark")
+    assert seen == {"input_dirs": [], "scratch_dir": None, "output_dir": None,
+                    "private_dir": str(client.ctx.default_private), "shared_dirs": []}
+    assert mark and (client.ctx.default_private / ".astroflow-private").read_text() == mark
+
+
+def test_the_private_folder_has_a_place_until_another_is_chosen(client, tmp_path):
+    raw, scratch, out, mine = tmp_path / "raw", tmp_path / "scratch", tmp_path / "out", tmp_path / "mine"
+    raw.mkdir(), scratch.mkdir(), out.mkdir(), mine.mkdir()
+    body = {"input_dirs": [str(raw)], "scratch_dir": str(scratch), "output_dir": str(out)}
+    assert client.put("/api/storage", json=body).get_json()["private_dir"] == str(client.ctx.default_private)
+    assert client.ctx.private_dir == client.ctx.default_private and client.restarts == [1]
+    assert client.put("/api/storage", json={**body, "private_dir": str(mine)}).status_code == 200
+    assert client.ctx.private_dir == mine and client.restarts == [1, 1]
+    r = client.put("/api/storage", json={**body, "private_dir": str(out)})
+    assert r.status_code == 400 and b"given twice" in r.data
 
 
 def test_saving_folders_stores_them_and_reruns_the_graph(client, tmp_path):

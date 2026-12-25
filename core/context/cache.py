@@ -172,7 +172,9 @@ _DURABLE_STR_KEYS = frozenset(
         "input_dirs",
         "scratch_dir",
         "output_dir",
+        "private_dir",
         "shared_dirs",
+        "sharing_email",
         "astrometry_index_dir",
         "tool_paths",
         # --- user curation (reason 1: an eviction loses user work) ---

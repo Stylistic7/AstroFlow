@@ -232,7 +232,7 @@ def test_scaled_star_flat_runs_into_stack_files_on_real_frames(test_context, tmp
 
     g2 = trace(top, stack, config)
     run_graph(g2, debug=True)
-    master = next(p for p in Path(context.output_dir).rglob("stack_files/*.xisf")
+    master = next(p for p in Path(context.private_dir).rglob("stack_files/*.xisf")
                   if str(read_header(p).get("STBLHASH")) == stack.stable_hash)
     assert master.exists(), "mock WBPP produced no master for the light stack"
     assert abs(get_section(master, GAIN_SECTION)[STAR_FLAT_ID]["k"] - gain.k) < 1e-9

@@ -35,8 +35,8 @@ _refreshing = threading.Lock()
 
 
 def _settings() -> dict:
-    from web_server.backend.storage import _current
-    return _current()
+    from web_server.backend.storage import for_nodes
+    return for_nodes()
 
 
 def fresh_reports(live_hosts: set[str], now: float | None = None) -> list[dict]:
@@ -142,7 +142,7 @@ def summarize(settings: dict, folder_nodes: list[dict], reports: list[dict],
         if n.get("error"):
             folders.append(("warning", f"{_name(n)} did not answer the folder check: {n['error']}"))
             continue
-        for check in [*n["input_dirs"], *(c for c in (n.get("scratch_dir"), n.get("output_dir")) if c), *n["shared_dirs"]]:
+        for check in [*n["input_dirs"], *(c for c in (n.get("scratch_dir"), n.get("output_dir"), n.get("private_dir")) if c), *n["shared_dirs"]]:
             if not check["ok"]:
                 folders.append(("blocker", f"{check['path']}{where(n)}: {check['problem']}"))
     for r in reports:

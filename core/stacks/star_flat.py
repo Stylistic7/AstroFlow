@@ -529,7 +529,7 @@ def solve_and_write(star_flat: StarFlatStack, dest, *, cells=CELLS, mag_window=M
 # 61 MP primary was refused by the thumbnail budget -> silent 404
 # (2026-09-09). Decorator lists are stripped from the structural hash,
 # so adding this does NOT re-key the 91 existing masters.
-@node(num_cpus=4, display="Star Flat", resources={"diskcache": 0.001}, declares_identity=True)
+@node(num_cpus=4, display="Star Flat", private=True, resources={"diskcache": 0.001}, declares_identity=True)
 def build_star_flat(star_flat: StarFlatStack, cells: tuple, mag_window: tuple, *,
                     out: FitsFilePath) -> Produced:
     """The group's master flat (see `solve_and_write`). The solve settings

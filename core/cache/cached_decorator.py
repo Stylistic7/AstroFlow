@@ -350,8 +350,14 @@ def make_cached_decorator(
         identity_root: bool = False,
         declares_identity: bool = False,
         sidecar_witness: bool = False,
+        adopt: Optional[Callable] = None,
     ) -> Callable:
         """Wrap `func` with caching keyed by `canonical_call_hash(args)`.
+
+        `adopt(*args, **kwargs)`: the call's result if the output folder
+        already holds its finished product, whoever made it, else None
+        (`products.done_record`). Asked whenever this cluster's own cache
+        has nothing usable, so work found in a shared folder is not redone.
 
         `sidecar_witness`: the op's result is not a file of its own, so each
         run stamps its call hash into its image's sidecar and a hit is valid
@@ -362,8 +368,32 @@ def make_cached_decorator(
         move with code or the library. Every other entity result is DERIVED
         and carries its producer's call hash (see the stamp below)."""
         func = _beartype(func)
+        returns = inspect.signature(func).return_annotation
+        hands_on_its_image = sidecar_witness and getattr(returns, "__name__", returns) == "ImageMetadata"
 
-        def _key_and_lookup(bound, scratch: bool = False):
+        def _adopted(key, bound, carrier=None):
+            """This call's result, taken from a finished product in the
+            output folder and entered into this cluster's cache; `_MISSING`
+            when there is none. Never raises: no adoption only means the
+            step runs."""
+            try:
+                if adopt is not None:
+                    found = adopt(*bound.args, **bound.kwargs)
+                elif hands_on_its_image:
+                    from products.done_record import adopt_annotation
+                    found = adopt_annotation(func.__name__, key[1], carrier or _witness_carrier(None, bound))
+                else:
+                    return _MISSING
+            except Exception as e:
+                print(f"### adopt: {key} could not be looked for: {e!r}")
+                return _MISSING
+            if found is None:
+                return _MISSING
+            print(f"### adopted: {key[0]} {key[1]}")
+            _resolve_cache()[key] = strip_refs(found)
+            return found
+
+        def _key_and_lookup(bound, scratch: bool = False, carrier=None):
             call_hash = canonical_call_hash(*bound.args, **bound.kwargs)
             key = (func.__name__, call_hash)
             start_time = time.time()
@@ -372,6 +402,8 @@ def make_cached_decorator(
             # miss is distinguished without a separate `__contains__` hit.
             cached_raw = _resolve_cache().get(key, _MISSING)
             elapsed_time = time.time() - start_time
+            if cached_raw is _MISSING:
+                cached_raw = _adopted(key, bound, carrier)
             if cached_raw is _MISSING:
                 debug_print(f"cache miss: {key}")
                 return key, call_hash, False, None
@@ -387,17 +419,24 @@ def make_cached_decorator(
                 )
             missing = _cached_path_missing(cached)
             if missing is not None:
-                debug_print(
-                    f"cache hit on stale entry: {key} -> {missing} no "
-                    f"longer on disk, treating as miss"
-                )
-                return key, call_hash, False, None
+                # The file may be where this call's product belongs now (a
+                # folder that was moved, or chosen anew): then it is adopted.
+                cached = _adopted(key, bound, carrier)
+                if cached is _MISSING:
+                    debug_print(
+                        f"cache hit on stale entry: {key} -> {missing} no "
+                        f"longer on disk, treating as miss"
+                    )
+                    return key, call_hash, False, None
             working = _scratch_file(cached)
             if working is not None and not scratch:
                 # A working copy, made while this call was interior to a
                 # subgraph. This caller's result has to outlive scratch.
-                debug_print(f"cache hit on a scratch copy: {key}, treating as miss")
-                return key, call_hash, False, None
+                cached = _adopted(key, bound, carrier)
+                if cached is _MISSING:
+                    debug_print(f"cache hit on a scratch copy: {key}, treating as miss")
+                    return key, call_hash, False, None
+                working = None
             if working is not None:
                 from file_io.scratch import used
                 used(working)
@@ -639,7 +678,7 @@ def make_cached_decorator(
         wrapper.call_key = call_key
 
         def cached_value(*args, injected_context=None,
-                         log_hit: bool = False, scratch: bool = False, **kwargs):
+                         log_hit: bool = False, scratch: bool = False, carrier=None, **kwargs):
             """(hit, value): a read-only probe of this call's cache entry —
             never executes the body. `hit` follows the same validity rules as
             a real lookup (including the stale-on-disk check), so a builder
@@ -654,9 +693,12 @@ def make_cached_decorator(
             inform a decision rather than replace a dispatch.
 
             `scratch=True` asks as an interior node of a subgraph would: a
-            copy in scratch is as good as one in the output folder."""
+            copy in scratch is as good as one in the output folder.
+
+            `carrier`: the path of the image this call annotates, for a
+            caller whose arguments are traced handles, which carry no path."""
             bound = _bind_args(func, args, kwargs, injected_context)
-            _, call_hash, valid, cached = _key_and_lookup(bound, scratch)
+            _, call_hash, valid, cached = _key_and_lookup(bound, scratch, carrier)
             if valid and log_hit:
                 _log_node_exec(func.__name__, call_hash, "hit", result=cached)
             return (valid, cached if valid else None)
@@ -701,13 +743,13 @@ def make_cached_decorator(
 
         def remote(self, func=None, *, canonical_call_hash=None, cache_key_narrow=None,
                    identity_root=False, declares_identity=False, sidecar_witness=False,
-                   **ray_opts):
+                   adopt=None, **ray_opts):
             def go(f):
                 cch = canonical_call_hash or _default_canonical_call_hash(f, cache_key_narrow)
                 return decorate(f, canonical_call_hash=cch, ray_opts=ray_opts,
                                 identity_root=identity_root,
                                 declares_identity=declares_identity,
-                                sidecar_witness=sidecar_witness)
+                                sidecar_witness=sidecar_witness, adopt=adopt)
             if func is None:
                 return go
             return go(func)

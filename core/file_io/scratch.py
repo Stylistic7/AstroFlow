@@ -50,11 +50,17 @@ def in_scratch(path) -> bool:
     return NAME in Path(path).parts
 
 
-def root_for(output_dir) -> Path:
+def root_for(output_dir, private: bool = False) -> Path:
     """The folder this call's image belongs under: scratch while the
-    executor runs an interior node, the output folder otherwise (a trace,
-    a probe, a terminal)."""
-    return scratch_root() if _WRITING.get() else Path(output_dir)
+    executor runs an interior node; otherwise (a trace, a probe, a
+    terminal) the private folder for a step before the master
+    (`file_io.private`), the output folder for everything else."""
+    if _WRITING.get():
+        return scratch_root()
+    if private:
+        from file_io.private import private_root
+        return private_root()
+    return Path(output_dir)
 
 
 @contextmanager

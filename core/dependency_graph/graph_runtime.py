@@ -101,6 +101,31 @@ def _kept_in_scope(graph, terminals: tuple) -> set:
     return kept
 
 
+def _unit_of(graph: Graph, name: str) -> "str | None":
+    """The name of a declared subgraph as a unit of work (`shared_output.turns`):
+    the same on every cluster, because it is made of the calls its terminals
+    are keyed by. None when a terminal has no key, or is kept in the private
+    folder, where no other cluster sees it (`file_io.private`)."""
+    try:
+        import xxhash
+        from dependency_graph.classes import reconstruct_call_args
+        declared = graph.terminals
+        calls = []
+        for raw in (declared if isinstance(declared, tuple) else [declared]):
+            terminal = canonicalize_node(raw)
+            if getattr(terminal.task, "_private", False):
+                return None
+            positions = getattr(raw, "_dep_positions", None)
+            deps = list(graph.get(raw, []) or [])
+            if positions is not None:
+                deps = deps[: len(positions)]
+            calls.append("/".join(terminal.task.call_key(
+                *reconstruct_call_args(list(terminal.args), deps, positions))))
+        return f"{name}-{xxhash.xxh64('|'.join(sorted(calls))).hexdigest()}"
+    except Exception:
+        return None
+
+
 def _terminals_cache_hit(graph: Graph, scratch: bool = False) -> "tuple[bool, Any]":
     """`(hit, value)` for a subgraph's terminals — a read-only cache probe
     that never executes anything. A hit needs every terminal; the value is
@@ -123,6 +148,7 @@ def _terminals_cache_hit(graph: Graph, scratch: bool = False) -> "tuple[bool, An
     """
     try:
         from dependency_graph.classes import reconstruct_call_args
+        from dependency_graph.tracing import image_of
 
         declared = getattr(graph, "terminals", None)
         terminals = (_last_nodes(graph) if declared is None
@@ -139,8 +165,9 @@ def _terminals_cache_hit(graph: Graph, scratch: bool = False) -> "tuple[bool, An
             deps = list(graph.get(raw, []) or [])
             if positions is not None:
                 deps = deps[: len(positions)]
+            carrier = image_of(graph, raw) if getattr(terminal.task, "_annotates", False) else None
             hit, value = cached_value(*reconstruct_call_args(list(terminal.args), deps, positions),
-                                      scratch=scratch)
+                                      scratch=scratch, carrier=carrier)
             if not hit:
                 return (False, None)
             values.append(value)
@@ -191,6 +218,12 @@ class GraphRuntime:
 
         self._started: set[Node] = set()
         self._done: set[Node] = set()
+        # An output folder shared with other clusters (`shared_output.turns`),
+        # all three kept on the root: who runs what, the nodes waiting for a
+        # claim to settle and until when, and the unit each running node holds.
+        self.turns = None
+        self.not_before: dict[tuple, float] = {}
+        self._units: dict[Node, str] = {}
         # (started_at, ray node id or None) per started node — what
         # `running_snapshot` publishes as "running where, since when".
         self._placement: dict[Node, tuple[float, str | None]] = {}
@@ -386,6 +419,17 @@ class GraphRuntime:
                 if hit:
                     self._mark_done(node, value, logs, succeeded=True)
                     return
+            # Not made yet, anywhere. In a shared output folder a declared
+            # subgraph is one cluster's to run: find out whether it is ours.
+            if (is_scope and self._root.turns is not None and not self.writes_to_scratch(node)
+                    and not self.turn_for(node, _unit_of(result, node.task._function.__name__))):
+                if (self, node) in self._root.not_before:
+                    # Claimed, not settled: the builder is offered again then.
+                    self._started.discard(node)
+                    self._placement.pop(node, None)
+                    self._ready.add(node)
+                    self._newly_ready.append(node)
+                return
             # Preflight the dynamic subgraph before splicing it in, exactly as
             # run_graph does for the top-level graph. Without this, a subgraph
             # whose deliverables are ALREADY on disk still re-dispatches its
@@ -420,6 +464,30 @@ class GraphRuntime:
             # cleanup decisions accordingly.
             succeeded = result is not Skipped and result is not NeverRun
             self._mark_done(node, result, logs, succeeded=succeeded)
+
+    def in_subgraph(self) -> bool:
+        """Whether this runtime runs a declared subgraph, or part of one."""
+        return self._kept is not None or (self.parent is not None and self.parent.in_subgraph())
+
+    def turn_for(self, node: Node, unit: "str | None") -> bool:
+        """Whether this cluster goes ahead with `node`, a unit of work in a
+        shared output folder (`shared_output.turns`). When it does not, the
+        node is either waiting for its claim to settle (`not_before` says
+        until when; the caller offers it again) or concluded here as skipped,
+        because another cluster is making it."""
+        root = self._root
+        if root.turns is None or unit is None:
+            return True
+        answer = root.turns.ask(unit)
+        if answer is None:
+            root._units[node] = unit
+            return True
+        if isinstance(answer, float):
+            root.not_before[(self, node)] = answer
+            return False
+        print(f"### shared: {unit} is being made by cluster {answer}; left for a later run")
+        self._mark_done(node, Skipped, [], succeeded=False)
+        return False
 
     def node_failed(self, node: Node, error: Exception, logs: list[Any] | None = None) -> None:
         """Report that a node raised an exception."""
@@ -462,6 +530,9 @@ class GraphRuntime:
         self.results[node] = result
         self.logs[node] = logs
         self._done.add(node)
+        unit = self._root._units.pop(node, None)
+        if unit is not None:
+            self._root.turns.done(unit)
         self._touch()
         self._done_per_fn[node.task._function.__name__] += 1
         self._ready.discard(node)

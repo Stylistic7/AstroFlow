@@ -40,7 +40,7 @@ def inputs_key(context, now: datetime | None = None) -> list:
     even when nothing else moved. The code version is in it so a deploy
     never serves yesterday's planner as current."""
     from state.code_version import deployed_code_version
-    masters = Path(context.output_dir, "stack_files")
+    masters = Path(context.private_dir, "stack_files")
     newest = max((p.stat().st_mtime for p in masters.glob("*.xisf.json")), default=0.0)
     now = now or datetime.now(timezone.utc)
     return [repr(sorted(map(tuple, context.shopping_cart or []))), round(newest),

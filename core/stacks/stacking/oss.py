@@ -179,6 +179,7 @@ def _stack_files_oss_narrow(args, kwargs):
 @node(
     display="Master",
     final=True,
+    private=True,
     cache_key_narrow=_stack_files_oss_narrow,
     auto_memory=True,
 )

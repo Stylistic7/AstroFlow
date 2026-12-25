@@ -31,6 +31,7 @@ def make_test_context() -> tuple[
     context.output_dir = Path(output_dir_obj.name)
     scratch_dir_obj = tempfile.TemporaryDirectory()
     context.scratch_dir = Path(scratch_dir_obj.name)
+    context.private_dir = Path(scratch_dir_obj.name) / "private"
 
     context.settings = Settings(
         clustering_settings=ClusteringSettings(

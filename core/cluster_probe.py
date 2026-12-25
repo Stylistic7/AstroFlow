@@ -151,12 +151,30 @@ def check_folder(path: str, *, write: bool = False, must_hold_files: bool = True
     return {"path": path, "ok": True, "problem": "", "free_gb": free}
 
 
+def _private_here(folders: dict) -> dict | None:
+    """The private folder as this node sees it. Its default is inside the
+    user's own Pictures folder, which every machine has: a worker that
+    finds a folder there has found its own, not the head's, unless the
+    head's mark is in it (`file_io.private.mark`)."""
+    from file_io.private import mark
+    private = folders.get("private_dir")
+    if not private:
+        return None
+    seen = check_folder(private, write=True, must_hold_files=False)
+    if seen["ok"] and mark(private) != folders.get("private_mark"):
+        return {**seen, "ok": False,
+                "problem": "A different folder from the head's, at the same path. Choose a private folder "
+                           "on a disk every machine of the cluster reaches at this path"}
+    return seen
+
+
 def folders_here(folders: dict) -> dict:
     """The head's chosen folders as this node sees them: `folders` is the
-    Folders page's `{"input_dirs", "scratch_dir", "output_dir", "shared_dirs"}`; the result
+    Folders page's `{"input_dirs", "scratch_dir", "output_dir", "private_dir", "shared_dirs"}`; the result
     has the same keys with a `check_folder` result per folder."""
     scratch, output = folders.get("scratch_dir"), folders.get("output_dir")
     return {
+        "private_dir": _private_here(folders),
         "input_dirs": [check_folder(d) for d in folders.get("input_dirs") or []],
         "scratch_dir": check_folder(scratch, write=True, must_hold_files=False) if scratch else None,
         "output_dir": check_folder(output, write=True, must_hold_files=False) if output else None,
@@ -166,7 +184,8 @@ def folders_here(folders: dict) -> dict:
 
 def folder_problems(seen: dict) -> list[str]:
     """One sentence per folder that is not usable in a `folders_here` result."""
-    checks = [*seen["input_dirs"], *(c for c in (seen["scratch_dir"], seen["output_dir"]) if c), *seen["shared_dirs"]]
+    checks = [*seen["input_dirs"], *(c for c in (seen["scratch_dir"], seen["output_dir"], seen.get("private_dir")) if c),
+              *seen["shared_dirs"]]
     return [f"{c['path']}: {c['problem']}" for c in checks if not c["ok"]]
 
 

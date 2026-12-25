@@ -140,7 +140,7 @@ def test_quarantine_triggers_restack(test_context) -> None:
     # for the only master that was produced — there's just one stack in
     # this test.
     from pathlib import Path
-    master_dir = Path(context.output_dir) / "stack_files"
+    master_dir = Path(context.private_dir) / "stack_files"
     masters = list(master_dir.glob("*.xisf"))
     assert len(masters) == 1, (
         f"Expected exactly one stack_files master, found: {masters}"

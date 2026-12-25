@@ -112,7 +112,7 @@ def plan(context, now: datetime | None = None) -> dict:
     night, noon_utc = explain._upcoming(lon, lat, now)
     rigs = inventory.rigs(context)
     cands_by_rig, unassignable = inventory.candidates(context, rigs)
-    depths = inventory.master_depths(context.output_dir)
+    depths = inventory.master_depths(context.private_dir)
 
     # --- the month: supply, weather, demand, edges, one solve -------------
     hz = horizon.dark_blocks(lon, lat, noon_utc)

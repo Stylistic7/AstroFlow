@@ -188,7 +188,7 @@ def combine_dust_map(files, block: int = BLOCK) -> tuple[np.ndarray, int]:
     return np.nan_to_num(out, nan=1.0).astype(np.float32), len(maps)
 
 
-@node(num_cpus=1, resources={"diskcache": 0.001})
+@node(num_cpus=1, private=True, resources={"diskcache": 0.001})
 def measure_dust_run(run: Run, *, out: FitsFilePath) -> Produced:
     """The dust map of one run: the temporal median of its flattened,
     star-masked subs at BLOCK resolution. Head-pinned like every reader of

@@ -13,6 +13,7 @@ from metadata.classes import ImageMetadata
 @node(
     display="Subframe",
     final=True,
+    private=True,
     resources={"fastest_storage": 0.001},
 )
 def store_mosaic_color_channel_subframe(

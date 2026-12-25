@@ -384,7 +384,7 @@ def _scratch_parent(dest: Path, need_bytes: int) -> Path:
         return local
     return dest.parent
 
-@node(display="Master", final=True, cache_key_narrow=_stack_files_narrow,
+@node(display="Master", final=True, private=True, cache_key_narrow=_stack_files_narrow,
       num_cpus=SIRIL_CPUS, resources={"Siril": 0.001}, scheduling_strategy="SPREAD",
       auto_memory=True)
 def integrate_with_siril(

@@ -102,7 +102,7 @@ def site(context) -> tuple[float, float]:
     raise RuntimeError("no rig reports a location")
 
 
-def master_depths(output_dir) -> dict[str, tuple[float, float, dict | None]]:
+def master_depths(private_dir) -> dict[str, tuple[float, float, dict | None]]:
     """`{stack stable_hash: (noise, master integration s, analysis)}` from the
     newest master on disk per stack, from the first family in MASTER_GLOBS
     that has one (STBLHASH from its header, noise and integration from the
@@ -117,7 +117,7 @@ def master_depths(output_dir) -> dict[str, tuple[float, float, dict | None]]:
     from metadata.sidecar_io import read_image_metadata
     newest: dict[str, tuple[int, float, Path]] = {}    # stack -> (family rank, mtime, path)
     for rank, pattern in enumerate(MASTER_GLOBS):
-        for path in Path(output_dir).glob(pattern):
+        for path in Path(private_dir).glob(pattern):
             try:
                 sid = str(read_header(path).get("STBLHASH") or "")
                 mtime = path.stat().st_mtime
@@ -239,7 +239,7 @@ def _overlaps(a, b) -> bool:
 def candidates(context, rig_list: list[Rig]) -> tuple[dict[str, list[Candidate]], list[str]]:
     """`{rig key: candidates}` for the cart, and the cart objects no rig can shoot."""
     cart = list(context.shopping_cart or [])
-    depths = master_depths(context.output_dir)
+    depths = master_depths(context.private_dir)
     groups: dict[str, tuple[str | None, list[str]]] = {}
     for kind, oid, _ in cart:
         if kind == "mosaic" and oid in context.mosaics:

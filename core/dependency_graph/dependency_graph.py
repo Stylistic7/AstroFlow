@@ -204,6 +204,24 @@ def _call_key(rt, node) -> "tuple | None":
         return None
 
 
+def _shared_unit(rt, node) -> "str | None":
+    """The name of `node` as a unit of work in a shared output folder
+    (`shared_output.turns`): a step that writes an image to the output
+    folder. A subgraph is a unit as a whole (`GraphRuntime.node_completed`),
+    so the steps inside one are not; nor is a step before the master, whose
+    image no other cluster sees (`file_io.private`)."""
+    if (not getattr(node.task, "_makes_image", False) or getattr(node.task, "_private", False)
+            or rt.in_subgraph()):
+        return None
+    try:
+        args = rt.make_fn_args(node)
+        if any(x in [NeverRun, Skipped] for x in args):
+            return None     # it cannot run: nothing to claim (`_submit_node` skips it)
+        return "-".join(node.task.call_key(*args))
+    except Exception:
+        return None
+
+
 def _complete_if_cached(rt, node) -> bool:
     """DRIVER-SIDE HIT SHORT-CIRCUIT — the admission decision "this node
     needs no dispatch at all". Probes the node's cache entry read-only and,
@@ -561,6 +579,12 @@ def run_graph(
     # and `GraphRuntime._delete_intermediates`. No global registry, no
     # refcounts, nothing to wire up here.
     root = GraphRuntime(graph)
+    if not dry_run:
+        # None unless the output folder is shared with other clusters.
+        from shared_output.session import turns
+        root.turns = turns()
+        if root.turns is not None:
+            root.turns.tick(0)      # say we are here, and see who else is
 
     # Constants; tune per cluster/workload. 2x cores (was 4x): each in-flight
     # slot is a fresh Python worker carrying the full scientific stack (~0.3-1 GB
@@ -694,8 +718,19 @@ def run_graph(
                 rt, node = ready_cache.pop()
                 if rt.started(node):
                     continue
+                if (rt, node) in root.not_before:
+                    if root.not_before[(rt, node)] > time.time():
+                        retained.append((rt, node))     # its claim has not settled
+                        continue
+                    del root.not_before[(rt, node)]
                 if not dry_run and _complete_if_cached(rt, node):
                     _pull_ready()  # its dependents may be hits too: chase them now
+                    continue
+                if root.turns is not None and not rt.turn_for(node, _shared_unit(rt, node)):
+                    if (rt, node) in root.not_before:
+                        retained.append((rt, node))
+                    else:
+                        _pull_ready()               # left to another cluster: its dependents skip
                     continue
                 need_custom = _declared_custom_resources(node.task)
                 need_mem = _node_mem(rt, node)
@@ -797,7 +832,11 @@ def run_graph(
             if retained:
                 ready_cache.extend(reversed(retained))
 
+            if root.turns is not None:
+                root.turns.tick(num_nodes_run)
             if not pending:
+                if root.not_before:
+                    time.sleep(1.0)     # nothing to do but wait for a claim to settle
                 break
 
             k = min(WAIT_BATCH, len(pending))
@@ -880,6 +919,8 @@ def run_graph(
             # exactly the one whose leftover work needs naming. (Crash exits
             # like WorkerCrashedError still skip it; the retry pass reports.)
             _report_pass_end(root)
+            if root.turns is not None:
+                root.turns.close()
             raise GraphCancelled("Graph run drained")
 
     assert not root.is_active()
@@ -892,9 +933,18 @@ def run_graph(
     _report_disk_bloat(root)
     _report_pass_end(root)
 
+    elsewhere = {}
+    if root.turns is not None:
+        root.turns.close()
+        elsewhere = dict(root.turns.elsewhere)
+        if elsewhere:
+            print(f"### shared: {len(elsewhere)} units are being made by other clusters "
+                  f"({', '.join(sorted(set(elsewhere.values())))})")
+
     return root.final_result, RunStats(
         num_nodes_run=num_nodes_run,
         trace=trace_list,
+        elsewhere=elsewhere,
     )
 
 

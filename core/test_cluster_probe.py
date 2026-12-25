@@ -63,8 +63,18 @@ def test_an_output_folder_this_machine_cannot_write_is_a_problem(tmp_path):
 
 def test_no_output_folder_chosen_yet_is_simply_absent(tmp_path):
     seen = cp.folders_here({"input_dirs": [], "scratch_dir": None, "output_dir": None, "shared_dirs": []})
-    assert seen == {"input_dirs": [], "scratch_dir": None, "output_dir": None, "shared_dirs": []}
+    assert seen == {"input_dirs": [], "scratch_dir": None, "output_dir": None, "private_dir": None, "shared_dirs": []}
     assert cp.folder_problems(seen) == []
+
+
+def test_a_private_folder_of_its_own_is_not_the_heads(tmp_path):
+    from file_io.private import mark
+    folders = {"input_dirs": [], "shared_dirs": [], "private_dir": str(tmp_path), "private_mark": "the head's"}
+    seen = cp.folders_here(folders)
+    assert not seen["private_dir"]["ok"] and "different folder" in seen["private_dir"]["problem"]
+    assert len(cp.folder_problems(seen)) == 1
+    seen = cp.folders_here({**folders, "private_mark": mark(tmp_path, make=True)})
+    assert seen["private_dir"]["ok"] and cp.folder_problems(seen) == []
 
 
 def test_a_folder_that_never_answers_is_reported_not_waited_for(monkeypatch, tmp_path):

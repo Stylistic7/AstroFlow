@@ -141,11 +141,13 @@ _FILE_TYPE_SUFFIX = {
 }
 
 
-def fully_resolve(filename_fn: FilenameFn, op_name: str):
+def fully_resolve(filename_fn: FilenameFn, op_name: str, private: bool = False):
     """Wrap `filename_fn` so its output is prefixed with the output-dir
     routing path:
 
         <output_dir>/<op_name>/<filename_fn(...)>
+
+    (`private`: under the private folder instead, `file_io.private`.)
 
     The op's `__name__` is the entire organizing principle on disk:
     the function's type signature is fixed, so the op name uniquely
@@ -175,7 +177,7 @@ def fully_resolve(filename_fn: FilenameFn, op_name: str):
         if os.path.isabs(path_str):
             return filename
         from file_io.scratch import root_for
-        return filename.resolve_at(root_for(output_dir) / op_name)
+        return filename.resolve_at(root_for(output_dir, private) / op_name)
 
     return inner
 
@@ -183,6 +185,7 @@ def fully_resolve(filename_fn: FilenameFn, op_name: str):
 def build_filename_fn(
     func: Callable,
     canonical_call_hash: Callable,
+    private: bool = False,
 ) -> Callable | None:
     """Construct the resolved `filename_fn` for an artifact-producing
     op. Returns the single function (no polymorphic dispatcher — every
@@ -210,7 +213,7 @@ def build_filename_fn(
         return file_type(
             f"{canonical_call_hash(*args, **kwargs)}{suffix}"
         )
-    return fully_resolve(call_hash_fn, op_name)
+    return fully_resolve(call_hash_fn, op_name, private)
 
 
 # ---------------------------------------------------------------------
@@ -328,8 +331,16 @@ def _publish(out: Path, final: Path, result, call_hash: str, image_type,
             if sibling.exists():
                 update_sidecar(sibling, lambda root: root["astroflow"].update({CANVAS: canvas}))
 
+        from file_io.scratch import writing_to_scratch
+        from products.done_record import SECTION as DONE, record_of
+        if not writing_to_scratch():
+            # What makes this file a finished product for anyone who finds it
+            # in the output folder (`products.done_record`).
+            beside = pyramid_path_for(final) if payload is out else None
+            sections[DONE] = record_of(payload, call_hash, beside)
+
         def _record(root):
-            for stale in ("image_metadata", "broken"):
+            for stale in ("image_metadata", "broken", DONE):
                 root["astroflow"].pop(stale, None)
             root["astroflow"].update(sections)
         update_sidecar(final, _record)

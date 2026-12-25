@@ -336,6 +336,7 @@ def _run_wbpp_stacking(
 @node(
     display="Master",
     final=True,
+    private=True,
     cache_key_narrow=_stack_files_narrow,
     resources={"PixInsight": 1},
     scheduling_strategy="SPREAD",

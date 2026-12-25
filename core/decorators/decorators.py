@@ -272,6 +272,9 @@ class _Node:
         # consumers outside. That is a DEFERRAL, not an exemption — one level
         # up the same node is interior, so the enclosing graph reclaims it.
         ephemeral = ray_opts.pop("ephemeral", False)
+        # A step before the master: its image is kept in the private folder
+        # (`file_io.private`), never in an output folder.
+        private = ray_opts.pop("private", False)
         # The op's result is an IDENTITY, not a derivation: its content hash
         # names the data it identifies (`run_from_frames`: the frames), so the
         # cache layer leaves it alone instead of stamping the call hash. Every
@@ -343,9 +346,9 @@ class _Node:
         if is_artifact_producer:
             from products.registry import build_filename_fn, fully_resolve
             if custom_filename_fn is not None:
-                filename_fn = fully_resolve(custom_filename_fn, func.__name__)
+                filename_fn = fully_resolve(custom_filename_fn, func.__name__, private)
             else:
-                filename_fn = build_filename_fn(func, canonical_call_hash)
+                filename_fn = build_filename_fn(func, canonical_call_hash, private)
 
         # ---- 3. Compose layers ----------------------------------------
         # Each layer is single-concern. None of them queries another's
@@ -388,9 +391,16 @@ class _Node:
         if ray_opts.get("auto_memory") and func.__name__ not in _FIXED_MEMORY_BY_OP:
             ray_opts["max_calls"] = 1
 
+        adopt = None
+        if makes_image:
+            def adopt(*args, **kwargs):
+                from products.done_record import adopt_image
+                return adopt_image(filename_fn(*args, **kwargs))
+
         wrapper = cached.remote(
             wrapped,
             canonical_call_hash=canonical_call_hash,
+            adopt=adopt,
             identity_root=identity_root,
             declares_identity=declares_identity,
             sidecar_witness=sidecar_witness,
@@ -406,6 +416,8 @@ class _Node:
         # to reclaim.
         wrapper._ephemeral = ephemeral
         wrapper._annotates = sidecar_witness
+        wrapper._makes_image = makes_image
+        wrapper._private = private
         if display_name is not None:
             wrapper._display_name = display_name
 

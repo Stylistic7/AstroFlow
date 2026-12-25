@@ -26,7 +26,7 @@ def list_dir():
     allowed_roots = [
         os.path.realpath(str(d))
         for d in [
-            *(context.input_dirs or []), context.output_dir,
+            *(context.input_dirs or []), context.output_dir, context.private_dir,
             os.path.expanduser("~"), "/Volumes",
         ]
         if d
@@ -310,7 +310,7 @@ def open_image(filename):
     resolved = os.path.realpath(filename)
     roots = [
         os.path.realpath(str(d))
-        for d in [*(context.input_dirs or []), context.output_dir]
+        for d in [*(context.input_dirs or []), context.output_dir, context.private_dir]
         if d
     ]
     if not any(resolved.startswith(root + os.sep) or resolved == root

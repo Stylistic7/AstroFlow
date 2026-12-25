@@ -137,6 +137,10 @@ class Claims:
     def release(self, subgraph: str) -> None:
         (self._dir(subgraph) / f"{self.folder.cluster}.json").unlink(missing_ok=True)
         self._seen.pop((subgraph, self.folder.cluster), None)
+        try:
+            self._dir(subgraph).rmdir()     # the last claim gone, so is its folder
+        except OSError:
+            pass
 
     def _write(self, subgraph: str, record: dict) -> None:
         write_json(self._dir(subgraph) / f"{self.folder.cluster}.json",

@@ -498,6 +498,7 @@ def merge_stars_scope(mosaic, filter, viewbox, config, targets, *stars):
 
 @node(
     display="Mosaic",
+    private=True,
     resources={"fastest_storage": 0.001},
 )
 def merge_images_subframe(
