@@ -93,7 +93,7 @@ def _share_readiness(stack_id: str) -> dict:
 
 @settings_bp.route("/api/share_readiness/stack/<stack_id>", methods=["GET"])
 def share_readiness(stack_id):
-    """Whether this stack's master is lent to the others in a shared output folder, and
+    """Whether this stack's master is lent to the others in a sharing folder, and
     every reason it may not or should be thought about first
     (`metadata.share_gate`): `{"ready", "blocking": [...], "warnings": [...]}`."""
     if stack_id not in (context.ui_stacks or {}):

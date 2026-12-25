@@ -1,17 +1,18 @@
 """Other people's masters, read out of the output folder.
 
-An output folder may be shared: several clusters point at one synced
-directory (Dropbox, a NAS share; AstroFlow never learns which) and each
-writes its products there. This module READS the masters in it that this
-cluster did not make. They come from two places.
+This module READS the masters in the output folder that this cluster did
+not make. They come from two places.
 
-* `<output>/_shared/masters/<cluster>.json`: the masters each cluster
-  stands behind (`stacks.publish_shared`), by their path in the folder.
-  Another cluster's list is the only thing that makes a file in the folder
-  somebody else's master: a master its maker dropped from the list (the
-  stack was quarantined, or stacked again) is no longer read, wherever the
-  file still lies. Such a master brings its own sidecar and is believed
-  once the sidecar's recorded size is the file's.
+* `<output>/_shared/masters/*.json`: the masters each other cluster stands
+  behind in a sharing folder this cluster takes part in
+  (`stacks.publish_shared`), by their path. The head copies those lists and
+  the masters they name out of the sharing folders
+  (`shared_output.mirror.bring_in_masters`), because a sharing folder need
+  only be reachable from the head. Another cluster's list is the only thing
+  that makes a file somebody else's master: a master its maker dropped from
+  the list (the stack was quarantined, or stacked again) is no longer read,
+  wherever the file still lies. Such a master brings its own sidecar and is
+  believed once the sidecar's recorded size is the file's.
 * `<output>/imported_masters/`: whatever a member drops in. A master from
   another program is foreign all the same. One that brings no sidecar is
   plate-solved and measured in place, the sidecar written beside it exactly
@@ -64,13 +65,14 @@ def lists_dir(output_dir: str | Path) -> Path:
     return Path(output_dir) / ROOT / LISTS
 
 
-def listed_by_others(output_dir: str | Path, cluster: str) -> list[str]:
-    """The masters every OTHER cluster stands behind, as paths inside the
-    output folder. A list still arriving is read when it is whole."""
+def listed_by_others(output_dir: str | Path) -> list[str]:
+    """The masters other clusters stand behind, as paths inside the output
+    folder, from the lists the head copied out of the sharing folders
+    (`shared_output.mirror.bring_in_masters`)."""
     from shared_output.folder import read_json
     out: set[str] = set()
     for path in lists_dir(output_dir).glob("*.json"):
-        if path.name.startswith(".") or path.stem == cluster:
+        if path.name.startswith("."):
             continue
         out.update(str(rel) for rel in (read_json(path) or {}).get("masters") or ())
     return sorted(out)
@@ -80,11 +82,10 @@ def scan_listed_masters(output_dir: str | Path) -> ScanRecord:
     """Fresh scan of the masters other clusters stand behind: the listed
     files that are here, with their size and mtime. As in `scan_shared_dir`,
     the sidecars' stats enter the fingerprint."""
-    from state.network_settings import cluster_id
     root = Path(output_dir)
     entries: list[tuple[str, int, int]] = []
     sidecars: list[tuple[str, int, int]] = []
-    for rel in (listed_by_others(root, cluster_id()) if lists_dir(root).is_dir() else ()):
+    for rel in listed_by_others(root):
         data = root / rel
         if data.suffix.lower() not in _IMAGE_SUFFIXES or not data.resolve().is_relative_to(root.resolve()):
             continue

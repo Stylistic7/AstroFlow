@@ -1,4 +1,4 @@
-"""A shared output folder: what collaborators exchange, and nothing else.
+"""A sharing folder: what collaborators exchange, and nothing else.
 
 The folder is a plain synced directory (Dropbox, Syncthing, a NAS share): no
 locks, no atomic create, and every cluster sees the others' changes late.
@@ -12,9 +12,11 @@ Three rules make that safe.
 * A PRODUCT COUNTS ONLY WITH ITS RECORD. The record is written after the
   product and names its size and checksum; a half-synced file does not match
   and is simply not there yet.
-* THE MANIFEST IS THE LAW. It names the versions and pipelines this folder is
-  made with. An install that differs on any of them reads the folder and
-  writes nothing, so a mismatch cannot fill the folder with a second copy.
+* THE MANIFEST IS THE LAW. It names the versions this folder is made with
+  and its RECIPE: the one pipeline, with its parameters, that everything in
+  the folder is made by. An install that differs on a version reads the
+  folder and writes nothing, so a mismatch cannot fill the folder with a
+  second copy.
 
     manifest.json                           the owner's
     clusters/<cluster>.json                 "I am here" (shared_output.claims)
@@ -71,7 +73,7 @@ class Manifest:
     astroflow: str
     tools: dict = field(default_factory=dict)
     pipelines: dict = field(default_factory=dict)
-    presets: dict = field(default_factory=dict)     # {preset name: {parameter: value}}
+    recipe: dict = field(default_factory=dict)      # {"pipeline": name, "parameters": {changed parameter: value}}
     serial: int = 1
 
     def digest(self) -> str:

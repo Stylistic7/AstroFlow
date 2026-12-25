@@ -53,6 +53,13 @@ def raw_dirs_changed(ctx) -> bool:
 
 def folders_changed(ctx) -> bool:
     from metadata.shared_masters import changed
+    from shared_output import session
+    from shared_output.mirror import bring_in_masters
+    if ctx.output_dir is not None and (ctx.sharing_folders or []):
+        try:
+            bring_in_masters(session.folders(), ctx.output_dir)
+        except Exception as e:
+            log.warning("could not read the sharing folders", error=repr(e))
     return raw_dirs_changed(ctx) or changed(ctx.output_dir)
 
 

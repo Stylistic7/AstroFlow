@@ -4,9 +4,14 @@
 // checkmark is an entry already in the cart, and clicking it removes it. An
 // entry with changed parameters sits under its pipeline with the changes in
 // gray: the same pipeline, carted twice, to compare.
-import { useState, useContext, useRef } from 'react';
+//
+// Below the pipelines, the sharing folders (`/api/sharing`): carting an
+// object into one builds it with that folder's recipe, and shares it with
+// the people the folder is synced with. No parameters are asked: the
+// recipe is the folder's.
+import { useState, useContext, useEffect, useRef } from 'react';
 import {
-  IconButton, Tooltip, Menu, MenuItem, Checkbox, ListItemText,
+  IconButton, Tooltip, Menu, MenuItem, Checkbox, ListItemText, ListSubheader,
 } from '@mui/material';
 import ShoppingCartIcon from '@mui/icons-material/ShoppingCart';
 import ShoppingCartOutlinedIcon from '@mui/icons-material/ShoppingCartOutlined';
@@ -28,6 +33,27 @@ export default function ShoppingCartMenu({ objectType, objectId }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const anchorRef = useRef(null);
+  const [folders, setFolders] = useState([]);
+  const showFolders = (d) => setFolders((d && d.folders) || []);
+  useEffect(() => {
+    if (!open || isSky) return;
+    fetch('/api/sharing').then((r) => (r.ok ? r.json() : null)).then(showFolders).catch((e) => console.warn(e));
+  }, [open, isSky]);
+  const inFolder = (f) => f.cart.some(([t, id]) => t === objectType && id === objectId);
+  const toggleFolder = async (f) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await fetch('/api/sharing/cart', {
+        method: inFolder(f) ? 'DELETE' : 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: f.path, type: objectType, id: objectId }),
+      });
+      if (r.ok) showFolders(await r.json());
+    } finally {
+      setBusy(false);
+    }
+  };
+  const usable = folders.filter((f) => f.recipe && f.refusal.length === 0);
 
   const cart = shoppingCart || [];
   const queuedPipelines = new Set(
@@ -116,6 +142,17 @@ export default function ShoppingCartMenu({ objectType, objectId }) {
             ];
           })
         )}
+        {usable.length > 0 && <ListSubheader sx={{ lineHeight: '2em' }}>Sharing folders</ListSubheader>}
+        {usable.map((f) => (
+          <MenuItem key={f.path} onClick={() => toggleFolder(f)} disabled={busy} dense data-testid="folder">
+            <Checkbox edge="start" checked={inFolder(f)} tabIndex={-1} disableRipple size="small" />
+            <ListItemText
+              primary={f.path.split('/').filter(Boolean).pop()}
+              secondary={[f.recipe.pipeline, changesText(f.recipe.parameters)].filter(Boolean).join(', ')}
+              secondaryTypographyProps={{ variant: 'caption' }}
+            />
+          </MenuItem>
+        ))}
       </Menu>
       {choosing && (
         <ParameterDialog

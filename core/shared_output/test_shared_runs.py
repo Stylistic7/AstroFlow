@@ -1,13 +1,14 @@
-"""The graph executor in an output folder shared with another cluster
-(`shared_output.turns`, `shared_output.session`). This process is cluster
-`a`; cluster `b` is played by writing into the folder what `b` would."""
+"""The graph executor with a cart entry carted into a sharing folder
+(`shared_output.session`, `shared_output.turns`, `shared_output.mirror`).
+This process is cluster `a`; cluster `b` is played by writing into the
+folder what `b` would."""
 from pathlib import Path
 
 import pytest
 
 from context import context, get_cache
 from dependency_graph import run_graph
-from dependency_graph._scratch_fixtures import build_plain, build_scope, executions, top
+from dependency_graph._scratch_fixtures import build_plain, build_scope, carted, executions, top
 from file_io.scratch import wipe
 from shared_output import session
 from shared_output.claims import Claims
@@ -18,14 +19,25 @@ ANA = Install("ana@example.org", "0.5")
 BEN = Install("ben@example.org", "0.5")
 
 
+OPS = ("_sc_source", "_sc_middle", "_sc_terminal")
+
+
 @pytest.fixture
-def out(test_context, monkeypatch):
+def out(test_context, monkeypatch, tmp_path):
+    """The output folder, with the object `obj` carted into a sharing folder
+    whose recipe is the pipeline `Recipe`."""
     context.output_dir = Path(context.output_dir).resolve()
     monkeypatch.setattr(session, "install", lambda: ANA)
     monkeypatch.setattr("state.network_settings.cluster_id", lambda: "a")
-    context.sharing_email = ANA.email
-    session.share(ANA.email)
+    context.sharing_folders, context.shared_cart, context.shopping_cart = [], {}, []
+    session.add(tmp_path / "share", ANA.email, "Recipe")
+    session.cart(tmp_path / "share", "stack", "obj")
     return Path(context.output_dir)
+
+
+@pytest.fixture
+def share(out, tmp_path):
+    return tmp_path / "share"
 
 
 @pytest.fixture
@@ -41,105 +53,140 @@ def asked(monkeypatch):
     return units
 
 
-def _b(out) -> Claims:
-    claims = Claims(SharedFolder(out / session.ROOT, "b", BEN), session.SETTLE_S, session.STALE_S, session.STUCK_S)
+def _b(share) -> Claims:
+    claims = Claims(SharedFolder(share / session.ROOT, "b", BEN), session.SETTLE_S, session.STALE_S, session.STUCK_S)
     claims.here()
     return claims
 
 
 def _counts(out) -> tuple:
-    return tuple(executions(out, op) for op in ("_sc_source", "_sc_middle", "_sc_terminal"))
+    return tuple(executions(out, op) for op in OPS)
 
 
-def _forget(out):
-    """Back to nothing made: no cache entries, no scratch, no products."""
+def _forget(*folders):
+    """Back to nothing made: no cache entries, no scratch, no products in `folders`."""
     cache = get_cache()
     for key in list(cache):
         if isinstance(key, tuple) and str(key[0]).startswith("_sc_"):
             del cache[key]
     wipe()
-    for op in ("_sc_source", "_sc_middle", "_sc_terminal"):
-        for f in (out / op).glob("*"):
-            f.unlink()
+    for folder in folders:
+        for op in OPS:
+            for f in (folder / op).glob("*"):
+                f.unlink()
 
 
-def _claims_left(out) -> list:
-    return sorted(p.name for p in (out / session.ROOT / "claims").glob("*/*.json"))
+def _claims_left(share) -> list:
+    return sorted(p.name for p in (share / session.ROOT / "claims").glob("*/*.json"))
 
 
-def test_a_folder_that_is_not_shared_asks_no_one(test_context, asked):
-    context.output_dir = Path(context.output_dir).resolve()
-    run_graph(top(build_scope, 1, "a"))
-    assert asked == [] and not (Path(context.output_dir) / session.ROOT).exists()
+def _images(folder) -> dict:
+    """`{step: how many finished images of it the folder holds}`."""
+    return {op: len(list((folder / op).glob("*.fits"))) for op in OPS if list((folder / op).glob("*.fits"))}
 
 
-def test_alone_in_a_shared_folder_everything_runs_and_no_claim_is_left(out, asked):
-    _, stats = run_graph(top(build_scope, 2, "a"))
+def test_what_is_carted_into_no_sharing_folder_asks_no_one_and_goes_nowhere(out, share, asked):
+    run_graph(top(build_scope, 1, "a"))                                # no cart entry's work
+    run_graph(carted(build_scope, 1, "b", object_id="another"))     # an entry carted into no folder
+    run_graph(carted(build_scope, 1, "c", pipeline="Another"))      # the object, under another pipeline
+    assert asked == [] and _images(share) == {}
+    assert _counts(out) == (1, 3, 3), "the three share their first step"
+
+
+def test_alone_in_a_sharing_folder_everything_runs_and_its_products_are_copied_there(out, share, asked):
+    _, stats = run_graph(carted(build_scope, 2, "a"))
     assert _counts(out) == (1, 1, 1) and stats.elsewhere == {}
     assert len(asked) == 1 and asked[0].startswith("build_scope-"), "the subgraph is one unit; its steps are not asked about"
-    assert _claims_left(out) == []
+    assert _claims_left(share) == []
+    assert _images(share) == {"_sc_terminal": 1}, "the subgraph's interior stays in scratch"
+    (image,) = (share / "_sc_terminal").glob("*.fits")
+    assert image.read_bytes() == (out / "_sc_terminal" / image.name).read_bytes()
+    from products.done_record import whole
+    assert whole(image)
 
 
-def test_steps_outside_a_subgraph_are_units_of_their_own(out, asked):
-    run_graph(top(build_plain, 3, "a"))
+def test_steps_outside_a_subgraph_are_units_of_their_own(out, share, asked):
+    run_graph(carted(build_plain, 3, "a"))
     assert _counts(out) == (1, 1, 1)
     assert sorted(u.split("-")[0] for u in asked) == ["_sc_middle", "_sc_source", "_sc_terminal"]
-    assert _claims_left(out) == []
+    assert _claims_left(share) == []
+    assert _images(share) == {"_sc_source": 1, "_sc_middle": 1, "_sc_terminal": 1}
 
 
-def test_a_subgraph_another_cluster_holds_is_left_to_it(out, asked):
-    run_graph(top(build_scope, 4, "a"))
+@pytest.mark.parametrize("builder", [build_scope, build_plain])
+def test_what_another_cluster_finished_is_taken_from_the_folder_and_not_made_again(out, share, asked, builder):
+    run_graph(carted(builder, 9, "a"))
+    made = _counts(out)
+    _forget(out)                        # as on a cluster that never made it
+    del asked[:]
+    _, stats = run_graph(carted(builder, 9, "a"))
+    assert _counts(out) == made and stats.elsewhere == {}
+    assert asked == [], "what is finished is nobody's turn"
+    assert _images(out) == _images(share)
+
+
+def test_a_product_made_before_its_object_was_carted_into_the_folder_is_copied_there(out, share):
+    context.shared_cart = {}
+    run_graph(carted(build_scope, 10, "a"))
+    assert _images(share) == {}
+    session.cart(share, "stack", "obj")
+    run_graph(carted(build_scope, 10, "a"))
+    assert _counts(out) == (1, 1, 1) and _images(share) == {"_sc_terminal": 1}
+
+
+def test_a_subgraph_another_cluster_holds_is_left_to_it(out, share, asked):
+    run_graph(carted(build_scope, 4, "a"))
     (unit,) = asked
-    _forget(out)
-    _b(out).claim(unit, 1)
-    _, stats = run_graph(top(build_scope, 4, "a"))
+    _forget(out, share)
+    _b(share).claim(unit, 1)
+    _, stats = run_graph(carted(build_scope, 4, "a"))
     assert _counts(out) == (1, 1, 1), "nothing of it ran here"
     assert stats.elsewhere == {unit: "b"}
-    assert _claims_left(out) == ["b.json"]
+    assert _claims_left(share) == ["b.json"]
 
 
-def test_what_follows_a_step_held_elsewhere_waits_with_it(out, asked, monkeypatch):
+def test_what_follows_a_step_held_elsewhere_waits_with_it(out, share, asked, monkeypatch):
     monkeypatch.setattr(session, "SETTLE_S", 2.0)
-    run_graph(top(build_plain, 5, "a"))
+    run_graph(carted(build_plain, 5, "a"))
     middle = next(u for u in asked if u.startswith("_sc_middle-"))
-    _forget(out)
-    _b(out).claim(middle, 1)
+    _forget(out, share)
+    _b(share).claim(middle, 1)
     del asked[:]
-    _, stats = run_graph(top(build_plain, 5, "a"))
+    _, stats = run_graph(carted(build_plain, 5, "a"))
     assert _counts(out) == (2, 1, 1), "the step before it ran; it and the step after did not"
     assert stats.elsewhere == {middle: "b"}
     assert not any(u.startswith("_sc_terminal-") for u in asked), "what cannot run yet is not claimed"
 
 
-def test_a_unit_whose_holder_has_stopped_is_taken_over(out, asked, monkeypatch):
-    run_graph(top(build_scope, 6, "a"))
+def test_a_unit_whose_holder_has_stopped_is_taken_over(out, share, asked, monkeypatch):
+    run_graph(carted(build_scope, 6, "a"))
     (unit,) = asked
-    _forget(out)
-    _b(out).claim(unit, 1)
+    _forget(out, share)
+    _b(share).claim(unit, 1)
     monkeypatch.setattr(session, "STALE_S", 0.0)        # b's beat counts as long stopped
-    _, stats = run_graph(top(build_scope, 6, "a"))
+    _, stats = run_graph(carted(build_scope, 6, "a"))
     assert _counts(out) == (2, 2, 2) and stats.elsewhere == {}
-    assert _claims_left(out) == ["b.json"], "a's claim is withdrawn; b's is b's to remove"
+    assert _claims_left(share) == ["b.json"], "a's claim is withdrawn; b's is b's to remove"
 
 
-def test_with_another_cluster_about_a_claim_settles_before_the_work_starts(out, asked, monkeypatch):
+def test_with_another_cluster_about_a_claim_settles_before_the_work_starts(out, share, asked, monkeypatch):
     import time
     monkeypatch.setattr(session, "SETTLE_S", 3.0)
-    _b(out)                                             # b is up, and wants nothing of ours
+    _b(share)                                             # b is up, and wants nothing of ours
     started = time.time()
-    _, stats = run_graph(top(build_scope, 7, "a"))
+    _, stats = run_graph(carted(build_scope, 7, "a"))
     assert _counts(out) == (1, 1, 1) and stats.elsewhere == {}
     assert time.time() - started >= 3.0
     assert len(set(asked)) == 1 and len(asked) >= 2, "asked, told to wait, asked again"
-    assert _claims_left(out) == []
+    assert _claims_left(share) == []
 
 
-def test_a_claim_that_loses_while_it_settles_is_withdrawn(out, asked, monkeypatch):
+def test_a_claim_that_loses_while_it_settles_is_withdrawn(out, share, asked, monkeypatch):
     """Both clusters claimed before either saw the other's claim. Everyone
     works out the same holder; here `b` is made to outrank `a`."""
     monkeypatch.setattr(session, "SETTLE_S", 3.0)
     monkeypatch.setattr("shared_output.claims.rank", lambda unit, cluster: {"b": 0, "a": 1}[cluster])
-    b = _b(out)
+    b = _b(share)
     ask = Turns.ask
 
     def b_claims_too(self, unit):
@@ -149,15 +196,18 @@ def test_a_claim_that_loses_while_it_settles_is_withdrawn(out, asked, monkeypatc
                             "manifest": b.folder.manifest().digest()})
         return answer
     monkeypatch.setattr(Turns, "ask", b_claims_too)
-    _, stats = run_graph(top(build_scope, 8, "a"))
+    _, stats = run_graph(carted(build_scope, 8, "a"))
     assert _counts(out) == (0, 0, 0)
     assert list(stats.elsewhere.values()) == ["b"]
-    assert _claims_left(out) == ["b.json"]
+    assert _claims_left(share) == ["b.json"]
 
 
-def test_an_install_the_folder_was_not_made_with_may_not_write(out, monkeypatch):
-    assert session.refusal() == []
-    monkeypatch.setattr(session, "install", lambda: Install(ANA.email, "0.6"))
-    assert session.refusal() == ["AstroFlow 0.6 here, 0.5 in the folder"]
+def test_an_install_the_folder_was_not_made_with_leaves_it_alone(out, share, asked, monkeypatch):
+    assert session.refusal(share) == []
     monkeypatch.setattr(session, "install", lambda: Install("", "0.5"))
-    assert session.refusal() == ["this output folder is shared: give your email address to join it"]
+    assert session.refusal(share) == ["give your email address to join this folder"]
+    monkeypatch.setattr(session, "install", lambda: Install(ANA.email, "0.6"))
+    assert session.refusal(share) == ["AstroFlow 0.6 here, 0.5 in the folder"]
+    run_graph(carted(build_scope, 11, "a"))
+    assert _counts(out) == (1, 1, 1), "it is still made, in this cluster's own output folder"
+    assert asked == [] and _images(share) == {}

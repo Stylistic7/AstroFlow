@@ -205,7 +205,7 @@ def _call_key(rt, node) -> "tuple | None":
 
 
 def _shared_unit(rt, node) -> "str | None":
-    """The name of `node` as a unit of work in a shared output folder
+    """The name of `node` as a unit of work in a sharing folder
     (`shared_output.turns`): a step that writes an image to the output
     folder. A subgraph is a unit as a whole (`GraphRuntime.node_completed`),
     so the steps inside one are not; nor is a step before the master, whose
@@ -220,6 +220,51 @@ def _shared_unit(rt, node) -> "str | None":
         return "-".join(node.task.call_key(*args))
     except Exception:
         return None
+
+
+def _bring_in(rt, node) -> None:
+    """Before `node` is looked up or run: if its image is not here and a
+    sharing folder of its cart entry holds it finished, copy it here, where
+    the lookup then finds it (`shared_output.mirror`, `products.done_record`).
+    Never raises."""
+    task = node.task
+    filename_fn = getattr(task, "filename_fn", None)
+    if filename_fn is None or getattr(task, "_private", False) or rt.writes_to_scratch(node):
+        return
+    try:
+        import os
+        from pathlib import Path
+        from context import local_context
+        from shared_output.mirror import bring_in
+        args = rt.make_fn_args(node)
+        if any(x in [NeverRun, Skipped] for x in args):
+            return
+        bring_in(rt.shared_into(), Path(local_context.output_dir), Path(os.fspath(filename_fn(*args))))
+    except Exception as e:
+        print(f"### shared: could not look for {node}: {e!r}")
+
+
+def _send_out(root) -> list:
+    """Start the copies of finished products into their sharing folders."""
+    from shared_output.mirror import send_out
+    refs = [send_out.remote(*item) for item in root.outbox]
+    del root.outbox[:]
+    return refs
+
+
+def _close_sharing(root, copies: list) -> dict:
+    """The end of a run in sharing folders: the copies are waited for, the
+    claims withdrawn. `{unit: the cluster making it}` for what was left to
+    other clusters."""
+    try:
+        ray.get(copies)
+    except Exception as e:
+        print(f"### shared: a copy into a sharing folder failed: {e!r}")
+    elsewhere = {}
+    for turns in root.turns.values():
+        turns.close()
+        elsewhere.update(turns.elsewhere)
+    return elsewhere
 
 
 def _complete_if_cached(rt, node) -> bool:
@@ -579,12 +624,14 @@ def run_graph(
     # and `GraphRuntime._delete_intermediates`. No global registry, no
     # refcounts, nothing to wire up here.
     root = GraphRuntime(graph)
+    copies: list = []       # the copies into sharing folders this run started
     if not dry_run:
-        # None unless the output folder is shared with other clusters.
-        from shared_output.session import turns
-        root.turns = turns()
-        if root.turns is not None:
-            root.turns.tick(0)      # say we are here, and see who else is
+        # Empty unless something in the cart is carted into a sharing folder.
+        from shared_output import session
+        root.sharing = session.membership()
+        root.turns = session.turns() if root.sharing else {}
+        for turns in root.turns.values():
+            turns.tick(0)           # say we are here, and see who else is
 
     # Constants; tune per cluster/workload. 2x cores (was 4x): each in-flight
     # slot is a fresh Python worker carrying the full scientific stack (~0.3-1 GB
@@ -723,10 +770,12 @@ def run_graph(
                         retained.append((rt, node))     # its claim has not settled
                         continue
                     del root.not_before[(rt, node)]
+                if not dry_run and rt.shared_into():
+                    _bring_in(rt, node)
                 if not dry_run and _complete_if_cached(rt, node):
                     _pull_ready()  # its dependents may be hits too: chase them now
                     continue
-                if root.turns is not None and not rt.turn_for(node, _shared_unit(rt, node)):
+                if rt.shared_into() and not rt.turn_for(node, _shared_unit(rt, node)):
                     if (rt, node) in root.not_before:
                         retained.append((rt, node))
                     else:
@@ -832,8 +881,9 @@ def run_graph(
             if retained:
                 ready_cache.extend(reversed(retained))
 
-            if root.turns is not None:
-                root.turns.tick(num_nodes_run)
+            for turns in root.turns.values():
+                turns.tick(num_nodes_run)
+            copies.extend(_send_out(root))
             if not pending:
                 if root.not_before:
                     time.sleep(1.0)     # nothing to do but wait for a claim to settle
@@ -919,8 +969,7 @@ def run_graph(
             # exactly the one whose leftover work needs naming. (Crash exits
             # like WorkerCrashedError still skip it; the retry pass reports.)
             _report_pass_end(root)
-            if root.turns is not None:
-                root.turns.close()
+            _close_sharing(root, copies)
             raise GraphCancelled("Graph run drained")
 
     assert not root.is_active()
@@ -933,13 +982,11 @@ def run_graph(
     _report_disk_bloat(root)
     _report_pass_end(root)
 
-    elsewhere = {}
-    if root.turns is not None:
-        root.turns.close()
-        elsewhere = dict(root.turns.elsewhere)
-        if elsewhere:
-            print(f"### shared: {len(elsewhere)} units are being made by other clusters "
-                  f"({', '.join(sorted(set(elsewhere.values())))})")
+    copies.extend(_send_out(root))
+    elsewhere = _close_sharing(root, copies)
+    if elsewhere:
+        print(f"### shared: {len(elsewhere)} units are being made by other clusters "
+              f"({', '.join(sorted(set(elsewhere.values())))})")
 
     return root.final_result, RunStats(
         num_nodes_run=num_nodes_run,

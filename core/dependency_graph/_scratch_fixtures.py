@@ -136,6 +136,32 @@ def top(builder, seed, config) -> Graph:
     return Graph({(builder, seed, config): []})
 
 
+@ray.remote(num_cpus=0.1)
+def run_pipeline(entity, cfg, pipeline_name, type_tag, builder, seed, config):
+    """A cart entry's pipeline in miniature. The executor knows the work of
+    a cart entry by this name and these first four arguments."""
+    del entity, cfg, pipeline_name, type_tag
+    return Graph({(builder, seed, config): []})
+
+
+class Carted:
+    """An object in the cart, as far as the executor looks at one."""
+
+    def __init__(self, stable_hash: str):
+        self.stable_hash = self.content_hash = stable_hash
+
+    def __eq__(self, other):
+        return isinstance(other, Carted) and other.stable_hash == self.stable_hash
+
+    def __hash__(self):
+        return hash(self.stable_hash)
+
+
+def carted(builder, seed, config, object_id: str = "obj", pipeline: str = "Recipe") -> Graph:
+    """`top`, as the work of the cart entry `("stack", object_id, pipeline)`."""
+    return Graph({(run_pipeline, Carted(object_id), None, pipeline, "stack", builder, seed, config): []})
+
+
 def exposed_source(seed) -> Graph:
     """`_sc_source` in a top-level graph: a product."""
     return Graph(trace(lambda: _sc_source(seed)))

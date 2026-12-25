@@ -42,7 +42,7 @@ class NetworkSettings:
     # runs identical code; it's just not reproducible from git, so it's off by
     # default. See state.code_version.
     uncommitted: bool = False
-    # This cluster's name in a shared output folder (`shared_output`): every
+    # This cluster's name in a sharing folder (`shared_output`): every
     # file the cluster writes there carries it. Assigned when the machine is
     # made a head, so a new head is a new cluster; a worker has none, it
     # works under its head's.

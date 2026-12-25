@@ -66,3 +66,12 @@ def test_what_is_quarantined_or_kept_out_of_mosaics_stays_home():
         | {DecisionKey(DecisionType.MOSAIC_MEMBERSHIP, ObjectType.TARGET, "t4", "t4"): DecisionOverride(choice=STANDALONE)})
     assert withheld_stacks(mosaics, targets, overrides, lambda sid: None) == {"a", "c", "d", "e"}
     assert withheld_stacks(mosaics, targets, frozendict(), lambda sid: None) == set()
+
+
+def test_the_stacks_of_what_is_carted_into_a_folder():
+    from stacks.publish_shared import stacks_carted
+    ui_targets = {"t1": {"stack_ids": ["s1", "s2"]}, "t2": {"stack_ids": ["s3"]}, "t3": {"stack_ids": ["s4"]}}
+    ui_mosaics = {"m1": {"target_ids": ["t1", "t2"]}}
+    assert stacks_carted([("mosaic", "m1")], ui_mosaics, ui_targets) == {"s1", "s2", "s3"}
+    assert stacks_carted([("target", "t3"), ("stack", "s9")], ui_mosaics, ui_targets) == {"s4", "s9"}
+    assert stacks_carted([], ui_mosaics, ui_targets) == set()

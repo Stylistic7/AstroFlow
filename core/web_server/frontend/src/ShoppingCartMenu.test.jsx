@@ -58,3 +58,25 @@ test('clicking a carted entry removes that entry, variant or not', async () => {
   fireEvent.click(within(menu).getByTestId('variant'));
   await waitFor(() => expect(deleted()).toEqual([`/api/shopping_cart/mosaic/m1/${encodeURIComponent(VARIANT)}`]));
 });
+
+test('a sharing folder is a row of its own: carting into it asks no parameters', async () => {
+  const folder = {
+    path: '/Users/ana/Dropbox/Our mosaic', owner: 'ana@example.org', refusal: [], clusters: [], cart: [],
+    recipe: { pipeline: A, parameters: { 'nxt.iterations': 1 } }, carted_as: VARIANT,
+  };
+  const unusable = { ...folder, path: '/elsewhere/Old', refusal: ['AstroFlow 0.6 here, 0.5 in the folder'] };
+  const pipelinesAnd = global.fetch;
+  global.fetch = jest.fn((url, opts) => (url.startsWith('/api/sharing')
+    ? Promise.resolve({ ok: true, json: () => Promise.resolve({ folders: [opts ? { ...folder, cart: [['mosaic', 'm1']] } : folder, unusable] }) })
+    : pipelinesAnd(url, opts)));
+  const menu = await openMenu([]);
+  const row = await within(menu).findByTestId('folder');
+  expect(row.textContent).toBe(`Our mosaic${A}, nxt iterations 1`);
+  expect(within(menu).queryByText('Old')).toBeNull();
+  fireEvent.click(row);
+  await waitFor(() => expect(within(within(menu).getByTestId('folder')).getByRole('checkbox').checked).toBe(true));
+  const [, sentOpts] = global.fetch.mock.calls.find(([u, o]) => u === '/api/sharing/cart' && o);
+  expect(sentOpts.method).toBe('POST');
+  expect(JSON.parse(sentOpts.body)).toEqual({ path: folder.path, type: 'mosaic', id: 'm1' });
+  expect(screen.queryByRole('button', { name: 'Add to cart' })).toBeNull();
+});

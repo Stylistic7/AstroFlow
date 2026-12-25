@@ -313,6 +313,8 @@ def remove_from_shopping_cart(object_type, object_id, pipeline_name):
     kept = [e for e in cart if tuple(e) not in gone]
     if len(kept) != len(cart):
         context.shopping_cart = kept
+        from shared_output import session
+        session.forget(gone)
         from pipelines import presets
         variants = presets.stored()
         used = presets.in_use(variants, kept)

@@ -1,18 +1,21 @@
-"""The masters this cluster stands behind in a shared output folder.
+"""The masters this cluster stands behind in a sharing folder
+(`shared_output.session`).
 
-Every master is written into the output folder, and a shared output folder
-carries all of them to the other clusters. What makes one of them a panel in
+The masters of the objects carted into a sharing folder are copied into it
+like every other product of theirs. What makes one of them a panel in
 somebody else's mosaic is this cluster's LIST: at the end of every full
-pass, `<output>/_shared/masters/<cluster>.json` is rewritten to name exactly
-the post-stack-calibrated masters this cluster currently has and would lend.
+pass, `<folder>/_shared/masters/<cluster>.json` is rewritten to name exactly
+the post-stack-calibrated masters, made under the folder's recipe, that this
+cluster currently has and would lend.
 A master that is no longer named (stacked again under a new call hash, its
 stack quarantined, its frames deleted) stops being read by the others
 (`metadata.shared_masters`), and their mosaics form again without it. The
-file itself stays where it is: nothing is deleted from an output folder.
+file itself stays where it is: nothing is deleted from a sharing folder.
 The list is this cluster's alone to write, recomputed from its products
 every pass, and nothing is remembered between passes.
 
-WHICH MASTERS. Every local stack's, except a quarantined stack's and one
+WHICH MASTERS. Those of every local stack of the objects carted into the
+folder, except a quarantined stack's and one
 kept out of mosaics (`withheld_stacks`), and one the share gate holds back
 (`metadata.share_gate`). Only local stacks are listed (another cluster's
 master is theirs to list), and only masters that carry a pipeline stamp, a
@@ -139,27 +142,55 @@ def lendable(output_dir: Path, masters: list, ui_stacks: dict, concerns_of=_conc
     return sorted(out)
 
 
+def stacks_carted(carted: list, ui_mosaics: dict, ui_targets: dict) -> set[str]:
+    """The ids of the stacks of the objects (`(type, id)`) carted into a folder."""
+    targets = {i for t, i in carted if t == "target"}
+    for t, i in carted:
+        if t == "mosaic":
+            targets.update(ui_mosaics.get(i, {}).get("target_ids", ()))
+    return ({i for t, i in carted if t == "stack"}
+            | {sid for tid in targets for sid in ui_targets.get(tid, {}).get("stack_ids", ())})
+
+
 def list_masters(ctx) -> None:
-    """Bring this cluster's list in a shared output folder up to date with
-    its masters (see the module docstring). A folder that is not shared, or
-    that this cluster may not write to, is left as it is."""
+    """Bring this cluster's list in each of its sharing folders up to date
+    with its masters (see the module docstring), and the folder's copy of
+    each listed master's sidecar up to date with what this cluster says of
+    it."""
+    from file_io.sidecar import sidecar_path_for
     from metadata.shared_masters import lists_dir
     from shared_output import session
     from shared_output.folder import read_json, write_json
+    from shared_output.mirror import carry
 
-    shared = session.folder()
-    if shared is None or session.refusal():
+    folders = session.folders()
+    if not folders:
         return
-    output_dir = Path(ctx.output_dir)
+    output_dir = Path(ctx.output_dir).resolve()
     ui_mosaics = ctx.ui_mosaics or {}
     ui_targets = ctx.ui_targets or {}
     ui_stacks = ctx.ui_stacks or {}
     stacks = ctx.stacks or {}
     withheld = withheld_stacks(ui_mosaics, ui_targets, ctx.settings.decision_overrides,
                                lambda sid: stacks[sid].get() if sid in stacks else None)
-    stack_ids = {sid for sid, stack in ui_stacks.items() if not stack.get("foreign")} - withheld
-    mine = {"masters": lendable(output_dir, current_masters(stack_ids), ui_stacks)}
-    path = lists_dir(output_dir) / f"{shared.cluster}.json"
-    if read_json(path) != mine:
-        write_json(path, mine)
-        log.info("listed this cluster's masters", masters=len(mine["masters"]))
+    local = {sid for sid, stack in ui_stacks.items() if not stack.get("foreign")} - withheld
+    for root, shared in folders.items():
+        found = session.recipe(root)
+        if found is None:
+            continue
+        wanted = stacks_carted(session.carted(root), ui_mosaics, ui_targets) & local
+        masters = [(sid, pipeline, path.resolve()) for sid, pipeline, path in current_masters(wanted)
+                   if pipeline == found[0]]
+        listed = []
+        for rel in lendable(output_dir, masters, ui_stacks):
+            if not carry(output_dir / rel, output_dir, root):
+                continue
+            ours, theirs = sidecar_path_for(output_dir / rel), sidecar_path_for(root / rel)
+            if theirs.read_bytes() != ours.read_bytes():
+                theirs.write_bytes(ours.read_bytes())
+            listed.append(rel)
+        mine = {"masters": listed}
+        path = lists_dir(root) / f"{shared.cluster}.json"
+        if read_json(path) != mine:
+            write_json(path, mine)
+            log.info("listed this cluster's masters", folder=str(root), masters=len(listed))

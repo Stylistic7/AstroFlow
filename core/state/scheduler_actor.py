@@ -327,7 +327,7 @@ def _drain_due(new_files: int) -> bool:
 def _watched_folders() -> dict[str, float]:
     """{folder: quiet seconds}: raw data folders settle quickly; the
     imported masters outwait the age at which a first-seen one is measured.
-    The masters other clusters list are found by the periodic check."""
+    The masters other clusters list in a sharing folder are found by the periodic check."""
     from context import context
     from metadata.shared_masters import SETTLED_AFTER_S, imports_dir
     from state.folder_watch import RAW_QUIET_S

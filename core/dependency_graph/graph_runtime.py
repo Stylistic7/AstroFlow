@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import functools
 import inspect
+import os
 import time
 from collections import Counter, defaultdict
+from pathlib import Path
 from typing import Any, Callable
 
 from dependency_graph.classes import (
@@ -126,6 +128,30 @@ def _unit_of(graph: Graph, name: str) -> "str | None":
         return None
 
 
+def _bring_in_terminals(graph: Graph, folders: list) -> None:
+    """Before a declared subgraph is expanded: copy here whichever of its
+    terminal images another cluster has finished in one of `folders`
+    (`shared_output.mirror`). Never raises."""
+    try:
+        from context import local_context
+        from dependency_graph.classes import reconstruct_call_args
+        from shared_output.mirror import bring_in
+        declared = graph.terminals
+        for raw in (declared if isinstance(declared, tuple) else [declared]):
+            terminal = canonicalize_node(raw)
+            filename_fn = getattr(terminal.task, "filename_fn", None)
+            if filename_fn is None or getattr(terminal.task, "_private", False):
+                continue
+            positions = getattr(raw, "_dep_positions", None)
+            deps = list(graph.get(raw, []) or [])
+            if positions is not None:
+                deps = deps[: len(positions)]
+            final = filename_fn(*reconstruct_call_args(list(terminal.args), deps, positions))
+            bring_in(folders, Path(local_context.output_dir), Path(os.fspath(final)))
+    except Exception as e:
+        print(f"### shared: could not look for a subgraph's products: {e!r}")
+
+
 def _terminals_cache_hit(graph: Graph, scratch: bool = False) -> "tuple[bool, Any]":
     """`(hit, value)` for a subgraph's terminals — a read-only cache probe
     that never executes anything. A hit needs every terminal; the value is
@@ -218,12 +244,17 @@ class GraphRuntime:
 
         self._started: set[Node] = set()
         self._done: set[Node] = set()
-        # An output folder shared with other clusters (`shared_output.turns`),
-        # all three kept on the root: who runs what, the nodes waiting for a
-        # claim to settle and until when, and the unit each running node holds.
-        self.turns = None
+        # Sharing folders (`shared_output.session`), all kept on the root:
+        # the folders each cart entry is carted into, who runs what in each
+        # folder, the nodes waiting for a claim to settle and until when,
+        # the unit each running node holds, and the finished products still
+        # to be copied into a folder.
+        self.sharing: dict[tuple, list] = {}
+        self.turns: dict = {}
         self.not_before: dict[tuple, float] = {}
-        self._units: dict[Node, str] = {}
+        self._units: dict[Node, tuple] = {}
+        self.outbox: list[tuple] = []
+        self._shared_into: list | None = None
         # (started_at, ray node id or None) per started node — what
         # `running_snapshot` publishes as "running where, since when".
         self._placement: dict[Node, tuple[float, str | None]] = {}
@@ -414,14 +445,16 @@ class GraphRuntime:
             # nothing reads it once the terminal exists.
             is_scope = getattr(result, "terminals", None) is not None
             if is_scope or any(_is_ephemeral(n) for n in result):
+                if is_scope and self.shared_into() and not self.writes_to_scratch(node):
+                    _bring_in_terminals(result, self.shared_into())
                 hit, value = _terminals_cache_hit(
                     result, scratch=is_scope and self.writes_to_scratch(node))
                 if hit:
                     self._mark_done(node, value, logs, succeeded=True)
                     return
-            # Not made yet, anywhere. In a shared output folder a declared
+            # Not made yet, anywhere. In a sharing folder a declared
             # subgraph is one cluster's to run: find out whether it is ours.
-            if (is_scope and self._root.turns is not None and not self.writes_to_scratch(node)
+            if (is_scope and self.shared_into() and not self.writes_to_scratch(node)
                     and not self.turn_for(node, _unit_of(result, node.task._function.__name__))):
                 if (self, node) in self._root.not_before:
                     # Claimed, not settled: the builder is offered again then.
@@ -469,18 +502,54 @@ class GraphRuntime:
         """Whether this runtime runs a declared subgraph, or part of one."""
         return self._kept is not None or (self.parent is not None and self.parent.in_subgraph())
 
+    def shared_into(self) -> list:
+        """The sharing folders the cart entry this runtime works for is
+        carted into (`shared_output.session`); none for most."""
+        if self._shared_into is None:
+            found, rt, sharing = [], self, self._root.sharing
+            while sharing and rt.parent is not None:
+                maker = rt.parent_node
+                if getattr(getattr(maker.task, "_function", None), "__name__", "") == "run_pipeline":
+                    entity, _, pipeline, type_tag = maker.args[:4]
+                    found = sharing.get((type_tag, entity.stable_hash, pipeline), [])
+                    break
+                rt = rt.parent
+            self._shared_into = found
+        return self._shared_into
+
+    def _to_outbox(self, node: Node, result: Any) -> None:
+        """Note the finished images in `result` that a sharing folder of this
+        entry does not have yet. An image in scratch or the private folder is
+        not under the output folder, and never goes."""
+        folders = self.shared_into()
+        if not folders or self.writes_to_scratch(node):
+            return
+        try:
+            from context import local_context
+            from shared_output.mirror import wanted
+            output_dir = Path(local_context.output_dir)
+            for image in (result if isinstance(result, tuple) else (result,)):
+                path = getattr(image, "filename", None)
+                lacking = wanted(folders, output_dir, Path(path)) if path else []
+                if lacking:
+                    self._root.outbox.append((lacking, str(output_dir), str(path)))
+        except Exception as e:
+            print(f"### shared: could not note {node} for copying: {e!r}")
+
     def turn_for(self, node: Node, unit: "str | None") -> bool:
         """Whether this cluster goes ahead with `node`, a unit of work in a
-        shared output folder (`shared_output.turns`). When it does not, the
+        sharing folder (`shared_output.turns`). When it does not, the
         node is either waiting for its claim to settle (`not_before` says
         until when; the caller offers it again) or concluded here as skipped,
         because another cluster is making it."""
         root = self._root
-        if root.turns is None or unit is None:
+        folders = self.shared_into()
+        turns = root.turns.get(folders[0]) if folders else None
+        if turns is None or unit is None:
             return True
-        answer = root.turns.ask(unit)
+        answer = turns.ask(unit)
         if answer is None:
-            root._units[node] = unit
+            root._units[node] = (turns, unit)
             return True
         if isinstance(answer, float):
             root.not_before[(self, node)] = answer
@@ -530,9 +599,11 @@ class GraphRuntime:
         self.results[node] = result
         self.logs[node] = logs
         self._done.add(node)
-        unit = self._root._units.pop(node, None)
-        if unit is not None:
-            self._root.turns.done(unit)
+        held = self._root._units.pop(node, None)
+        if held is not None:
+            held[0].done(held[1])
+        if succeeded and self._root.sharing:
+            self._to_outbox(node, result)
         self._touch()
         self._done_per_fn[node.task._function.__name__] += 1
         self._ready.discard(node)

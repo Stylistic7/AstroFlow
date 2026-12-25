@@ -2,7 +2,7 @@
 folder, of the pointing our frames cover, are identified as foreign stacks
 in OUR target and every one reaches a pipeline's channel, labelled by
 whether our pipeline made it; a file that changed under its sidecar is
-measured again. In a shared output folder each cluster lists the masters it
+measured again. In a sharing folder each cluster lists the masters it
 stands behind, and another cluster's master is read for as long as its
 maker lists it."""
 from pathlib import Path
@@ -89,56 +89,83 @@ def test_imported_masters_of_our_pointing_join_our_target_and_merge_labelled_by_
     assert get_section(grown, "plate_solution") is None, "blank pixels: nothing to solve"
 
 
-def test_in_a_shared_output_folder_each_cluster_lists_its_masters_and_reads_the_others(test_context, monkeypatch):
+def _finished(master) -> None:
+    """The record that makes a master a finished product (`products.done_record`)."""
+    from file_io.sidecar import set_section
+    from products.done_record import SECTION, record_of
+    path = Path(master.filename)
+    set_section(path, SECTION, record_of(path, path.name.split(".")[0]))
+
+
+def test_in_a_sharing_folder_each_cluster_lists_its_masters_and_reads_the_others(test_context, monkeypatch, tmp_path):
     import math
+    from shared_output.mirror import bring_in_masters
     make_synthetic_frames(ra=100, dec=50, prefix="foo", number=10, dither=0, dest_dir=context.input_dirs[0])
-    out = Path(context.output_dir)
+    out, share = Path(context.output_dir), tmp_path / "share"
     run_graph(build_compute_graph())
     ((local_id, local_ref),) = context.stacks.items()
     mine = local_ref.get()
     geometry = dict(ra=mine.center[0] + 0.0005, dec=mine.center[1] + 0.0005, scale=float(mine.image_scale),
                     nx=mine.width_pixels, ny=mine.height_pixels, rotation_deg=math.degrees(mine.rotation_angle))
-    ours = write_shared_master(out / "post_stack_calibrate" / ("0" * 16 + ".fits"),
-                               **geometry, call_hash="0" * 16, stable_hash=local_id, stamp=OURS)
+    rel = "post_stack_calibrate/" + "0" * 16 + ".fits"
+    ours = write_shared_master(out / rel, **geometry, call_hash="0" * 16, stable_hash=local_id, stamp=OURS)
     describe_for_coadd(ours.filename)
     declare_identity(ours.filename)
+    _finished(ours)
     context[("product_versions", "Stack", local_id, "P", "Post-Processed", "H")] = [
         {"path": str(ours.filename), "call_hash": "0" * 16, "ts": 0.0}]
     context[("concerns", "Stack", local_id)] = {}          # the fixture has no flats; that is its concern, not this test's
 
-    # A folder that is not shared has no lists.
+    # With no sharing folder there is nowhere to list anything.
+    context.sharing_folders, context.shared_cart, context.shopping_cart = [], {}, []
     list_masters(context)
-    assert not lists_dir(out).exists()
 
     ana = Install("ana@example.org", "0.5")
     monkeypatch.setattr(session, "install", lambda: ana)
     from state.network_settings import cluster_id
-    me = cluster_id()       # the real one: the graph is built in another process
-    context.sharing_email = ana.email
-    session.share(ana.email)
+    me = cluster_id()
+    session.add(share, ana.email, "P")
     list_masters(context)
-    assert read_json(lists_dir(out) / f"{me}.json") == {"masters": ["post_stack_calibrate/" + "0" * 16 + ".fits"]}
-    assert get_section(ours.filename, "shared")["pipeline"] == "P"
+    assert read_json(lists_dir(share) / f"{me}.json") == {"masters": []}, "nothing is carted into the folder yet"
+    assert not (share / rel).exists()
+
+    # Carted into the folder, the stack's master is copied there and listed.
+    session.cart(share, "stack", local_id)
+    list_masters(context)
+    assert read_json(lists_dir(share) / f"{me}.json") == {"masters": [rel]}
+    assert (share / rel).read_bytes() == (out / rel).read_bytes()
+    assert get_section(share / rel, "shared")["pipeline"] == "P"
+    bring_in_masters(session.folders(), out)
     assert not changed(out), "our own list is not a change worth a drain"
 
-    # Cluster b's master arrives in the same folder of the output folder as
-    # ours. It is nobody's panel until b lists it.
-    theirs = write_shared_master(out / "post_stack_calibrate" / ("f" * 16 + ".fits"), **geometry,
+    # Cluster b's master arrives in the folder. It is nobody's panel until b lists it.
+    their_rel = "post_stack_calibrate/" + "f" * 16 + ".fits"
+    theirs = write_shared_master(share / their_rel, **geometry,
                                  call_hash="f" * 16, stable_hash=THEIRS, stamp=OURS, observer="A friend")
-    assert not changed(out)
-    write_json(lists_dir(out) / "another-cluster.json", {"masters": ["post_stack_calibrate/" + "f" * 16 + ".fits",
-                                                       "post_stack_calibrate/still_arriving.fits"]})
-    assert changed(out)
+    _finished(theirs)
+    bring_in_masters(session.folders(), out)
+    assert not changed(out) and not (out / their_rel).exists()
+    write_json(lists_dir(share) / "another-cluster.json", {"masters": [their_rel, "post_stack_calibrate/still_arriving.fits",
+                                                                       "../outside.fits"]})
+    bring_in_masters(session.folders(), out)
+    assert changed(out) and (out / their_rel).exists(), "it is read from this cluster's own output folder"
     run_graph(build_compute_graph())
     stacks = {h: ref.get() for h, ref in context.stacks.items()}
     assert {h for h, s in stacks.items() if isinstance(s, ForeignStack)} == {THEIRS}
-    assert stacks[THEIRS].master_path == str(theirs.filename) and stacks[THEIRS].observer == "A friend"
+    assert stacks[THEIRS].master_path == str(out / their_rel) and stacks[THEIRS].observer == "A friend"
     assert not isinstance(stacks[local_id], ForeignStack) and stacks[local_id].contents, "ours is never read back"
     assert len(context.targets) == 1
+    bring_in_masters(session.folders(), out)
     assert not changed(out)
 
-    # b stops listing it (quarantined there, or stacked again): the file is
-    # still in the folder, and it is no longer anybody's panel.
-    write_json(lists_dir(out) / "another-cluster.json", {"masters": []})
+    # b stops listing it (quarantined there, or stacked again): the file
+    # stays, and it is no longer anybody's panel.
+    write_json(lists_dir(share) / "another-cluster.json", {"masters": []})
+    bring_in_masters(session.folders(), out)
     run_graph(build_compute_graph())
-    assert set(context.stacks) == {local_id} and Path(theirs.filename).exists()
+    assert set(context.stacks) == {local_id} and (out / their_rel).exists() and (share / their_rel).exists()
+
+    # Out of the folder, the master is no longer listed there.
+    session.uncart(share, "stack", local_id)
+    list_masters(context)
+    assert read_json(lists_dir(share) / f"{me}.json") == {"masters": []}

@@ -1,7 +1,7 @@
 // Folders: where AstroFlow reads raw frames (one or more raw data folders),
-// where it writes what it makes (an output folder, which may be a folder
-// synced with other people; AstroFlow never learns how it syncs, a private
-// folder and a scratch folder). `GET/PUT
+// where it writes what it makes (an output folder, a private folder and a
+// scratch folder), and the sharing folders it keeps in step with other
+// people's (AstroFlow never learns how they sync). `GET/PUT
 // /api/storage`; "Choose…" opens the Mac's own folder picker on the machine
 // running AstroFlow (`POST /api/storage/choose_folder`). Below the settings,
 // every machine in the cluster reports the folders as it sees them at those
@@ -15,6 +15,7 @@ import {
 } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { PanelPage, PanelSection, PanelStatus } from './PanelPage.jsx';
+import { changesText } from './variants.js';
 
 const TITLE = 'Folders';
 
@@ -154,28 +155,36 @@ function ClusterFolders({ enabled, version }) {
   );
 }
 
-// Sharing the output folder with other people's AstroFlow (`GET/POST
-// /api/sharing`). Whoever shares it first owns it; the others join with
-// their own email address. An install the folder was not made with may not
-// write to it, and is told why.
-export function OutputSharing({ enabled }) {
+// Sharing folders (`/api/sharing`): folders kept in step with other people's
+// through a sync tool, each made with one recipe. Whoever makes a folder
+// owns it and sets its recipe; the others join with their own email
+// address. Objects are carted into a folder from the cart menu.
+export function SharingFolders({ enabled }) {
   const [state, setState] = useState(null);
   const [email, setEmail] = useState('');
+  const [path, setPath] = useState('');
+  const [pipeline, setPipeline] = useState('');
+  const [recipes, setRecipes] = useState([]);       // [{name, label}]: pipelines, and the cart's variants
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  const show = (s) => { setState(s); setEmail(s.email || ''); };
+  const show = (s) => { setState(s); setEmail((e) => e || s.email || ''); };
   useEffect(() => {
     if (!enabled) return;
-    fetch('/api/sharing').then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then(show).catch((e) => setError(String(e)));
+    const get = (url) => fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))));
+    get('/api/sharing').then(show).catch((e) => setError(String(e)));
+    Promise.all([get('/api/pipelines'), get('/api/presets')]).then(([p, v]) => setRecipes([
+      ...(p.pipelines || []).map(({ name }) => ({ name, label: name })),
+      ...Object.entries(v.variants || {}).map(([name, variant]) => (
+        { name, label: `${variant.pipeline} (${changesText(variant.parameters)})` })),
+    ])).catch((e) => console.warn(e));
   }, [enabled]);
   if (!enabled || !state) return null;
 
-  const send = async () => {
+  const send = async (method, body) => {
     setBusy(true); setError(null);
     const r = await fetch('/api/sharing', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email.trim() }),
+      method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     setBusy(false);
     if (!r.ok) {
@@ -184,30 +193,52 @@ export function OutputSharing({ enabled }) {
       return;
     }
     show(await r.json());
+    if (method === 'POST') setPath('');
   };
-  const owns = state.shared && state.owner && state.owner.trim().toLowerCase() === (state.email || '').trim().toLowerCase();
-  const action = !state.shared ? 'Share this output folder' : owns ? 'Update the folder to this AstroFlow' : 'Join with this address';
+  const same = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
 
   return (
-    <PanelSection title="Sharing the output folder"
-      meta={state.shared ? `shared, owned by ${state.owner}` : 'not shared'}
-      subtitle="When several people point AstroFlow at one synced output folder (Dropbox, Drive, Syncthing: your choice), each sees the others' masters on their starmap and in their mosaics, takes part of the work and uses what the others finish. The first to share the folder owns it: everyone works with the owner's versions of AstroFlow and its tools.">
+    <PanelSection title="Sharing folders"
+      meta={state.folders.length ? `${state.folders.length}` : 'none'}
+      subtitle="A sharing folder is a folder you and other people keep in step with a sync tool (Dropbox, Drive, Syncthing: your choice), made with one recipe: a pipeline and its parameters. Cart an object into it from the cart menu, and it is built with the folder's recipe: your masters of it become panels in the others' mosaics, theirs in yours, each of you takes part of the work and uses what the others finish. Everything else you make stays in your output folder. Whoever makes a folder owns it: everyone works with the owner's recipe and versions of AstroFlow and its tools.">
       <Stack spacing={1.5}>
+        {state.folders.map((f) => (
+          <Box key={f.path} data-testid="sharing-folder">
+            <Box sx={{ display: 'flex', gap: 1, alignItems: 'baseline' }}>
+              <Typography variant="body2" sx={{ fontFamily: 'monospace', flex: 1, overflowWrap: 'anywhere' }}>{f.path}</Typography>
+              <Button size="small" disabled={busy} onClick={() => send('DELETE', { path: f.path })}>Leave</Button>
+              {same(f.owner, state.email) && f.refusal.length > 0 && (
+                <Button size="small" disabled={busy} onClick={() => send('POST', { path: f.path, email: state.email })}>
+                  Update to this AstroFlow
+                </Button>
+              )}
+            </Box>
+            <Typography variant="body2" color="text.secondary">
+              {f.recipe
+                ? `${[f.recipe.pipeline, changesText(f.recipe.parameters)].filter(Boolean).join(', ')}; owned by ${f.owner}; ${f.cart.length} carted into it`
+                : 'Its recipe has not arrived yet.'}
+              {f.clusters.length > 1 ? `; ${f.clusters.length} AstroFlow installs have worked in it` : ''}
+            </Typography>
+            {f.refusal.map((reason) => (
+              <Alert key={reason} severity="warning" sx={{ mt: 0.5 }}>This folder is not used while this holds: {reason}.</Alert>
+            ))}
+          </Box>
+        ))}
+        <TextField id="sharing-email" label="Your email address" value={email} size="small" fullWidth
+          onChange={(e) => setEmail(e.target.value)} placeholder="you@example.org" />
+        <FolderField id="sharing-path" label="Folder to join, or a new one to make" value={path} onChange={setPath}
+          prompt="Choose a sharing folder" placeholder="/Users/you/Dropbox/Our mosaic" />
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-          <TextField id="sharing-email" label="Your email address" value={email} size="small" fullWidth
-            onChange={(e) => setEmail(e.target.value)} placeholder="you@example.org" />
-          <Button variant="outlined" sx={{ flex: '0 0 auto' }} disabled={busy || !email.includes('@')} onClick={send}>
-            {action}
+          <TextField id="sharing-recipe" select label="Recipe, for a new folder" value={pipeline} size="small" fullWidth
+            onChange={(e) => setPipeline(e.target.value)} SelectProps={{ native: true }} InputLabelProps={{ shrink: true }}>
+            <option value="">(joining a folder that has one)</option>
+            {recipes.map((r) => <option key={r.name} value={r.name}>{r.label}</option>)}
+          </TextField>
+          <Button variant="outlined" sx={{ flex: '0 0 auto' }} disabled={busy || !email.includes('@') || !path.trim()}
+            onClick={() => send('POST', { path: path.trim(), email: email.trim(), pipeline: pipeline || undefined })}>
+            Add
           </Button>
         </Box>
-        {state.refusal.map((reason) => (
-          <Alert key={reason} severity="warning">Nothing is built while this holds: {reason}.</Alert>
-        ))}
-        {state.shared && state.clusters.length > 1 && (
-          <Typography variant="body2" color="text.secondary">
-            {state.clusters.length} AstroFlow installs have worked in this folder.
-          </Typography>
-        )}
         {error && <Alert severity="error">{error}</Alert>}
       </Stack>
     </PanelSection>
@@ -276,8 +307,7 @@ export default function StoragePanel() {
       + 'and never changes them. The masters it makes, and everything made from them (mosaics, colour images), '
       + 'go into the output folder. What it works out on the way to a master (the stack of each kind of frame, '
       + 'star flats, dust maps, previews of single frames) stays in the private folder. Working files that are only needed while something is being built '
-      + 'go into the scratch folder, which can be emptied at any time. The output folder may be a folder you sync with other people: '
-      + 'everyone\'s masters meet there, and each computer uses what the others have finished. '
+      + 'go into the scratch folder, which can be emptied at any time. To work on something with other people, make a sharing folder below. '
       + 'No folder may be inside another.'}>
       {!complete(saved) && (
         <Alert severity="info">
@@ -315,7 +345,7 @@ export default function StoragePanel() {
         <FolderField id="private-dir" label="Private folder" value={privateDir} onChange={setPrivateDir}
           prompt="Choose where AstroFlow keeps what it makes on the way to a master" />
       </PanelSection>
-      <OutputSharing enabled={Boolean(saved.output_dir)} />
+      <SharingFolders enabled={Boolean(saved.output_dir)} />
       {error && <Alert severity="error">{error}</Alert>}
       {status && !dirty && <Alert severity="success">{status}</Alert>}
       <Box sx={{ display: 'flex', gap: 1 }}>

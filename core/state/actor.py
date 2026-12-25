@@ -51,19 +51,6 @@ def _announce(state: State, action: Action) -> tuple[State, list[Action]]:
     return state, []
 
 
-def _may_not_write() -> bool:
-    """Whether a shared output folder is closed to this install: it was
-    made with other versions, or this install has not joined it
-    (`shared_output.session.refusal`). Everything a run makes goes to the
-    output folder, so then nothing runs."""
-    from shared_output.session import refusal
-    reasons = refusal()
-    if reasons:
-        print("### The shared output folder is read-only for this AstroFlow; not running the graph: "
-              + "; ".join(reasons))
-    return bool(reasons)
-
-
 @ray.remote
 def command_done() -> None:
     pass
@@ -181,6 +168,17 @@ class StateActor:
         from file_io.scratch import trim
         trim()
 
+        # Other people's masters come out of the sharing folders before
+        # anything is identified (`shared_output.mirror`). A folder that
+        # cannot be read only leaves its masters as they were.
+        if context.sharing_folders:
+            try:
+                from shared_output import session
+                from shared_output.mirror import bring_in_masters
+                bring_in_masters(session.folders(), context.output_dir)
+            except Exception as e:
+                print(f"### reading the sharing folders failed: {e!r}")
+
         try:
             _, stats = run_graph(
                 graph,
@@ -225,7 +223,7 @@ class StateActor:
         if completeness:
             from cache.completeness import log_completeness
             log_completeness(context)
-            # In a shared output folder, the list of the masters this
+            # In each sharing folder, the list of the masters this
             # cluster stands behind follows this pass's masters
             # (`stacks.publish_shared`). Never lets a folder problem fail
             # the pass.
@@ -282,8 +280,6 @@ class StateActor:
                 # A fresh install: nothing to scan or build until the user
                 # picks folders (Folders page, web_server/backend/storage.py).
                 print("### Folders not chosen yet (input, scratch, output); not running the graph")
-            case "update_settings" | "run_entire_graph" if _may_not_write():
-                pass
             case "update_settings" | "run_entire_graph":
                 # PHASE 1 — previews to COMPLETION before any heavy work: the
                 # Subframe defaults exist for every mosaic before the main

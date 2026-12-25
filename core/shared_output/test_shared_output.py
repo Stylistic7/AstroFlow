@@ -14,7 +14,7 @@ TOOLS = {"siril": "1.4.5", "bxt": "2.6.11"}
 PIPELINES = {"Siril + OSS Mosaic": "9f2c"}
 ANA = Install("ana@example.org", "0.5", TOOLS, PIPELINES)
 BEN = dataclasses.replace(ANA, email="ben@example.org")
-MANIFEST = Manifest("ana@example.org", "0.5", TOOLS, PIPELINES, {"standard": {}})
+MANIFEST = Manifest("ana@example.org", "0.5", TOOLS, PIPELINES, {"pipeline": "Siril + OSS Mosaic", "parameters": {}})
 TICK = 60.0
 
 

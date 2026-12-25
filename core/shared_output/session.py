@@ -1,12 +1,26 @@
-"""This cluster's part in a shared output folder.
+"""This cluster's part in its sharing folders.
 
-An output folder is shared once it holds a manifest (`shared_output.folder`),
-kept with the claims in one folder of its own inside it (`ROOT`). The
-person who shares the folder writes the manifest and owns it; everyone else
-who points an AstroFlow at the folder joins by giving their email address.
+A SHARING FOLDER is a folder several people keep in step with a sync tool
+(Dropbox, Syncthing, a NAS share) and point their AstroFlow at. It is made
+with ONE RECIPE: a pipeline and its parameters, written into the folder's
+manifest (`shared_output.folder`) by the person who made the folder, who
+owns it. Everyone else joins by giving their email address, and works with
+the owner's recipe and versions.
 
-A folder that is not shared costs nothing: `turns()` is None and the graph
-executor asks no one.
+A person carts an object INTO a sharing folder. It is then built under the
+folder's recipe like anything else in the cart, in this cluster's own output
+folder, where it shares every step it can with the other pipelines the
+object is carted under. What the folder adds:
+
+* what this cluster finishes for the object is copied into the folder, and
+  what another cluster finished is copied out of it instead of being made
+  again (`shared_output.mirror`);
+* the clusters take turns at what nobody has made yet (`shared_output.turns`);
+* each cluster lists the masters it stands behind, and reads the others'
+  (`stacks.publish_shared`, `metadata.shared_masters`).
+
+The folder need only be reachable from the head: the head alone reads and
+writes it. With no sharing folders none of this costs anything.
 """
 from __future__ import annotations
 
@@ -60,63 +74,185 @@ def install() -> Install:
                    tools=_tools())
 
 
-def folder() -> SharedFolder | None:
-    """This cluster's view of the shared folder, or None when the output
-    folder is not shared."""
+def roots() -> list[Path]:
+    """The sharing folders this cluster takes part in, as the user gave them."""
     from context import local_context as context
+    return [Path(p) for p in (context.sharing_folders or [])]
+
+
+def view(root: Path | str) -> SharedFolder:
+    """This cluster's view of the sharing folder at `root`."""
     from state.network_settings import cluster_id
-    if context.output_dir is None:
-        return None
-    root = Path(context.output_dir) / ROOT
-    if not any(root.glob("manifest*.json")):
-        return None
-    return SharedFolder(root, cluster_id(), install())
+    return SharedFolder(Path(root) / ROOT, cluster_id(), install())
 
 
-def refusal() -> list[str]:
-    """Why this cluster must not write to its output folder; empty when it
-    may (always, for a folder that is not shared)."""
-    shared = folder()
-    if shared is None:
-        return []
+def refusal(root: Path | str) -> list[str]:
+    """Why this cluster neither reads nor writes the sharing folder at
+    `root`; empty when it does both."""
+    shared = view(root)
     if not shared.install.email:
-        return ["this output folder is shared: give your email address to join it"]
+        return ["give your email address to join this folder"]
     return shared.read_only()
 
 
-def turns() -> Turns | None:
-    shared = folder()
-    return None if shared is None else Turns(Claims(shared, SETTLE_S, STALE_S, STUCK_S))
+def folders() -> dict[Path, SharedFolder]:
+    """The sharing folders this cluster works in: joined, and made with the
+    versions this install has."""
+    return {root: view(root) for root in roots() if not refusal(root)}
 
 
-def share(email: str) -> Manifest:
-    """Take part in the output folder as `email`. The first to do so makes
-    the folder a shared one and owns it. Anyone after joins what the owner
-    set. The owner asking again brings the manifest up to this install,
-    which voids the claims made under the old one."""
+def recipe(root: Path | str) -> tuple[str, dict] | None:
+    """`(the name the folder's recipe is carted under, its record)`: the
+    pipeline's own name and None for a recipe that changes no parameter, a
+    variant's otherwise (`pipelines.presets`). None when the folder has no
+    manifest to read."""
+    from pipelines import presets
+    try:
+        manifest = view(root).manifest()
+    except Exception:
+        return None
+    if manifest is None or not manifest.recipe:
+        return None
+    pipeline, changed = manifest.recipe["pipeline"], manifest.recipe.get("parameters") or {}
+    return presets.name_of(pipeline, changed), ({"pipeline": pipeline, "parameters": changed} if changed else None)
+
+
+def turns() -> dict[Path, Turns]:
+    return {root: Turns(Claims(shared, SETTLE_S, STALE_S, STUCK_S)) for root, shared in folders().items()}
+
+
+def add(root: Path | str, email: str, pipeline: str | None = None, parameters: dict | None = None) -> None:
+    """Take part in the sharing folder at `root` as `email`. A folder that
+    has a manifest is joined as it is. One that has none is made, with
+    `pipeline` and its changed `parameters` as its recipe, and is this
+    person's. Its owner adding it again brings its versions up to this
+    install, which voids the claims made under the old ones."""
     from context import local_context as context
-    from state.network_settings import cluster_id
+    root = Path(root)
     context.sharing_email = email.strip()
-    here = install()
-    shared = SharedFolder(Path(context.output_dir) / ROOT, cluster_id(), here)
+    shared = view(root)
     current = shared.manifest()
-    if current is not None and (not same_person(current.owner, here.email) or not current.mismatches(here)):
-        return current
-    manifest = Manifest(owner=here.email, astroflow=here.astroflow, tools=here.tools,
-                        serial=1 if current is None else current.serial + 1)
-    shared.write_manifest(manifest)
-    return manifest
+    here = shared.install
+    if current is None:
+        if not pipeline:
+            raise ValueError("this folder is new: choose the pipeline everything in it is made with")
+        root.mkdir(parents=True, exist_ok=True)
+        shared.write_manifest(Manifest(owner=here.email, astroflow=here.astroflow, tools=here.tools,
+                                       recipe={"pipeline": pipeline, "parameters": dict(parameters or {})}))
+    elif same_person(current.owner, here.email) and current.mismatches(here):
+        shared.write_manifest(Manifest(owner=here.email, astroflow=here.astroflow, tools=here.tools,
+                                       recipe=current.recipe, serial=current.serial + 1))
+    if root not in roots():
+        context.sharing_folders = [*(str(r) for r in roots()), str(root)]
+
+
+def leave(root: Path | str) -> None:
+    """Stop taking part in the folder at `root`. The folder and everything in
+    it stay; what was carted into it leaves the cart."""
+    from context import local_context as context
+    root = Path(root)
+    for object_type, object_id in carted(root):
+        uncart(root, object_type, object_id)
+    context.sharing_folders = [str(r) for r in roots() if r != root]
+
+
+# ── what is carted into which folder ─────────────────────────────────────
+
+def carted(root: Path | str) -> list[tuple[str, str]]:
+    from context import local_context as context
+    return [tuple(e) for e in (context.shared_cart or {}).get(str(root), [])]
+
+
+def cart(root: Path | str, object_type: str, object_id: str) -> bool:
+    """Cart an object into the folder at `root`: it is built under the
+    folder's recipe. Whether the cart changed."""
+    from context import local_context as context
+    from pipelines import presets
+    found = recipe(root)
+    if found is None:
+        raise ValueError("this folder's recipe has not arrived yet")
+    name, record = found
+    if record is not None:
+        context.pipeline_presets = {**presets.stored(), name: record}
+    held = carted(root)
+    if (object_type, object_id) not in held:
+        context.shared_cart = {**(context.shared_cart or {}), str(root): [*held, (object_type, object_id)]}
+    entry = (object_type, object_id, name)
+    basket = [tuple(e) for e in (context.shopping_cart or [])]
+    if entry in basket:
+        return False
+    context.shopping_cart = basket + [entry]
+    return True
+
+
+def uncart(root: Path | str, object_type: str, object_id: str) -> bool:
+    """Take an object out of the folder at `root`, and out of the cart under
+    the folder's recipe unless another folder with that recipe still holds
+    it. Whether the cart changed."""
+    from context import local_context as context
+    from pipelines import presets
+    root = Path(root)
+    kept = {**(context.shared_cart or {}),
+            str(root): [e for e in carted(root) if e != (object_type, object_id)]}
+    context.shared_cart = {folder: entries for folder, entries in kept.items() if entries}
+    found = recipe(root)
+    if found is None:
+        return False
+    entry = (object_type, object_id, found[0])
+    if entry in membership():
+        return False
+    basket = [tuple(e) for e in (context.shopping_cart or [])]
+    if entry not in basket:
+        return False
+    context.shopping_cart = [e for e in basket if e != entry]
+    context.pipeline_presets = presets.in_use(presets.stored(), context.shopping_cart)
+    return True
+
+
+def forget(entries) -> None:
+    """Cart entries were removed by their pipeline: the folders that held
+    them under that recipe hold them no longer."""
+    from context import local_context as context
+    gone = {tuple(e) for e in entries}
+    kept = {}
+    for folder, held in (context.shared_cart or {}).items():
+        found = recipe(folder)
+        held = [tuple(e) for e in held if found is None or (*e, found[0]) not in gone]
+        if held:
+            kept[folder] = held
+    if kept != {f: [tuple(e) for e in h] for f, h in (context.shared_cart or {}).items()}:
+        context.shared_cart = kept
+
+
+def membership() -> dict[tuple, list[Path]]:
+    """`{cart entry: the sharing folders it is carted into}`, over the
+    folders this cluster works in."""
+    out: dict[tuple, list[Path]] = {}
+    for root in folders():
+        found = recipe(root)
+        for object_type, object_id in carted(root) if found else ():
+            out.setdefault((object_type, object_id, found[0]), []).append(root)
+    return out
 
 
 def status() -> dict:
-    """What the Folders page shows about sharing the output folder."""
+    """What the Folders page and the cart show about the sharing folders."""
     from context import local_context as context
-    shared = folder()
-    manifest = shared.manifest() if shared is not None and len(list(shared.root.glob("manifest*.json"))) == 1 else None
-    return {
-        "email": context.sharing_email or "",
-        "shared": shared is not None,
-        "owner": manifest.owner if manifest else None,
-        "refusal": refusal(),
-        "clusters": sorted(p.stem for p in (shared.root / "clusters").glob("*.json")) if shared else [],
-    }
+    rows = []
+    for root in roots():
+        shared = view(root)
+        try:
+            manifest = shared.manifest()
+        except Exception:
+            manifest = None
+        found = recipe(root)
+        rows.append({
+            "path": str(root),
+            "owner": manifest.owner if manifest else None,
+            "recipe": manifest.recipe if manifest else None,
+            "carted_as": found[0] if found else None,
+            "refusal": refusal(root),
+            "clusters": sorted(p.stem for p in (shared.root / "clusters").glob("*.json")),
+            "cart": [list(e) for e in carted(root)],
+        })
+    return {"email": context.sharing_email or "", "folders": rows}
