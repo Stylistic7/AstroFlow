@@ -124,6 +124,7 @@ def test_in_a_sharing_folder_each_cluster_lists_its_masters_and_reads_the_others
     monkeypatch.setattr(session, "install", lambda: ana)
     from state.network_settings import cluster_id
     me = cluster_id()
+    monkeypatch.setattr(session, "_carried", lambda kind, name: {"name": name})
     session.add(share, ana.email, "P")
     list_masters(context)
     assert read_json(lists_dir(share) / f"{me}.json") == {"masters": []}, "nothing is carted into the folder yet"

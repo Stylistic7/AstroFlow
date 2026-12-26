@@ -52,6 +52,7 @@ def a_pass() -> None:
     """What the app does around one run of the graph."""
     from shared_output.mirror import bring_in_masters
     from stacks.publish_shared import list_masters
+    session.adopt()
     bring_in_masters(session.folders(), context.output_dir)
     run_graph(build_compute_graph())
     list_masters(context)
@@ -90,7 +91,7 @@ def test_two_installs_build_one_mosaic_through_a_sharing_folder(stage, tmp_path,
     # Ben joins. Her panel shows up beside his, and the two are a mosaic.
     stage(ben)
     frames_of(2)
-    session.add(share, ben.email)
+    session.add(share, ben.email, accept=session.look(share)["digest"])     # he read her recipe
     assert session.recipe(share)[0] == RECIPE
     a_pass()
     assert len(context.targets) == 2
@@ -108,7 +109,7 @@ def test_two_installs_build_one_mosaic_through_a_sharing_folder(stage, tmp_path,
     # Ben finished she takes from the folder: she makes nothing of it.
     capfd.readouterr()
     stage(ana)
-    session.add(share, ana.email)
+    session.add(share, ana.email, accept=session.look(share)["digest"])
     session.cart(share, "target", anas_panel)
     a_pass()
     assert list(context.mosaics) == [mosaic], "the mosaic is the same object on both installs"
@@ -120,3 +121,42 @@ def test_two_installs_build_one_mosaic_through_a_sharing_folder(stage, tmp_path,
     assert {rel: hers.get(rel) for rel in of_the_mosaic} == {rel: after_ben[rel] for rel in of_the_mosaic}
     took = {line.split()[3] for line in capfd.readouterr().out.splitlines() if line.startswith("### shared: took ")}
     assert took == of_the_mosaic, "every image of the mosaic came out of the folder"
+
+    # Ben sets a new recipe: the same pipeline, its panels trimmed a little
+    # more. At the end of his next run his AstroFlow sweeps the folder: what
+    # the new recipe still makes stays, and the old recipe's mosaic goes.
+    stage(ben)
+    session.add(share, ben.email, accept=session.look(share)["digest"])
+    a_pass()
+    session.cart(share, "mosaic", mosaic)
+    a_pass()
+    assert products(share) == after_ben, "nothing goes while the recipe stays"
+    session.change(share, RECIPE, {"edge_erosion_px": 7})
+    assert session.recipe(share)[0] != RECIPE and [e[2] for e in context.shopping_cart] == [session.recipe(share)[0]]
+    assert products(share) == after_ben and session.sweep_owed(share), "the sweep waits for his next run"
+    capfd.readouterr()
+    a_pass()
+    after_change = products(share)
+    old_mosaic = {rel for rel in of_the_mosaic if rel.startswith("merge_images_oss/")}
+    assert old_mosaic and not old_mosaic & set(after_change), "the old recipe's mosaic is gone from the folder"
+    assert {anas_master, bens_master} <= set(after_change), "the masters everyone lists stay, his own and hers"
+    new_mosaic = {rel for rel in set(after_change) - set(after_ben) if rel.startswith("merge_images_oss/")}
+    assert new_mosaic, "and the new one is in"
+    assert not session.sweep_owed(share)
+    assert old_mosaic <= set(products(context.output_dir)), "his own output folder keeps its copies"
+    assert read_json(lists_dir(share) / "b.json")["masters"] == [bens_master]
+
+    # Ana reads the new recipe. Her own panel's images, which Ben's sweep
+    # removed with the old recipe's, she sends again as the new recipe makes
+    # them; the new mosaic she takes from the folder.
+    capfd.readouterr()
+    stage(ana)
+    session.add(share, ana.email, accept=session.look(share)["digest"])
+    session.cart(share, "target", anas_panel)
+    a_pass()
+    session.cart(share, "mosaic", mosaic)
+    a_pass()
+    after_ana_again = products(share)
+    assert after_change.items() <= after_ana_again.items(), "she removed nothing: the sweep was Ben's to do"
+    took = {line.split()[3] for line in capfd.readouterr().out.splitlines() if line.startswith("### shared: took ")}
+    assert new_mosaic <= took and new_mosaic <= set(products(context.output_dir))

@@ -29,6 +29,7 @@ def out(test_context, monkeypatch, tmp_path):
     monkeypatch.setattr(session, "install", lambda: ANA)
     monkeypatch.setattr("state.network_settings.cluster_id", lambda: "a")
     context.sharing_folders, context.shared_cart, context.shopping_cart = [], {}, []
+    monkeypatch.setattr(session, "_carried", lambda kind, name: {"name": name})     # a pipeline AstroFlow ships
     session.add(tmp_path / "share", ANA.email, "Recipe")
     session.cart(tmp_path / "share", "stack", "obj")
     return Path(context.output_dir)

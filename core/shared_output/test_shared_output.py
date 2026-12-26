@@ -7,14 +7,14 @@ import re
 import pytest
 
 from shared_output.claims import rank
-from shared_output.folder import Install, Manifest, ManifestConflict, ReadOnly, SharedFolder, same_person
+from shared_output.folder import Install, ManifestConflict, ReadOnly, SharedFolder, same_person
 from testing.shared_folder import Clock, Machine, Sync, chain_of_work, run
 
 TOOLS = {"siril": "1.4.5", "bxt": "2.6.11"}
 PIPELINES = {"Siril + OSS Mosaic": "9f2c"}
 ANA = Install("ana@example.org", "0.5", TOOLS, PIPELINES)
 BEN = dataclasses.replace(ANA, email="ben@example.org")
-MANIFEST = Manifest("ana@example.org", "0.5", TOOLS, PIPELINES, {"pipeline": "Siril + OSS Mosaic", "parameters": {}})
+RECIPE = {"pipeline": "Siril + OSS Mosaic", "parameters": {}}
 TICK = 60.0
 
 
@@ -28,7 +28,7 @@ def world(tmp_path, installs, delay=30.0, settle=180.0, stale=900.0, stuck=3600.
                 for i, install in enumerate(installs)]
     sync = Sync(clock, [m.root for m in machines], delay, partial)
     owner = machines[0].folder
-    owner.write_manifest(MANIFEST)
+    owner.set_manifest(RECIPE)
     for p in range(panels):
         master = tmp_path / f"m{p}.fits"
         master.write_bytes(f"master {p}".encode() * 600)
@@ -61,7 +61,7 @@ def test_people_are_their_email_addresses():
 
 def test_a_product_is_not_there_until_its_record_matches_it(tmp_path):
     folder = SharedFolder(tmp_path / "shared", "a", ANA)
-    folder.write_manifest(MANIFEST)
+    folder.set_manifest(RECIPE)
     src = tmp_path / "x.fits"
     src.write_bytes(b"pixels" * 1000)
     assert folder.find("mosaic", "abc") is None
@@ -83,7 +83,7 @@ def test_two_copies_of_a_product_resolve_to_the_same_one_for_everyone(tmp_path):
     clock = Clock()
     a = SharedFolder(tmp_path / "shared", "a", ANA, clock)
     b = SharedFolder(tmp_path / "shared", "b", BEN, clock)
-    a.write_manifest(MANIFEST)
+    a.set_manifest(RECIPE)
     src = tmp_path / "x.fits"
     src.write_bytes(b"pixels" * 1000)
     later = b.publish("mosaic", "abc", src)
@@ -99,37 +99,41 @@ def test_two_copies_of_a_product_resolve_to_the_same_one_for_everyone(tmp_path):
     assert b.find("mosaic", "abc") == earlier
 
 
-def test_only_the_owner_changes_the_manifest(tmp_path):
-    ana = SharedFolder(tmp_path / "shared", "a", ANA)
-    ben = SharedFolder(tmp_path / "shared", "b", BEN)
-    with pytest.raises(ReadOnly, match="creator"):
-        ben.write_manifest(MANIFEST)                            # a folder nobody made for him
-    ana.write_manifest(MANIFEST)
-    bump = dataclasses.replace(MANIFEST, astroflow="0.6", serial=2)
-    with pytest.raises(ReadOnly, match="only ana@example.org"):
-        ben.write_manifest(bump)
-    with pytest.raises(ValueError, match="does not follow"):
-        ana.write_manifest(dataclasses.replace(MANIFEST, astroflow="0.6"))
-    ana.write_manifest(bump)
-    assert ben.manifest().astroflow == "0.6"
+def test_anyone_sets_the_next_manifest(tmp_path):
+    clock = Clock()
+    ana = SharedFolder(tmp_path / "shared", "a", ANA, clock)
+    ben = SharedFolder(tmp_path / "shared", "b", BEN, clock)
+    first = ana.set_manifest(RECIPE)
+    assert ben.manifest() == first and first.by == "ana@example.org"
 
-    # Ana's second machine is Ana; and she hands the folder to Ben by naming him.
-    SharedFolder(tmp_path / "shared", "a2", dataclasses.replace(ANA, email="Ana@example.org")).write_manifest(
-        dataclasses.replace(bump, owner="ben@example.org", serial=3))
-    ben.write_manifest(dataclasses.replace(bump, owner="ben@example.org", serial=4))
-    with pytest.raises(ReadOnly):
-        ana.write_manifest(dataclasses.replace(bump, serial=5))
+    ben.install = dataclasses.replace(BEN, astroflow="0.6")
+    second = ben.set_manifest({**RECIPE, "parameters": {"nxt.iterations": 1}})
+    assert ana.manifest() == second and second.by == "ben@example.org"
+    assert ana.read_only() == ["AstroFlow 0.5 here, 0.6 in the folder"]
+    assert [p.name for p in (tmp_path / "shared").glob("manifest*")] == ["manifest.json"], "one file, written over"
+
+
+def test_a_manifest_that_is_still_arriving_is_not_the_folders_yet(tmp_path):
+    ana = SharedFolder(tmp_path / "shared", "a", ANA)
+    first = ana.set_manifest(RECIPE)
+    path = tmp_path / "shared" / "manifest.json"
+    whole = path.read_text()
+    path.write_text(whole[:40])
+    assert ana.manifest() is None
+    path.write_text(whole)
+    assert ana.manifest() == first
 
 
 @pytest.mark.parametrize("install, reason", [
     (dataclasses.replace(BEN, astroflow="0.4.2"), "AstroFlow 0.4.2 here, 0.5 in the folder"),
     (dataclasses.replace(BEN, tools={**TOOLS, "bxt": "2.6.7"}), "bxt 2.6.7 here, 2.6.11 in the folder"),
     (dataclasses.replace(BEN, tools={"siril": "1.4.5"}), "bxt not installed here, 2.6.11 in the folder"),
-    (dataclasses.replace(BEN, pipelines={"Siril + OSS Mosaic": "0000"}), "pipeline 'Siril + OSS Mosaic' differs"),
+    (dataclasses.replace(BEN, pipelines={"Siril + OSS Mosaic": "0000"}), "pipeline 'Siril + OSS Mosaic' here differs"),
+    (dataclasses.replace(BEN, pipelines={}), "pipeline 'Siril + OSS Mosaic' is not loaded here"),
 ])
 def test_an_install_that_differs_on_any_axis_reads_the_folder_and_writes_nothing(tmp_path, install, reason):
     ana = SharedFolder(tmp_path / "shared", "a", ANA)
-    ana.write_manifest(MANIFEST)
+    ana.set_manifest(RECIPE)
     src = tmp_path / "x.fits"
     src.write_bytes(b"pixels")
     published = ana.publish("mosaic", "abc", src)
@@ -143,22 +147,32 @@ def test_an_install_that_differs_on_any_axis_reads_the_folder_and_writes_nothing
 
 def test_an_extra_tool_the_folder_does_not_name_is_no_mismatch(tmp_path):
     ana = SharedFolder(tmp_path / "shared", "a", ANA)
-    ana.write_manifest(MANIFEST)
+    ana.set_manifest(RECIPE)
     extra = dataclasses.replace(BEN, tools={**TOOLS, "pixinsight": "1.9.4"})
     assert SharedFolder(tmp_path / "shared", "b", extra).read_only() == []
 
 
-def test_two_manifests_stop_every_machine_until_a_person_chooses(tmp_path):
-    ana = SharedFolder(tmp_path / "shared", "a", ANA)
-    ana.write_manifest(MANIFEST)
-    (tmp_path / "shared" / "manifest (conflicted copy).json").write_text("{}")
+def test_two_manifests_set_at_once_stop_every_machine_until_a_person_keeps_one(tmp_path):
+    clock = Clock()
+    ana = SharedFolder(tmp_path / "shared", "a", ANA, clock)
+    ben = SharedFolder(tmp_path / "shared", "b", BEN, clock)
+    hers = ana.set_manifest({**RECIPE, "parameters": {"nxt.iterations": 1}})
+    his = dataclasses.replace(hers, by=BEN.email, recipe={**RECIPE, "parameters": {"nxt.iterations": 2}})
+    from shared_output.folder import write_json     # the sync tool kept his beside hers
+    copy = tmp_path / "shared" / "manifest (conflicted copy).json"
+    write_json(copy, dataclasses.asdict(his))
+    assert {m.digest() for m in ana.manifests()} == {hers.digest(), his.digest()}
     with pytest.raises(ManifestConflict):
         ana.manifest()
-    assert "two manifests" in ana.read_only()[0]
+    assert "two manifests" in ana.read_only()[0] and "two manifests" in ben.read_only()[0]
     src = tmp_path / "x.fits"
     src.write_bytes(b"pixels")
     with pytest.raises(ReadOnly):
         ana.publish("mosaic", "abc", src)
+
+    kept = ben.set_manifest(his.recipe, his.pipelines)
+    assert ana.manifest() == kept and kept.recipe == his.recipe and not copy.exists()
+    ana.publish("mosaic", "abc", src)
 
 
 def test_a_folder_without_a_manifest_takes_no_products(tmp_path):
@@ -288,8 +302,8 @@ def test_a_subgraph_that_fails_is_not_tried_by_every_machine_in_turn(tmp_path):
     assert "too few calibratable stars" in machines[1].claims.failure("merge:0")
     assert started(machines, "colour:0") == 0           # nothing downstream of a failure runs
 
-    # The owner's next manifest voids the failure: it is tried once more.
-    machines[0].folder.write_manifest(dataclasses.replace(MANIFEST, serial=2))
+    # The next manifest voids the failure: it is tried once more.
+    machines[0].folder.set_manifest(RECIPE)
     settle_sync(clock, sync, 30.0)
     assert machines[1].claims.failure("merge:0") is None
     run(clock, sync, machines, work, TICK,
@@ -325,7 +339,7 @@ def test_after_an_upgrade_the_machines_left_behind_read_and_write_nothing(tmp_pa
     did_before = list(b.runner.started)
 
     a.folder.install = dataclasses.replace(ANA, astroflow="0.6")
-    a.worker.folder.write_manifest(dataclasses.replace(MANIFEST, astroflow="0.6", serial=2))
+    a.worker.folder.set_manifest(RECIPE)
     settle_sync(clock, sync, 30.0)
     assert b.folder.read_only() == ["AstroFlow 0.5 here, 0.6 in the folder"]
 

@@ -975,6 +975,10 @@ def run_graph(
     _report_pass_end(root)
 
     copies.extend(_send_out(root))
+    if root.sharing:
+        # What a new recipe leaves behind in a sharing folder (`shared_output.sweep`).
+        from shared_output.sweep import sweep_sharing_folders
+        sweep_sharing_folders()
     elsewhere = _close_sharing(root, copies)
     if elsewhere:
         print(f"### shared: {len(elsewhere)} units are being made by other clusters "

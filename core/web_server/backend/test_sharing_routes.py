@@ -15,7 +15,8 @@ RECIPE = "Siril + GraXpert + OSS Mosaic"
 def client(monkeypatch, tmp_path):
     import context as context_module
     ctx = SimpleNamespace(output_dir=tmp_path / "out", sharing_email=None, sharing_folders=None, shared_cart=None,
-                          shopping_cart=None, pipeline_presets=None)
+                          sharing_accepted=None, shopping_cart=None, pipeline_presets=None)
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "home")
     ctx.get = lambda key: getattr(ctx, key, None)
     monkeypatch.setattr(context_module, "local_context", ctx)
     monkeypatch.setattr(context_module, "context", ctx)
@@ -52,31 +53,167 @@ def test_a_new_folder_needs_an_email_a_place_of_its_own_and_a_recipe(client, tmp
     assert client.restarts == []
 
 
-def test_whoever_makes_a_folder_owns_it_and_sets_its_recipe(client, tmp_path):
-    (folder,) = _made(client).get_json()["folders"]
-    assert folder == {"path": client.share, "owner": "ana@example.org", "refusal": [], "clusters": [], "cart": [],
-                      "recipe": {"pipeline": RECIPE, "parameters": {}}, "carted_as": RECIPE}
-    assert (tmp_path / "share" / session.ROOT / "manifest.json").exists() and client.restarts == [1]
+def _manifests(tmp_path) -> list:
+    return sorted((tmp_path / "share" / session.ROOT).glob("manifest*.json"))
+
+
+def test_whoever_makes_a_folder_sets_its_first_recipe(client, tmp_path):
+    (folder,) = _made(client, finishes=["Hubble"]).get_json()["folders"]
+    (manifest,) = _manifests(tmp_path)
+    assert folder.pop("made") > 0 and manifest.name == "manifest.json"
+    assert folder == {"path": client.share, "by": "ana@example.org", "digest": session.look(client.share)["digest"], "accepted": True,
+                      "choices": 0, "refusal": [], "clusters": [], "cart": [],
+                      "recipe": {"pipeline": RECIPE, "parameters": {}, "finishes": ["Hubble"]}, "carted_as": RECIPE}
+    assert client.restarts == [1]
+    assert _made(client, pipeline="No such pipeline", path=str(tmp_path / "other")).status_code == 400
 
 
 def test_a_recipe_can_be_a_variant_that_is_in_the_cart(client):
     changed = {"nxt.iterations": 1}
     client.ctx.pipeline_presets = {f"{RECIPE} [abc123]": {"pipeline": RECIPE, "parameters": changed}}
     (folder,) = _made(client, pipeline=f"{RECIPE} [abc123]").get_json()["folders"]
-    assert folder["recipe"] == {"pipeline": RECIPE, "parameters": changed}
+    assert folder["recipe"] == {"pipeline": RECIPE, "parameters": changed, "finishes": []}
     assert folder["carted_as"].startswith(f"{RECIPE} [")
 
 
-def test_someone_else_joins_and_changes_nothing(client, tmp_path):
+def _as(client, email):
+    """Another person's AstroFlow looks at the same folder."""
+    client.ctx.sharing_email, client.ctx.sharing_folders, client.ctx.sharing_accepted = email, None, None
+    client.ctx.shared_cart, client.ctx.shopping_cart = None, None
+
+
+def test_someone_else_joins_by_accepting_the_recipe_they_read(client, tmp_path):
     _made(client)
-    before = (tmp_path / "share" / session.ROOT / "manifest.json").read_text()
-    client.ctx.sharing_email, client.ctx.sharing_folders = None, None
-    got = client.post("/api/sharing", json={"path": client.share, "email": "ben@example.org",
-                                            "pipeline": "Another pipeline"}).get_json()
+    before = _manifests(tmp_path)
+    _as(client, None)
+    join = {"path": client.share, "email": "ben@example.org"}
+    assert client.post("/api/sharing", json={**join, "pipeline": "Another pipeline"}).status_code == 400
+    read = client.get("/api/sharing/recipe", query_string={"path": client.share}).get_json()
+    assert (read["by"], read["pipeline"], read["files"], read["accepted"]) == ("ana@example.org", RECIPE, [], False)
+    assert client.post("/api/sharing", json={**join, "accept": "not what he read"}).status_code == 400
+    got = client.post("/api/sharing", json={**join, "accept": read["digest"]}).get_json()
     (folder,) = got["folders"]
-    assert got["email"] == "ben@example.org" and folder["owner"] == "ana@example.org" and folder["refusal"] == []
-    assert folder["recipe"]["pipeline"] == RECIPE, "the folder's recipe is its owner's"
-    assert (tmp_path / "share" / session.ROOT / "manifest.json").read_text() == before
+    assert got["email"] == "ben@example.org" and folder["by"] == "ana@example.org"
+    assert folder["refusal"] == [] and folder["accepted"]
+    assert _manifests(tmp_path) == before, "joining writes no manifest"
+    assert client.get("/api/sharing/recipe", query_string={"path": str(tmp_path / "nothing")}).get_json()["new"]
+
+
+def test_anyone_in_the_folder_sets_the_next_recipe_and_the_others_accept_it_before_they_use_it(client, tmp_path):
+    _made(client)
+    anas = dict(vars(client.ctx))
+    entry = {"path": client.share, "type": "mosaic", "id": "m1"}
+    client.post("/api/sharing/cart", json=entry)
+    anas = dict(vars(client.ctx))
+    assert anas["shopping_cart"] == [("mosaic", "m1", RECIPE)]
+
+    _as(client, None)
+    read = client.get("/api/sharing/recipe", query_string={"path": client.share}).get_json()
+    client.post("/api/sharing", json={"path": client.share, "email": "ben@example.org", "accept": read["digest"]})
+    client.ctx.pipeline_presets = {f"{RECIPE} [abc123]": {"pipeline": RECIPE, "parameters": {"nxt.iterations": 1}}}
+    assert client.post("/api/sharing/recipe", json={"path": str(tmp_path / "elsewhere"),
+                                                    "pipeline": RECIPE}).status_code == 400, "not a folder he is in"
+    (folder,) = client.post("/api/sharing/recipe", json={"path": client.share, "pipeline": f"{RECIPE} [abc123]"}
+                            ).get_json()["folders"]
+    assert folder["by"] == "ben@example.org" and folder["accepted"] and folder["refusal"] == []
+    assert folder["recipe"]["parameters"] == {"nxt.iterations": 1} and len(_manifests(tmp_path)) == 1
+    assert session.sweep_owed(client.share), "whoever sets a recipe sweeps the folder at the end of their next run"
+
+    for key, value in anas.items():
+        setattr(client.ctx, key, value)
+    # Ana's AstroFlow has all of the new recipe's code (AstroFlow ships the
+    # pipeline): it takes the recipe up by itself the next time it looks.
+    (folder,) = client.get("/api/sharing").get_json()["folders"]
+    assert not folder["accepted"]
+    assert folder["refusal"] == ["ben@example.org set a new recipe for it: this AstroFlow takes it up when it next looks"]
+    assert session.folders() == {} and client.ctx.shopping_cart == [("mosaic", "m1", RECIPE)]
+    assert client.post("/api/sharing/cart", json={**entry, "id": "m2"}).status_code == 409
+    assert session.adopt() == [session.roots()[0]] and session.adopt() == []
+    (folder,) = client.get("/api/sharing").get_json()["folders"]
+    assert folder["accepted"] and folder["refusal"] == [] and not session.sweep_owed(client.share)
+    name = folder["carted_as"]
+    assert name != RECIPE and client.ctx.shopping_cart == [("mosaic", "m1", name)], "what she carted moves to the new recipe"
+    assert client.ctx.pipeline_presets == {name: {"pipeline": RECIPE, "parameters": {"nxt.iterations": 1}}}
+
+
+PASTED = """import subprocess
+from pipelines.decorators import pipeline
+
+@pipeline("Ana's pipeline")
+def run(entity, config):
+    return None
+"""
+
+
+def test_a_folder_carries_the_code_of_a_recipe_astroflow_does_not_ship(client, tmp_path, monkeypatch):
+    import extension_safety
+    theirs = tmp_path / "home" / "AstroFlow" / "pipelines" / "anas_pipeline.py"
+    theirs.parent.mkdir(parents=True)
+    theirs.write_text(PASTED)
+    allowed = []
+    monkeypatch.setattr(extension_safety, "set_allowed", lambda code, flag: allowed.append((code, flag)))
+    monkeypatch.setattr(session, "_listing", lambda kind: [
+        {"name": "Ana's pipeline", "loaded": True, "origin": "installed", "location": f"{theirs}:4"}])
+    assert _made(client, pipeline="Ana's pipeline").status_code == 200
+    theirs.unlink()                                     # Ben's computer has no such file,
+    allowed.clear()                                     # and he has allowed nothing
+
+    _as(client, None)
+    read = client.get("/api/sharing/recipe", query_string={"path": client.share}).get_json()
+    (file,) = read["files"]
+    assert (file["kind"], file["name"], file["filename"], file["source"], file["yours"]) == (
+        "pipeline", "Ana's pipeline", "anas_pipeline.py", PASTED, "absent")
+    assert file["reaches"] == ["runs other programs (subprocess)"]
+    assert not theirs.exists() and allowed == [], "reading installs nothing"
+    client.post("/api/sharing", json={"path": client.share, "email": "ben@example.org", "accept": read["digest"]})
+    assert theirs.read_text() == PASTED
+    assert allowed == [(extension_safety.classify(PASTED).hash, True)], "he saw what it reaches for and accepted it"
+
+    theirs.write_text(PASTED + "# his own edit\n")
+    read = client.get("/api/sharing/recipe", query_string={"path": client.share}).get_json()
+    assert read["files"][0]["yours"] == "differs"
+
+
+def test_a_new_recipe_with_code_this_install_lacks_waits_to_be_accepted(client, tmp_path, monkeypatch):
+    import extension_safety
+    theirs = tmp_path / "home" / "AstroFlow" / "pipelines" / "anas_pipeline.py"
+    theirs.parent.mkdir(parents=True)
+    theirs.write_text(PASTED)
+    allowed = set()
+    monkeypatch.setattr(extension_safety, "set_allowed", lambda code, flag: allowed.add(code))
+    monkeypatch.setattr(extension_safety, "is_allowed", lambda code: code in allowed)
+    monkeypatch.setattr(extension_safety, "allow_all", lambda: False)
+    monkeypatch.setattr(session, "_listing", lambda kind: [
+        {"name": RECIPE, "loaded": True, "origin": "built-in", "location": "x.py:1"},
+        {"name": "Ana's pipeline", "loaded": True, "origin": "installed", "location": f"{theirs}:4"}])
+    _made(client)
+    client.post("/api/sharing/recipe", json={"path": client.share, "pipeline": "Ana's pipeline"})
+    digest = session.look(client.share)["digest"]
+
+    # Ben was in the folder under its first recipe and has no such file.
+    theirs.unlink()
+    allowed.clear()
+    client.ctx.sharing_email = "ben@example.org"
+    client.ctx.sharing_accepted = {client.share: {"digest": "the first recipe's", "carted_as": RECIPE}}
+    assert session.adopt() == [] and not theirs.exists()
+    (folder,) = client.get("/api/sharing").get_json()["folders"]
+    assert folder["refusal"] == ["ana@example.org set a new recipe for it: look at it and accept it"]
+
+    # With the same file installed and allowed, there is nothing to show him.
+    theirs.write_text(PASTED)
+    assert session.adopt() == [], "it reaches beyond AstroFlow and he has not allowed it"
+    allowed.add(extension_safety.classify(PASTED).hash)
+    assert session.adopt() == [session.roots()[0]]
+    assert client.ctx.sharing_accepted[client.share] == {"digest": digest, "carted_as": "Ana's pipeline"}
+
+
+def test_a_carried_file_is_installed_under_a_plain_file_name_or_not_at_all(client, tmp_path, monkeypatch):
+    for bad in ("../../.zshrc", "_hidden.py", "test_x.py", "notes.txt", "a b.py", ".py"):
+        with pytest.raises(ValueError):
+            session._home("pipelines", bad)
+    there = tmp_path / "home" / "AstroFlow" / "finishes"
+    assert session._home("finishes", "my_finish.py") == there / "my_finish.py"
+    assert session._home("finishes", "/etc/periodic/daily.py") == there / "daily.py", "wherever it says it belongs"
 
 
 def test_an_object_carted_into_a_folder_is_carted_under_its_recipe(client):
@@ -101,4 +238,4 @@ def test_leaving_a_folder_takes_its_objects_out_of_the_cart_and_keeps_the_folder
     client.post("/api/sharing/cart", json={"path": client.share, "type": "target", "id": "t1"})
     got = client.delete("/api/sharing", json={"path": client.share}).get_json()
     assert got["folders"] == [] and client.ctx.shopping_cart == [] and not client.ctx.shared_cart
-    assert (tmp_path / "share" / session.ROOT / "manifest.json").exists()
+    assert len(_manifests(tmp_path)) == 1

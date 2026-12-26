@@ -3,7 +3,7 @@ each cluster has its own copy and changes reach the other one late."""
 import dataclasses
 
 from shared_output.claims import Claims, rank
-from shared_output.folder import Install, Manifest, SharedFolder
+from shared_output.folder import Install, SharedFolder
 from shared_output.turns import Turns
 from testing.shared_folder import Clock, Sync
 
@@ -21,7 +21,7 @@ def two(tmp_path):
         folder = SharedFolder(root, name, install, clock)
         turns.append(Turns(Claims(folder, SETTLE, STALE, stuck_s=6 * 3600.0), beat_s=30.0))
     sync = Sync(clock, roots, DELAY)
-    turns[0].folder.write_manifest(Manifest("ana@example.org", "0.5"))
+    turns[0].folder.set_manifest({"pipeline": "P"})
     pass_time(clock, sync, turns, 2 * DELAY, up=[])     # the manifest reaches b
     return clock, sync, turns
 

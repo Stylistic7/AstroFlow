@@ -82,8 +82,14 @@ class Mac:
         self.cart(kind, ident)
         return self.finished(kind, ident)
 
+    def join(self):
+        """Reads the folder's recipe and accepts it, as a person does to
+        join. Done again, it starts a pass that reads the folder afresh."""
+        read = self.get("/api/sharing/recipe?path=" + urllib.parse.quote(FOLDER))
+        call(self.url + "/api/sharing", "POST", {"path": FOLDER, "email": self.email, "accept": read["digest"]})
+
     def look_again(self):
-        call(self.url + "/api/sharing", "POST", {"path": FOLDER, "email": self.email})
+        self.join()
         self.settled("the folder read again")
 
     def finished(self, kind, ident):
@@ -152,7 +158,7 @@ def main(sha, ana_url, ben_url, ana_share, ben_share):
     wait("Ana's master reaching Ben's copy of the folder",
          lambda: all((ben.share / m).is_file() for m in ana.listed()) and (ben.share / "_shared/manifest.json").is_file(), 600)
     time.sleep(30)
-    call(ben.url + "/api/sharing", "POST", {"path": FOLDER, "email": ben.email})
+    ben.join()
     recipe = next(f["recipe"] for f in ben.get("/api/sharing")["folders"])
     if recipe.get("pipeline") != RECIPE:
         sys.exit(f"FAIL: Ben did not read the folder's recipe: {recipe}")
@@ -176,7 +182,7 @@ def main(sha, ana_url, ben_url, ana_share, ben_share):
          lambda: all((ana.share / rel).is_file() and (ana.share / rel).stat().st_size == (ben.share / rel).stat().st_size
                      for rel in bens_work), 900)
     time.sleep(30)
-    call(ana.url + "/api/sharing", "POST", {"path": FOLDER, "email": ana.email})
+    ana.join()
     ana.settled("the folder read again")
     hers = wait("Ana's mosaic", lambda: list(ana.get("/api/mosaics")), 900)
     if hers != [mosaic]:
@@ -200,7 +206,7 @@ def together(ana, ben):
     """Both in the folder from the start, and never waiting for each other."""
     wait("the folder reaching Ben's copy", lambda: (ben.share / "_shared/manifest.json").is_file(), 600)
     time.sleep(30)
-    call(ben.url + "/api/sharing", "POST", {"path": FOLDER, "email": ben.email})
+    ben.join()
     ben.settled("the folder joined")
 
     # Each carts its own panel, at the same moment.

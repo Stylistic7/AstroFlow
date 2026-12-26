@@ -285,6 +285,14 @@ class StateActor:
                 # Late imports: one canonical binding (the package attr)
                 # for both builders, so tests patch a single location.
                 import compute_graph as _cg
+                # A sharing folder's new recipe that needs no looking at is
+                # taken up before the cart is read (`session.adopt`).
+                if context.sharing_folders:
+                    try:
+                        from shared_output import session
+                        session.adopt()
+                    except Exception as e:
+                        print(f"### reading the sharing folders' recipes failed: {e!r}")
                 preview = _cg.build_preview_compute_graph()
                 skip_main = False
                 if preview is not None:

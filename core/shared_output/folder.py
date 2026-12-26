@@ -7,18 +7,24 @@ Three rules make that safe.
 * ONE WRITER PER FILE. Every path carries the cluster that wrote it, so two
   clusters never write the same path and the sync tool never has a conflict
   to resolve (Maildir, git-annex). What a thing is, is read from all the
-  files about it. The manifest is the one shared file; its owner alone
-  writes it.
+  files about it.
 * A PRODUCT COUNTS ONLY WITH ITS RECORD. The record is written after the
   product and names its size and checksum; a half-synced file does not match
   and is simply not there yet.
 * THE MANIFEST IS THE LAW. It names the versions this folder is made with
   and its RECIPE: the one pipeline, with its parameters, that everything in
-  the folder is made by. An install that differs on a version reads the
-  folder and writes nothing, so a mismatch cannot fill the folder with a
-  second copy.
+  the folder is made by, the pipeline's code when it is not one AstroFlow
+  ships, and the finishes published with it. An install that differs on a
+  version reads the folder and writes nothing, so a mismatch cannot fill
+  the folder with a second copy.
+* ANYONE MAY SET A NEW MANIFEST. It is one file, which whoever sets the
+  folder's recipe writes over. Two people who write it at the same moment
+  leave what their sync tool makes of that: one of the two, or the file and
+  a second copy beside it under another name. With a second copy the folder
+  is used by nobody until someone sets the manifest once more, which
+  removes the copies.
 
-    manifest.json                           the owner's
+    manifest.json                           whoever set it last
     clusters/<cluster>.json                 "I am here" (shared_output.claims)
     products/<op>/<hash>/<cluster><ext>     a product, and beside it
     products/<op>/<hash>/<cluster>.json     its record
@@ -68,13 +74,17 @@ class Install:
 
 @dataclass(frozen=True)
 class Manifest:
-    """What the folder is made with. `serial` counts the owner's changes."""
-    owner: str
+    """What the folder is made with, as `by` set it at `made` (their clock:
+    shown to people, compared with nothing)."""
+    by: str
     astroflow: str
     tools: dict = field(default_factory=dict)
-    pipelines: dict = field(default_factory=dict)
-    recipe: dict = field(default_factory=dict)      # {"pipeline": name, "parameters": {changed parameter: value}}
-    serial: int = 1
+    pipelines: dict = field(default_factory=dict)   # {the recipe's pipeline: code hash}, when AstroFlow does not ship it
+    # {"pipeline": name, "parameters": {changed parameter: value},
+    #  "code": {"filename", "source"} for a pipeline AstroFlow does not ship,
+    #  "finishes": [{"name", and "filename", "source" for one AstroFlow does not ship}]}
+    recipe: dict = field(default_factory=dict)
+    made: float = 0.0
 
     def digest(self) -> str:
         """Names this exact manifest; claims and failures made under another are void."""
@@ -90,8 +100,11 @@ class Manifest:
             if have != version:
                 out.append(f"{tool} {have or 'not installed'} here, {version} in the folder")
         for name, code in sorted(self.pipelines.items()):
-            if install.pipelines.get(name) != code:
-                out.append(f"pipeline {name!r} differs from the folder's")
+            have = install.pipelines.get(name)
+            if have is None:
+                out.append(f"pipeline {name!r} is not loaded here: accept the folder's recipe, then restart AstroFlow")
+            elif have != code:
+                out.append(f"pipeline {name!r} here differs from the folder's")
         return out
 
 
@@ -137,27 +150,39 @@ class SharedFolder:
 
     # ── the manifest ──────────────────────────────────────────────────────
 
-    def manifest(self) -> Manifest | None:
-        others = [p.name for p in self.root.glob("manifest*.json") if p.name != MANIFEST]
-        if others:
-            raise ManifestConflict(f"{MANIFEST} and {', '.join(sorted(others))}")
-        data = read_json(self.root / MANIFEST)
-        return Manifest(**data) if data else None
+    def manifests(self) -> list[Manifest]:
+        """The folder's manifest and the copies of it the sync tool kept
+        beside it: none in a new folder, one in a folder in use. A file
+        that is still arriving does not read and is not counted yet."""
+        found = {}
+        for path in sorted(self.root.glob("manifest*.json")):
+            try:
+                manifest = Manifest(**read_json(path))
+            except TypeError:
+                continue
+            found[manifest.digest()] = manifest
+        return list(found.values())
 
-    def write_manifest(self, manifest: Manifest) -> None:
-        """The first manifest makes its writer the owner; after that only the
-        owner writes one, each with a higher serial. Handing the folder over
-        is the owner writing a manifest that names someone else."""
-        current = self.manifest()
-        if current is None:
-            if not same_person(manifest.owner, self.install.email):
-                raise ReadOnly([f"a new folder's owner is its creator, {self.install.email}"])
-        else:
-            if not same_person(current.owner, self.install.email):
-                raise ReadOnly([f"only {current.owner} changes this folder's manifest"])
-            if manifest.serial <= current.serial:
-                raise ValueError(f"serial {manifest.serial} does not follow {current.serial}")
+    def manifest(self) -> Manifest | None:
+        heads = self.manifests()
+        if len(heads) > 1:
+            raise ManifestConflict(" and ".join(f"one set by {m.by}" for m in heads))
+        return heads[0] if heads else None
+
+    def set_manifest(self, recipe: dict, pipelines: dict | None = None) -> Manifest:
+        """Make the folder's manifest this install's versions and `recipe`,
+        and remove the copies the sync tool kept beside the last one.
+        `pipelines`: the code hash of the recipe's pipeline when it is not
+        this install's to give (a recipe kept from another manifest)."""
+        if pipelines is None:
+            pipelines = {name: code for name, code in self.install.pipelines.items() if name == recipe["pipeline"]}
+        manifest = Manifest(by=self.install.email, astroflow=self.install.astroflow, tools=self.install.tools,
+                            pipelines=pipelines, recipe=recipe, made=self.clock())
         write_json(self.root / MANIFEST, asdict(manifest))
+        for copy in self.root.glob("manifest*.json"):
+            if copy.name != MANIFEST:
+                copy.unlink(missing_ok=True)
+        return manifest
 
     def read_only(self) -> list[str]:
         """Why this install writes nothing here; empty when it may."""
