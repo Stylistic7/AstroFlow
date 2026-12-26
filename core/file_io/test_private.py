@@ -71,3 +71,14 @@ def test_a_folder_names_itself_once(tmp_path):
     word = mark(tmp_path, make=True)
     assert word and mark(tmp_path) == word == mark(tmp_path, make=True)
     assert (tmp_path / MARK).read_text() == word
+
+
+@pytest.mark.parametrize("root, key", [(scratch_root, "scratch_dir"), (private_root, "private_dir")])
+def test_a_step_on_a_worker_machine_asks_the_head_for_the_folder(monkeypatch, root, key):
+    """A worker machine's own store is not the cluster's: it held no scratch
+    folder, so every image a subgraph placed on the second Mac failed."""
+    import sys
+    for name in ("context", "context.context"):  # the package's `context` is the object
+        monkeypatch.setattr(sys.modules[name], "local_context", {key: None})
+    monkeypatch.setattr(sys.modules["context.context"], "on_diskcache_node", lambda: False)
+    assert root().is_relative_to(Path(context.get(key)))

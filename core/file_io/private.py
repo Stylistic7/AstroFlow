@@ -28,8 +28,8 @@ def default() -> Path:
 
 
 def private_root() -> Path:
-    from context import local_context as context
-    chosen = context.private_dir
+    from context import chosen_folder
+    chosen = chosen_folder("private_dir")
     assert chosen is not None, "context.private_dir is unset: no graph runs before the folders are chosen"
     return Path(chosen)
 

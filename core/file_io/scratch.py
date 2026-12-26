@@ -39,8 +39,8 @@ _WRITING: ContextVar[bool] = ContextVar("writing_to_scratch", default=False)
 
 
 def scratch_root() -> Path:
-    from context import local_context as context
-    chosen = context.scratch_dir
+    from context import chosen_folder
+    chosen = chosen_folder("scratch_dir")
     assert chosen is not None, "context.scratch_dir is unset: no graph runs before the folders are chosen"
     return Path(chosen) / NAME
 

@@ -505,3 +505,11 @@ class LocalContext:
 
 
 local_context = LocalContext()
+
+
+def chosen_folder(key: str):
+    """A folder the user chose (the Folders page), read from any machine of
+    the cluster. A task on a worker machine asks the head: the worker's own
+    store is not the cluster's, and whatever it holds is from another time."""
+    off_head = ray.is_initialized() and not on_diskcache_node()
+    return (context if off_head else local_context).get(key)
