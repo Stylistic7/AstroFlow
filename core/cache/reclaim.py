@@ -43,32 +43,32 @@ def reclaim_artifact(node, result: Any, fn_args: list) -> None:
     producer (`node.args + ancestor_results(node)`), needed to compute
     the cache key for invalidation.
     """
-    master = _master_path(result)
-    if master is None:
+    if not delete_image(result, node.name):
         return
-
-    # Delete the whole atom: primary, its sidecar, the display tile-pyramid
-    # TIFF (if one was built — `display=` ops), and the pyramid's `.context`
-    # map. The pyramid is a separate `<stem>_tiles.tiff` sibling that never
-    # aliases `master`; unlink is idempotent. Convention: pyramid =
-    # pyramid_path_for(master), context = pyramid.with_suffix(".context")
-    # (previews/create_tile_pyramid.py).
-    from previews.create_tile_pyramid import pyramid_path_for
-    tiff = pyramid_path_for(master)
-    atom = [
-        master,
-        sidecar_path_for(master),
-        tiff,
-        tiff.with_suffix(".context"),
-    ]
-    for path in atom:
-        _safe(f"unlink {path.suffix}",
-              lambda p=path: p.unlink(missing_ok=True),
-              node=node.name, path=path)
-
     invalidate = getattr(node.task, "invalidate", None)
     if invalidate is not None:
         _safe("cache invalidate", lambda: invalidate(*fn_args), node=node.name)
+
+
+def delete_image(result: Any, name: str = "") -> bool:
+    """Delete the image `result` carries, whole. False when it carries none.
+
+    The whole atom goes: primary, its sidecar, the display tile-pyramid
+    TIFF (if one was built — `display=` ops), and the pyramid's `.context`
+    map. The pyramid is a separate `<stem>_tiles.tiff` sibling that never
+    aliases the primary; unlink is idempotent. Convention: pyramid =
+    pyramid_path_for(master), context = pyramid.with_suffix(".context")
+    (previews/create_tile_pyramid.py)."""
+    master = _master_path(result)
+    if master is None:
+        return False
+    from previews.create_tile_pyramid import pyramid_path_for
+    tiff = pyramid_path_for(master)
+    for path in (master, sidecar_path_for(master), tiff, tiff.with_suffix(".context")):
+        _safe(f"unlink {path.suffix}",
+              lambda p=path: p.unlink(missing_ok=True),
+              node=name, path=path)
+    return True
 
 
 def _master_path(result: Any) -> Path | None:

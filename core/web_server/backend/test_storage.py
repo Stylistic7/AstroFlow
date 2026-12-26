@@ -10,7 +10,7 @@ import web_server.backend.storage as storage
 
 @pytest.fixture
 def client(monkeypatch, tmp_path_factory):
-    ctx = SimpleNamespace(input_dirs=None, scratch_dir=None, output_dir=None, private_dir=None)
+    ctx = SimpleNamespace(input_dirs=None, output_dir=None, private_dir=None)
     restarts = []
     monkeypatch.setattr(storage, "context", ctx)
     import file_io.private
@@ -28,15 +28,15 @@ def client(monkeypatch, tmp_path_factory):
 def test_a_fresh_install_has_no_folders(client):
     seen = client.get("/api/storage").get_json()
     mark = seen.pop("private_mark")
-    assert seen == {"input_dirs": [], "scratch_dir": None, "output_dir": None,
+    assert seen == {"input_dirs": [], "output_dir": None,
                     "private_dir": str(client.ctx.default_private)}
     assert mark and (client.ctx.default_private / ".astroflow-private").read_text() == mark
 
 
 def test_the_private_folder_has_a_place_until_another_is_chosen(client, tmp_path):
-    raw, scratch, out, mine = tmp_path / "raw", tmp_path / "scratch", tmp_path / "out", tmp_path / "mine"
-    raw.mkdir(), scratch.mkdir(), out.mkdir(), mine.mkdir()
-    body = {"input_dirs": [str(raw)], "scratch_dir": str(scratch), "output_dir": str(out)}
+    raw, out, mine = tmp_path / "raw", tmp_path / "out", tmp_path / "mine"
+    raw.mkdir(), out.mkdir(), mine.mkdir()
+    body = {"input_dirs": [str(raw)], "output_dir": str(out)}
     assert client.put("/api/storage", json=body).get_json()["private_dir"] == str(client.ctx.default_private)
     assert client.ctx.private_dir == client.ctx.default_private and client.restarts == [1]
     assert client.put("/api/storage", json={**body, "private_dir": str(mine)}).status_code == 200
@@ -46,36 +46,31 @@ def test_the_private_folder_has_a_place_until_another_is_chosen(client, tmp_path
 
 
 def test_saving_folders_stores_them_and_reruns_the_graph(client, tmp_path):
-    raw, scratch, out = tmp_path / "raw", tmp_path / "scratch", tmp_path / "out"
-    raw.mkdir(), scratch.mkdir(), out.mkdir()
-    body = {"input_dirs": [str(raw)], "scratch_dir": str(scratch), "output_dir": str(out)}
+    raw, out = tmp_path / "raw", tmp_path / "out"
+    raw.mkdir(), out.mkdir()
+    body = {"input_dirs": [str(raw)], "output_dir": str(out)}
     r = client.put("/api/storage", json=body)
     assert r.status_code == 200
-    assert client.ctx.input_dirs == [raw] and client.ctx.scratch_dir == scratch and client.ctx.output_dir == out
+    assert client.ctx.input_dirs == [raw] and client.ctx.output_dir == out
     assert client.restarts == [1]
     client.put("/api/storage", json=body)
     assert client.restarts == [1], "saving the same folders again changes nothing"
 
 
 @pytest.mark.parametrize("body, message", [
-    ({"input_dirs": [], "scratch_dir": "SCRATCH", "output_dir": "OUT"}, b"at least one raw data folder"),
-    ({"input_dirs": ["relative/raw"], "scratch_dir": "SCRATCH", "output_dir": "OUT"}, b"full path"),
-    ({"input_dirs": ["MISSING"], "scratch_dir": "SCRATCH", "output_dir": "OUT"}, b"not a folder"),
-    ({"input_dirs": ["RAW"], "output_dir": "OUT"}, b"Scratch folder"),
-    ({"input_dirs": ["RAW"], "scratch_dir": "SCRATCH"}, b"Output folder"),
-    ({"input_dirs": ["RAW", "RAW"], "scratch_dir": "SCRATCH", "output_dir": "OUT"}, b"given twice"),
-    ({"input_dirs": ["RAW"], "scratch_dir": "OUT", "output_dir": "OUT"}, b"given twice"),
-    ({"input_dirs": ["RAW", "RAW/in"], "scratch_dir": "SCRATCH", "output_dir": "OUT"}, b"No folder may be inside another"),
-    ({"input_dirs": ["RAW"], "scratch_dir": "SCRATCH", "output_dir": "RAW/in"}, b"No folder may be inside another"),
-    ({"input_dirs": ["OUT/in"], "scratch_dir": "SCRATCH", "output_dir": "OUT"}, b"No folder may be inside another"),
-    ({"input_dirs": ["RAW"], "scratch_dir": "OUT/in", "output_dir": "OUT"}, b"No folder may be inside another"),
-    ({"input_dirs": ["RAW"], "scratch_dir": "SCRATCH", "output_dir": "SCRATCH/in"}, b"No folder may be inside another"),
-    ({"input_dirs": ["RAW"], "scratch_dir": "RAW/in", "output_dir": "OUT"}, b"No folder may be inside another"),
+    ({"input_dirs": [], "output_dir": "OUT"}, b"at least one raw data folder"),
+    ({"input_dirs": ["relative/raw"], "output_dir": "OUT"}, b"full path"),
+    ({"input_dirs": ["MISSING"], "output_dir": "OUT"}, b"not a folder"),
+    ({"input_dirs": ["RAW"]}, b"Output folder"),
+    ({"input_dirs": ["RAW", "RAW"], "output_dir": "OUT"}, b"given twice"),
+    ({"input_dirs": ["RAW", "RAW/in"], "output_dir": "OUT"}, b"No folder may be inside another"),
+    ({"input_dirs": ["RAW"], "output_dir": "RAW/in"}, b"No folder may be inside another"),
+    ({"input_dirs": ["OUT/in"], "output_dir": "OUT"}, b"No folder may be inside another"),
 ])
 def test_bad_folders_are_refused_and_nothing_changes(client, tmp_path, body, message):
-    for d in ("raw", "scratch", "out"):
+    for d in ("raw", "out"):
         (tmp_path / d / "in").mkdir(parents=True)
-    subst = {"RAW": str(tmp_path / "raw"), "SCRATCH": str(tmp_path / "scratch"), "OUT": str(tmp_path / "out"),
+    subst = {"RAW": str(tmp_path / "raw"), "OUT": str(tmp_path / "out"),
              "MISSING": str(tmp_path / "missing")}
 
     def fill(v):

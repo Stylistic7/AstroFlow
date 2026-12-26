@@ -90,7 +90,7 @@ until pgrep -xq Dock; do sleep 2; done
 quit; rm -rf /Applications/AstroFlow.app \"\$HOME/Pictures/AstroFlow\" \"\$HOME/Library/Application Support/AstroFlow\" \"\$HOME/two-macs\"
 hdiutil attach -nobrowse -quiet '/Volumes/My Shared Files/share/AstroFlow.dmg'
 ditto /Volumes/AstroFlow/AstroFlow.app /Applications/AstroFlow.app; hdiutil detach -quiet /Volumes/AstroFlow
-d=\"\$HOME/Library/Application Support/AstroFlow\"; mkdir -p \"\$d\" \"\$HOME\"/two-macs/{scratch,output,private}
+d=\"\$HOME/Library/Application Support/AstroFlow\"; mkdir -p \"\$d\" \"\$HOME\"/two-macs/{output,private}
 cp -R '/Volumes/My Shared Files/share/refdata' \"\$d/refdata\"
 cp -R '/Volumes/My Shared Files/share/raw' \"\$HOME/two-macs/raw\"
 rm -rf \"\$HOME/AstroFlow/pipelines\"; mkdir -p \"\$HOME/AstroFlow/pipelines\"

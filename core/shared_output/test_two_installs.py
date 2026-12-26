@@ -1,7 +1,7 @@
 """Two people, one mosaic, and nothing between them but a sharing folder.
 
 Ana has the frames of one panel and Ben of the other. Each AstroFlow has its
-own raw data, output, private and scratch folders and its own stores; the
+own raw data, output and private folders and its own stores; the
 sharing folder is all they have in common. The pipeline is a real one, with
 the stacking and the star tools passed through (`mock_pixinsight`), on the
 suite's own frames of a mosaic of Orion.
@@ -41,8 +41,8 @@ def stage(monkeypatch):
         """`person`'s install takes the stage: empty stores, its own folders."""
         person.kept.append(make_test_context())
         if person.folders is None:
-            person.folders = (context.input_dirs, context.output_dir, context.scratch_dir, context.private_dir)
-        context.input_dirs, context.output_dir, context.scratch_dir, context.private_dir = person.folders
+            person.folders = (context.input_dirs, context.output_dir, context.private_dir)
+        context.input_dirs, context.output_dir, context.private_dir = person.folders
         monkeypatch.setattr("state.network_settings.cluster_id", lambda: person.cluster)
         monkeypatch.setattr(session, "install", lambda: Install(person.email, "0.5"))
     return enter

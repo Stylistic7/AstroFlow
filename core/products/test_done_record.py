@@ -3,7 +3,7 @@ and a file that is still arriving is not a finished product
 (`products.done_record`).
 
 Another cluster sharing the output folder is played here by forgetting
-everything this one's cache knows and emptying its scratch: what is left is
+everything this one's cache knows: what is left is
 exactly what a second cluster would see, the files in the folder."""
 from pathlib import Path
 
@@ -11,10 +11,9 @@ import pytest
 
 from context import context, get_cache
 from dependency_graph import run_graph
-from dependency_graph._scratch_fixtures import (
+from dependency_graph._subgraph_fixtures import (
     build_plain, build_scope, executions, exposed_source, pair_top, top,
 )
-from file_io.scratch import wipe
 from file_io.sidecar import sidecar_path_for
 from products.done_record import SECTION, whole
 
@@ -30,7 +29,6 @@ def _as_another_cluster():
     for key in list(cache):
         if isinstance(key, tuple) and str(key[0]).startswith("_sc_"):
             del cache[key]
-    wipe()
 
 
 def _product(out, op: str) -> Path:
@@ -80,7 +78,7 @@ def test_a_product_another_cluster_made_is_not_made_again(out):
 
 def test_a_subgraph_another_cluster_finished_is_skipped_whole(out):
     """Only the terminal is in the folder. The interior, which the other
-    cluster kept in its own scratch, is never asked for."""
+    cluster deleted on finishing, is never asked for."""
     run_graph(top(build_scope, 4, "a"))
     _as_another_cluster()
     run_graph(top(build_scope, 4, "a"))

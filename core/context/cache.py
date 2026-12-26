@@ -166,7 +166,6 @@ _DURABLE_STR_KEYS = frozenset(
         "calibration_stacks",
         "settings",
         "input_dirs",
-        "scratch_dir",
         "output_dir",
         "private_dir",
         "sharing_email",

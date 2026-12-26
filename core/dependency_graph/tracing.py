@@ -266,10 +266,9 @@ def subgraph(fn: Callable) -> Callable:
     another (a stars layer is computed from its starless one).
 
     What the declaration buys:
-    * the terminals are written to the output folder; every other image the
-      subgraph makes is a working value, written to scratch
-      (`file_io.scratch`), except one the user is shown (`display=`,
-      `final=True`);
+    * the terminals are what it leaves behind; every other image the
+      subgraph makes is a working value, deleted when the subgraph
+      finishes, except one the user is shown (`display=`, `final=True`);
     * while every terminal is on disk the subgraph is skipped whole: none of
       its steps is even looked at;
     * it is the unit of work one machine claims when several share an

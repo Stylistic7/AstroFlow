@@ -176,8 +176,10 @@ def fully_resolve(filename_fn: FilenameFn, op_name: str, private: bool = False):
         path_str = os.fspath(filename)
         if os.path.isabs(path_str):
             return filename
-        from file_io.scratch import root_for
-        return filename.resolve_at(root_for(output_dir, private) / op_name)
+        if private:
+            from file_io.private import private_root
+            output_dir = private_root()
+        return filename.resolve_at(Path(output_dir) / op_name)
 
     return inner
 
@@ -243,9 +245,8 @@ def makes_image_wrap(
       2. a `display=` op's tile pyramid is built — as the payload itself for a
          TIFF, as a `_tiles.tiff` sibling otherwise; a float TIFF is stored
          snapped to its own noise either way (`file_io.quantise`), unless
-         `quantise` is off or the file goes to scratch (`file_io.scratch`):
-         a working file deleted with its graph is not worth the second
-         write, and keeps its full precision for the nodes that read it;
+         `quantise` is off: a working file deleted with its graph is not
+         worth the second write;
       3. the final path's sidecar takes the body's `sections`, plus the canvas
          the image is drawn on (`mosaics.canvas_stamp`) — merged under the
          sidecar lock, and before the payload lands, so a published file's
@@ -260,7 +261,6 @@ def makes_image_wrap(
 
     @wraps(func)
     def wrapped(*args, **kwargs):
-        from file_io.scratch import writing_to_scratch
         from file_io.sidecar import sidecar_path_for
         final = filename_fn(*args, **kwargs)
         final.parent.mkdir(parents=True, exist_ok=True)
@@ -280,7 +280,7 @@ def makes_image_wrap(
             _publish(out, final, result, canonical_call_hash(*args, **kwargs),
                      image_type, args, kwargs, makes_tiff,
                      stamp=_pipeline_stamp_for(func.__name__, params, args, kwargs),
-                     quantise=quantise and not writing_to_scratch())
+                     quantise=quantise)
         finally:
             for f in litter:
                 f.unlink(missing_ok=True)
@@ -331,13 +331,11 @@ def _publish(out: Path, final: Path, result, call_hash: str, image_type,
             if sibling.exists():
                 update_sidecar(sibling, lambda root: root["astroflow"].update({CANVAS: canvas}))
 
-        from file_io.scratch import writing_to_scratch
         from products.done_record import SECTION as DONE, record_of
-        if not writing_to_scratch():
-            # What makes this file a finished product for anyone who finds it
-            # in the output folder (`products.done_record`).
-            beside = pyramid_path_for(final) if payload is out else None
-            sections[DONE] = record_of(payload, call_hash, beside)
+        # What makes this file a finished product for anyone who finds it
+        # in the output folder (`products.done_record`).
+        beside = pyramid_path_for(final) if payload is out else None
+        sections[DONE] = record_of(payload, call_hash, beside)
 
         def _record(root):
             for stale in ("image_metadata", "broken", DONE):

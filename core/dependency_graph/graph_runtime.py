@@ -89,7 +89,7 @@ def _declared_terminals(graph) -> "tuple | None":
 
 
 def _kept_in_scope(graph, terminals: tuple) -> set:
-    """The nodes of a subgraph whose images stay in the output folder: each
+    """The nodes of a subgraph whose images outlive it: each
     terminal, and when a terminal only annotates an image, the nodes back
     to the one that made it (`tracing.carrier_of`)."""
     from dependency_graph.tracing import carrier_of
@@ -152,7 +152,30 @@ def _bring_in_terminals(graph: Graph, folders: list) -> None:
         print(f"### shared: could not look for a subgraph's products: {e!r}")
 
 
-def _terminals_cache_hit(graph: Graph, scratch: bool = False) -> "tuple[bool, Any]":
+def _reclaim_skipped(graph: Graph, value: Any) -> int:
+    """Delete the terminal images of a subgraph that was skipped whole
+    because they were already on disk (`_terminals_cache_hit` gave `value`),
+    now that the subgraph around it has concluded and nothing reads them
+    again. Only an image a step of `graph` made, and none the user is shown.
+    Returns how many. Never raises."""
+    from cache.reclaim import delete_image
+    from dependency_graph.tracing import carrier_of
+    deleted = 0
+    try:
+        declared = getattr(graph, "terminals", None)
+        terminals = (_last_nodes(graph) if declared is None
+                     else list(declared) if isinstance(declared, tuple) else [declared])
+        for raw, image in zip(terminals, value if isinstance(declared, tuple) else (value,)):
+            maker = canonicalize_node(carrier_of(graph, raw))
+            if (getattr(maker.task, "_makes_image", False)
+                    and not _is_deliverable(maker) and not _is_deliverable(canonicalize_node(raw))):
+                deleted += delete_image(image, maker.name)
+    except Exception as e:
+        print(f"### could not delete a skipped subgraph's working images (non-fatal): {e!r}")
+    return deleted
+
+
+def _terminals_cache_hit(graph: Graph) -> "tuple[bool, Any]":
     """`(hit, value)` for a subgraph's terminals — a read-only cache probe
     that never executes anything. A hit needs every terminal; the value is
     what the concluded subgraph would have handed its consumers
@@ -165,9 +188,6 @@ def _terminals_cache_hit(graph: Graph, scratch: bool = False) -> "tuple[bool, An
     `_maybe_use_content_hash`, and a handle is stamped at trace time with
     exactly the `content_hash` its result will have (the
     `content_hash := producer.call_hash` convention).
-
-    `scratch`: the terminals are themselves interior to an enclosing scope,
-    so copies of them in scratch count.
 
     Never raises: a failed probe just means "expand the subgraph", which is
     always correct and only slower.
@@ -193,7 +213,7 @@ def _terminals_cache_hit(graph: Graph, scratch: bool = False) -> "tuple[bool, An
                 deps = deps[: len(positions)]
             carrier = image_of(graph, raw) if getattr(terminal.task, "_annotates", False) else None
             hit, value = cached_value(*reconstruct_call_args(list(terminal.args), deps, positions),
-                                      scratch=scratch, carrier=carrier)
+                                      carrier=carrier)
             if not hit:
                 return (False, None)
             values.append(value)
@@ -229,8 +249,8 @@ class GraphRuntime:
 
         self.parent = parent
         self.parent_node = parent_node
-        # In a declared subgraph: the nodes whose images stay in the output
-        # folder. None in any other graph, where every image does.
+        # In a declared subgraph: the nodes whose images outlive it. None in
+        # any other graph, where every image does.
         self._kept: set | None = (None if self._declared_terminals is None
                                   else _kept_in_scope(canonical, self._declared_terminals))
 
@@ -284,6 +304,10 @@ class GraphRuntime:
         # completed parent would visually collapse to a "simple" node).
         self._children: dict[Node, GraphRuntime] = {}
         self._completed_children: dict[Node, GraphRuntime] = {}
+        # Subgraphs skipped whole because their terminals were on disk, with
+        # what they handed on: `_reclaim_working` deletes those terminals
+        # when they were working images of a subgraph around them.
+        self._skipped_whole: dict[Node, tuple[Graph, Any]] = {}
         self._child_done_count: int = 0
 
         # Per-function-name counters used for "place_image 12/34" style
@@ -346,21 +370,22 @@ class GraphRuntime:
         except Exception:
             return {}
 
-    def writes_to_scratch(self, node: Node) -> bool:
+    def is_interior(self, node: Node) -> bool:
         """Whether `node`'s image is a working value: interior to a declared
-        subgraph (`tracing.subgraph`) here or anywhere above. Such a node is dispatched to write to
-        scratch (`file_io.scratch`), where it is kept until no run has used it
-        for a while.
+        subgraph (`tracing.subgraph`) here or anywhere above. Nothing outside
+        that subgraph reads it, so it is deleted when the subgraph concludes
+        (`_reclaim_working`), is no unit of work in a sharing folder and is
+        never copied into one.
 
         A subgraph's terminal is as exposed as the subgraph itself: in a
         pipeline's graph it is a product, inside another subgraph it is that
-        one's interior. Everything in a graph nobody declared writes to the
-        output folder, as does any deliverable."""
+        one's interior. Nothing in a graph nobody declared is interior, nor
+        is any deliverable."""
         if self.parent is None or _is_deliverable(node):
             return False
         if self._kept is not None and node not in self._kept:
             return True
-        return self.parent.writes_to_scratch(self.parent_node)
+        return self.parent.is_interior(self.parent_node)
 
     def _touch(self) -> None:
         rt = self
@@ -442,20 +467,20 @@ class GraphRuntime:
             # cached value and never dispatches anything.
             #
             # A declared subgraph is skipped the same way, ephemeral nodes or not: its
-            # interior lives in scratch, which may have been emptied, and
-            # nothing reads it once the terminal exists.
+            # interior was deleted when it concluded, and nothing reads it
+            # once the terminals exist.
             is_scope = getattr(result, "terminals", None) is not None
             if is_scope or any(_is_ephemeral(n) for n in result):
-                if is_scope and self.shared_into() and not self.writes_to_scratch(node):
+                if is_scope and self.shared_into() and not self.is_interior(node):
                     _bring_in_terminals(result, self.shared_into())
-                hit, value = _terminals_cache_hit(
-                    result, scratch=is_scope and self.writes_to_scratch(node))
+                hit, value = _terminals_cache_hit(result)
                 if hit:
+                    self._skipped_whole[node] = (result, value)
                     self._mark_done(node, value, logs, succeeded=True)
                     return
             # Not made yet, anywhere. In a sharing folder a declared
             # subgraph is one cluster's to run: find out whether it is ours.
-            if (is_scope and self.shared_into() and not self.writes_to_scratch(node)
+            if (is_scope and self.shared_into() and not self.is_interior(node)
                     and not self.turn_for(node, _unit_of(result, node.task._function.__name__))):
                 if (self, node) in self._root.not_before:
                     # Claimed, not settled: the builder is offered again then.
@@ -520,10 +545,10 @@ class GraphRuntime:
 
     def _to_outbox(self, node: Node, result: Any) -> None:
         """Note the finished images in `result` that a sharing folder of this
-        entry does not have yet. An image in scratch or the private folder is
-        not under the output folder, and never goes."""
+        entry does not have yet. A working image of a subgraph never goes,
+        nor one in the private folder, which is not under the output folder."""
         folders = self.shared_into()
-        if not folders or self.writes_to_scratch(node):
+        if not folders or self.is_interior(node):
             return
         try:
             from context import local_context
@@ -644,10 +669,8 @@ class GraphRuntime:
         # Opportunistically compute the output filename for the workflow UI.
         if hasattr(node.task, "filename_fn"):
             try:
-                from file_io.scratch import writing
                 args = self.make_fn_args(node)
-                with writing(self.writes_to_scratch(node)):
-                    self.filenames[node] = node.task.filename_fn(*args)
+                self.filenames[node] = node.task.filename_fn(*args)
             except (AttributeError, KeyError, TypeError):
                 pass
 
@@ -687,14 +710,11 @@ class GraphRuntime:
                     except Exception as e:
                         print(f"### concluded_fn failed (non-fatal): {type(e).__name__}: {e}")
                 # The one moment a subgraph concludes, so the one place its
-                # ephemeral outputs can be reclaimed. Fires for EVERY concluded
-                # child: what is reclaimable is now declared per-OP
-                # (`@node(ephemeral=True)`), not per-graph, so the runtime no
-                # longer needs the builder to have flagged the scope. Success
-                # only: a failed graph keeps its files so a retry resumes from
-                # real data instead of re-deriving everything.
+                # working images can be reclaimed (`_reclaim_working`).
+                # Success only: a failed graph keeps its files so a retry
+                # resumes from real data instead of re-deriving everything.
                 if parent_succeeded:
-                    child._reclaim_ephemerals()
+                    child._reclaim_working()
                 # Move out of _children so we stop scheduling against
                 # it, but keep it in _completed_children so the
                 # workflow-graph UI can still render the subgraph.
@@ -712,56 +732,69 @@ class GraphRuntime:
                     else next(v for v in values if v is Skipped or v is NeverRun or isinstance(v, Exception)))
         return tuple(values)
 
-    def _reclaim_ephemerals(self) -> None:
-        """Reclaim this graph's EPHEMERAL outputs, sparing its terminal.
+    def _reclaim_working(self, terminals_too: bool = False) -> None:
+        """Delete this concluded graph's working images, sparing what leaves it.
 
-        Ephemerality is declared by the OP, not by whoever built the graph:
-        `@node(ephemeral=True)` means "my output is a working value, not a
-        deliverable". The op's author is the one who knows whether it is cheap
-        to recompute, so the decision lives with the code that knows the answer
-        instead of in a `Graph(delete_intermediates=True)` in some pipeline file
-        — a different file, and duplicated at every scope site.
+        Two things make an image a working value:
 
-        THE TERMINAL IS SPARED, even when marked ephemeral. Its result is what
-        escapes to consumers outside this graph, and inside this graph it has no
-        dependents at all, so "everything that needed it is done" is vacuously
-        true and reclaiming it here would delete a value about to be read. That
-        is a DEFERRAL, not an exemption: one level up the same value is an
-        interior node, and the enclosing graph reclaims it then. This is what
-        lets `blend_panels` be reclaimed at pipeline completion while
-        `crop_panel` still dies per-panel.
+        * its OP says so: `@node(ephemeral=True)` means "my output is not a
+          deliverable", wherever the op is used;
+        * its PLACE says so: in a declared subgraph, every image that is not
+          a terminal (`is_interior`). Nothing outside the subgraph reads it,
+          and once the terminals are on disk the subgraph is skipped whole,
+          so nothing inside reads it again either.
 
-        Runs only after the graph concluded SUCCESSFULLY — a failed graph keeps
-        its files so a retry resumes from real data rather than re-deriving
-        everything.
+        THE TERMINALS ARE SPARED, even an ephemeral one: their results are
+        what consumers outside this graph are about to read. That is a
+        deferral, not an exemption. One level up an ephemeral terminal is an
+        interior node of the enclosing graph, which reclaims it then; and a
+        subgraph inside a subgraph has its terminals deleted when the outer
+        one concludes (`terminals_too`), whether it ran here or was skipped
+        whole because an earlier run had left them (`_skipped_whole`).
 
-        Each file comes from that node's own RUNTIME result, never a predicted
-        path, so this can only ever delete something this graph actually
-        produced. Nodes that produce no image (orchestration, sentinels) are
-        skipped by `reclaim_artifact` itself.
+        Runs only after the graph concluded SUCCESSFULLY: a failed or killed
+        graph keeps its files, so the next run picks up where this one
+        stopped and deletes them when it concludes.
 
-        Sharing is deliberately untracked: an intermediate another pipeline
-        wants is re-derived. Never raises — reclaim is a side effect, never
-        load-bearing.
+        An interior image is deleted only by the node that MADE it
+        (`_makes_image`): a step that annotates or hands on an image it was
+        given carries a file that is not this graph's to delete. Each file
+        comes from the node's own RUNTIME result, never a predicted path.
+
+        The same call can be interior here and wanted by another cart entry.
+        That is deliberately untracked: the other entry finds the image gone
+        and makes it again, and this subgraph, its terminals on disk, does
+        not run again to delete it. Never raises: reclaim is a side effect,
+        never load-bearing.
         """
         from cache.reclaim import reclaim_artifact
         from dependency_graph.dependency_graph import _terminals
 
-        keep = {*_terminals(self._graph), *(self._kept or ())}
+        keep = set() if terminals_too else {*_terminals(self._graph), *(self._kept or ())}
         deleted = 0
         for node in self._graph:
             if node in keep:
                 continue
+            interior = self.is_interior(node)
+            child = self._completed_children.get(node) or self._children.get(node)
+            if child is not None:
+                if interior:
+                    child._reclaim_working(terminals_too=True)
+                continue
+            if node in self._skipped_whole:
+                if interior:
+                    deleted += _reclaim_skipped(*self._skipped_whole[node])
+                continue
             result = self.results.get(node)
             if result is None:
                 continue
-            if not _is_ephemeral(node):
+            if not (_is_ephemeral(node) or (interior and getattr(node.task, "_makes_image", False))):
                 continue
             try:
                 reclaim_artifact(node, result, self.make_fn_args(node))
                 deleted += 1
             except Exception as e:
-                print(f"### ephemeral reclaim failed (non-fatal) for "
+                print(f"### working-image reclaim failed (non-fatal) for "
                       f"{node.name}: {type(e).__name__}: {e}")
         if deleted:
             print(f"### reclaimed {deleted} working output(s) from a "

@@ -1,6 +1,6 @@
 // Folders: where AstroFlow reads raw frames (one or more raw data folders),
-// where it writes what it makes (an output folder, a private folder and a
-// scratch folder), and the sharing folders it keeps in step with other
+// where it writes what it makes (an output folder and a private folder),
+// and the sharing folders it keeps in step with other
 // people's (AstroFlow never learns how they sync). `GET/PUT
 // /api/storage`; "Choose…" opens the Mac's own folder picker on the machine
 // running AstroFlow (`POST /api/storage/choose_folder`). Below the settings,
@@ -53,7 +53,6 @@ const freeText = (gb) => (gb == null ? '' : gb >= 1000 ? `${(gb / 1000).toFixed(
 function FolderRows({ seen }) {
   const rows = [
     ...(seen.input_dirs || []).map((c, i) => ({ label: `Raw data folder ${i + 1}`, ...c })),
-    ...(seen.scratch_dir ? [{ label: 'Scratch folder', ...seen.scratch_dir }] : []),
     ...(seen.output_dir ? [{ label: 'Output folder', ...seen.output_dir }] : []),
     ...(seen.private_dir ? [{ label: 'Private folder', ...seen.private_dir }] : []),
   ];
@@ -245,14 +244,13 @@ export function SharingFolders({ enabled }) {
   );
 }
 
-// The three kinds of folder nothing runs without.
-const complete = (s) => Boolean(s.input_dirs.length && s.scratch_dir && s.output_dir);
+// The two kinds of folder nothing runs without.
+const complete = (s) => Boolean(s.input_dirs.length && s.output_dir);
 
 export default function StoragePanel() {
   const [saved, setSaved] = useState(null);
   const [checked, setChecked] = useState(0);
   const [inputs, setInputs] = useState([]);
-  const [scratch, setScratch] = useState('');
   const [output, setOutput] = useState('');
   const [privateDir, setPrivateDir] = useState('');
   const [error, setError] = useState(null);
@@ -262,7 +260,6 @@ export default function StoragePanel() {
   const load = ({ private_mark: _, ...s }) => {
     setSaved(s);
     setInputs(s.input_dirs.length ? s.input_dirs : ['']);
-    setScratch(s.scratch_dir || '');
     setOutput(s.output_dir || '');
     setPrivateDir(s.private_dir || '');
   };
@@ -276,7 +273,6 @@ export default function StoragePanel() {
 
   const wanted = {
     input_dirs: inputs.map((d) => d.trim()).filter(Boolean),
-    scratch_dir: scratch.trim(),
     output_dir: output.trim(),
     private_dir: privateDir.trim(),
   };
@@ -306,12 +302,12 @@ export default function StoragePanel() {
       'AstroFlow reads your raw frames from the raw data folders, including every folder inside them, '
       + 'and never changes them. The masters it makes, and everything made from them (mosaics, colour images), '
       + 'go into the output folder. What it works out on the way to a master (the stack of each kind of frame, '
-      + 'star flats, dust maps, previews of single frames) stays in the private folder. Working files that are only needed while something is being built '
-      + 'go into the scratch folder, which can be emptied at any time. To work on something with other people, make a sharing folder below. '
+      + 'star flats, dust maps, previews of single frames) stays in the private folder. '
+      + 'To work on something with other people, make a sharing folder below. '
       + 'No folder may be inside another.'}>
       {!complete(saved) && (
         <Alert severity="info">
-          Choose your folders to start. Nothing is scanned until a raw data folder, a scratch folder and an output folder are set.
+          Choose your folders to start. Nothing is scanned until a raw data folder and an output folder are set.
         </Alert>
       )}
       <PanelSection title="Raw data folders" meta={`${wanted.input_dirs.length} folder${wanted.input_dirs.length === 1 ? '' : 's'}`}
@@ -324,11 +320,6 @@ export default function StoragePanel() {
           ))}
           <Box><Button onClick={() => setInputs([...inputs, ''])}>Add raw data folder</Button></Box>
         </Stack>
-      </PanelSection>
-      <PanelSection title="Scratch folder"
-        subtitle="Working files that are deleted as each step finishes. A fast local disk is best; anything left here can be deleted.">
-        <FolderField id="scratch-dir" label="Scratch folder" value={scratch} onChange={setScratch}
-          prompt="Choose where AstroFlow keeps its working files" />
       </PanelSection>
       <PanelSection title="Output folder"
         subtitle="Needs plenty of free space: a mosaic's intermediates can run to hundreds of gigabytes. Masters made by another program are picked up from a folder named imported_masters inside it.">

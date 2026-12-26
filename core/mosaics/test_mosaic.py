@@ -150,7 +150,7 @@ def test_orion_mosaic_hybrid_oss(test_context) -> None:
     # (`Graph(delete_intermediates=True)`), so placements survived in any
     # pipeline that didn't build a scope, and the Subframe pipeline doesn't.
     # Ephemerality is now declared per-OP — `place_image` is
-    # `@node(ephemeral=True)` — and `GraphRuntime._reclaim_ephemerals` fires
+    # `@node(ephemeral=True)` — and `GraphRuntime._reclaim_working` fires
     # for EVERY concluded graph, sparing only that graph's terminal. So the
     # placements go everywhere, scope or no scope.
     #

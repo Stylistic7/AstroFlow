@@ -163,11 +163,6 @@ class StateActor:
         from dependency_graph.workflow_graph_adapter import store_node_status
         graph.node_status_fn = store_node_status
 
-        # Scratch holds working images, any of which can be made again:
-        # every run starts by deleting the ones no run has used for a while.
-        from file_io.scratch import trim
-        trim()
-
         # Other people's masters come out of the sharing folders before
         # anything is identified (`shared_output.mirror`). A folder that
         # cannot be read only leaves its masters as they were.
@@ -276,10 +271,10 @@ class StateActor:
             case "announce":
                 self.state, new_actions = _announce(self.state, action)
             case "update_settings" | "run_entire_graph" if not (
-                    context.input_dirs and context.scratch_dir and context.output_dir):
+                    context.input_dirs and context.output_dir):
                 # A fresh install: nothing to scan or build until the user
                 # picks folders (Folders page, web_server/backend/storage.py).
-                print("### Folders not chosen yet (input, scratch, output); not running the graph")
+                print("### Folders not chosen yet (input, output); not running the graph")
             case "update_settings" | "run_entire_graph":
                 # PHASE 1 — previews to COMPLETION before any heavy work: the
                 # Subframe defaults exist for every mosaic before the main

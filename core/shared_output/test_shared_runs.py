@@ -8,8 +8,7 @@ import pytest
 
 from context import context, get_cache
 from dependency_graph import run_graph
-from dependency_graph._scratch_fixtures import build_plain, build_scope, carted, executions, top
-from file_io.scratch import wipe
+from dependency_graph._subgraph_fixtures import build_plain, build_scope, carted, executions, top
 from shared_output import session
 from shared_output.claims import Claims
 from shared_output.folder import Install, SharedFolder
@@ -64,12 +63,11 @@ def _counts(out) -> tuple:
 
 
 def _forget(*folders):
-    """Back to nothing made: no cache entries, no scratch, no products in `folders`."""
+    """Back to nothing made: no cache entries, no products in `folders`."""
     cache = get_cache()
     for key in list(cache):
         if isinstance(key, tuple) and str(key[0]).startswith("_sc_"):
             del cache[key]
-    wipe()
     for folder in folders:
         for op in OPS:
             for f in (folder / op).glob("*"):
@@ -90,7 +88,7 @@ def test_what_is_carted_into_no_sharing_folder_asks_no_one_and_goes_nowhere(out,
     run_graph(carted(build_scope, 1, "b", object_id="another"))     # an entry carted into no folder
     run_graph(carted(build_scope, 1, "c", pipeline="Another"))      # the object, under another pipeline
     assert asked == [] and _images(share) == {}
-    assert _counts(out) == (1, 3, 3), "the three share their first step"
+    assert _counts(out) == (3, 3, 3), "each deletes its working images on finishing, the first step's too"
 
 
 def test_alone_in_a_sharing_folder_everything_runs_and_its_products_are_copied_there(out, share, asked):
@@ -98,7 +96,7 @@ def test_alone_in_a_sharing_folder_everything_runs_and_its_products_are_copied_t
     assert _counts(out) == (1, 1, 1) and stats.elsewhere == {}
     assert len(asked) == 1 and asked[0].startswith("build_scope-"), "the subgraph is one unit; its steps are not asked about"
     assert _claims_left(share) == []
-    assert _images(share) == {"_sc_terminal": 1}, "the subgraph's interior stays in scratch"
+    assert _images(share) == {"_sc_terminal": 1}, "the subgraph's interior is never copied"
     (image,) = (share / "_sc_terminal").glob("*.fits")
     assert image.read_bytes() == (out / "_sc_terminal" / image.name).read_bytes()
     from products.done_record import whole

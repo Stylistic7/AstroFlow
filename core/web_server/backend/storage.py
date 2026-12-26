@@ -1,12 +1,10 @@
 """Where AstroFlow reads raw frames from and writes everything it makes.
 
 The folders are the user's choice, kept in the durable store
-(`context.input_dirs`, `context.scratch_dir`, `context.output_dir`). Until
-all three are set nothing is scanned or built (`state/actor.py`). Changing
-them re-runs the graph: a new input folder is scanned, and a new output
-folder is rebuilt, because every product is filed under the output folder.
-The scratch folder holds working files that can be deleted at any time
-(`file_io/scratch.py`). The private folder keeps what the steps before a
+(`context.input_dirs`, `context.output_dir`). Until both are set nothing is
+scanned or built (`state/actor.py`). Changing them re-runs the graph: a new
+input folder is scanned, and a new output folder is rebuilt, because every
+product is filed under the output folder. The private folder keeps what the steps before a
 master make (`file_io/private.py`); it has a place of its own until the
 user chooses another.
 """
@@ -24,10 +22,9 @@ storage_bp = Blueprint("storage", __name__)
 
 def _current() -> dict:
     from file_io.private import default
-    scratch, output = context.scratch_dir, context.output_dir
+    output = context.output_dir
     return {
         "input_dirs": [str(d) for d in (context.input_dirs or [])],
-        "scratch_dir": str(scratch) if scratch else None,
         "output_dir": str(output) if output else None,
         "private_dir": str(context.private_dir or default()),
     }
@@ -67,17 +64,16 @@ def put_storage():
     inputs = [_folder(d, "Raw data folder") for d in body.get("input_dirs") or []]
     if not inputs:
         abort(400, description="Add at least one raw data folder")
-    scratch = _folder(body.get("scratch_dir"), "Scratch folder")
     output = _folder(body.get("output_dir"), "Output folder")
     from file_io.private import default
     if not str(body.get("private_dir") or "").strip() or Path(body["private_dir"]).expanduser() == default():
         default().mkdir(parents=True, exist_ok=True)
     private = _folder(body.get("private_dir") or default(), "Private folder")
     # Every folder stands apart from every other. Each is treated in its own
-    # way: raw folders are scanned and never written, scratch is emptied,
-    # the output folder may be shared whole with other people, the private
-    # folder never is. One inside another would get both treatments.
-    named = [*(("raw data folder", d) for d in inputs), ("scratch folder", scratch),
+    # way: raw folders are scanned and never written, the output folder is
+    # where products go, the private folder is never shared. One inside
+    # another would get both treatments.
+    named = [*(("raw data folder", d) for d in inputs),
              ("output folder", output), ("private folder", private)]
     for (what_a, a), (what_b, b) in combinations(named, 2):
         if a == b:
@@ -87,11 +83,10 @@ def put_storage():
             abort(400, description=f"The {inner[0]} {inner[1]} is inside the {outer[0]} {outer[1]}. "
                                    "No folder may be inside another")
 
-    changed = (inputs != list(context.input_dirs or []) or scratch != context.scratch_dir
+    changed = (inputs != list(context.input_dirs or [])
                or output != context.output_dir
                or private != Path(_current()["private_dir"]))
     context.input_dirs = inputs
-    context.scratch_dir = scratch
     context.output_dir = output
     context.private_dir = private
     if changed:

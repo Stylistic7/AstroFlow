@@ -170,20 +170,19 @@ def _private_here(folders: dict) -> dict | None:
 
 def folders_here(folders: dict) -> dict:
     """The head's chosen folders as this node sees them: `folders` is the
-    Folders page's `{"input_dirs", "scratch_dir", "output_dir", "private_dir"}`; the result
+    Folders page's `{"input_dirs", "output_dir", "private_dir"}`; the result
     has the same keys with a `check_folder` result per folder."""
-    scratch, output = folders.get("scratch_dir"), folders.get("output_dir")
+    output = folders.get("output_dir")
     return {
         "private_dir": _private_here(folders),
         "input_dirs": [check_folder(d) for d in folders.get("input_dirs") or []],
-        "scratch_dir": check_folder(scratch, write=True, must_hold_files=False) if scratch else None,
         "output_dir": check_folder(output, write=True, must_hold_files=False) if output else None,
     }
 
 
 def folder_problems(seen: dict) -> list[str]:
     """One sentence per folder that is not usable in a `folders_here` result."""
-    checks = [*seen["input_dirs"], *(c for c in (seen["scratch_dir"], seen["output_dir"], seen.get("private_dir")) if c)]
+    checks = [*seen["input_dirs"], *(c for c in (seen["output_dir"], seen.get("private_dir")) if c)]
     return [f"{c['path']}: {c['problem']}" for c in checks if not c["ok"]]
 
 

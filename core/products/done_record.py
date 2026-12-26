@@ -64,9 +64,8 @@ def whole(path: Path) -> bool:
 def adopt_image(final: Path):
     """The result of the step that makes `final`, if the folder already
     holds it whole; None otherwise."""
-    from file_io.scratch import in_scratch
     from metadata.image_metadata import compute_image_metadata
-    if in_scratch(final) or not whole(final):
+    if not whole(final):
         return None
     return compute_image_metadata._function(Path(final), plate_solve=False)
 

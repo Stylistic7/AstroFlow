@@ -1,11 +1,11 @@
-"""Real `@node` ops and subgraphs for `test_scratch_interiors`, in a
+"""Real `@node` ops and subgraphs for `test_subgraph_interiors`, in a
 normal module so cloudpickle ships them as it ships a pipeline's.
 
     _sc_source ─▶ _sc_middle ─▶ _sc_terminal        one subgraph
-    └───── interior: scratch ─────┘ └─ output ─┘
+    └── interior: working images ──┘ └─ kept ──┘
 
-None of the ops says anything about where it writes or how long its file
-lives: the executor decides that from where the node sits."""
+None of the ops says anything about how long its file lives: the executor
+decides that from where the node sits."""
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +21,7 @@ from metadata.classes import ImageMetadata
 
 EXEC_LOG_NAME = "_sc_execs.log"
 FAIL_FLAG = "_sc_fail_terminal"
+FAIL_OUTER_FLAG = "_sc_fail_outer"
 
 
 def _note(op_name: str) -> None:
@@ -28,8 +29,8 @@ def _note(op_name: str) -> None:
         f.write(op_name + "\n")
 
 
-def _must_fail() -> bool:
-    return (Path(context.output_dir) / FAIL_FLAG).exists()
+def _must_fail(flag: str = FAIL_FLAG) -> bool:
+    return (Path(context.output_dir) / flag).exists()
 
 
 def executions(out_dir, op_name: str) -> int:
@@ -69,9 +70,11 @@ def _sc_terminal(config: str, middle, *, out: FitsFilePath) -> Produced:
     return Produced(out)
 
 
-@node()
+@node(max_retries=0)
 def _sc_outer(config: str, inner, *, out: FitsFilePath) -> Produced:
     _note("_sc_outer")
+    if _must_fail(FAIL_OUTER_FLAG):
+        raise RuntimeError("asked to fail")
     assert Path(inner.filename).exists()
     _write(out, len(inner.content_hash))
     return Produced(out)
@@ -118,7 +121,7 @@ def build_pair(seed, config) -> tuple:
     """Two terminals, the first annotated and feeding the second:
 
         _sc_source ─▶ _sc_middle ─▶ _sc_note ─▶ _sc_terminal
-        └ scratch ─┘  └──── terminal 1 ─────┘   └ terminal 2 ┘
+        └ interior ┘  └──── terminal 1 ─────┘   └ terminal 2 ┘
     """
     first = _sc_note(_sc_middle(config, _sc_source(seed)))
     return first, _sc_terminal(config, first)
@@ -129,6 +132,19 @@ def pair_top(seed, config) -> Graph:
     def _body():
         first, second = build_pair(seed, config)
         return record(_sc_done, _sc_outer("of first", first), _sc_outer("of second", second))
+    return Graph(trace(_body))
+
+
+@subgraph
+def build_on(image, config):
+    """A subgraph given an image from outside, which its first step only
+    annotates: that image is not the subgraph's to delete."""
+    return _sc_terminal(config, _sc_note(image))
+
+
+def on_a_product(seed, config) -> Graph:
+    def _body():
+        return record(_sc_done, build_on(_sc_source(seed), config))
     return Graph(trace(_body))
 
 
@@ -191,7 +207,8 @@ def master_plain(seed, config) -> Graph:
 @subgraph
 def build_master(seed, config):
     """_sc_shown_stack ─▶ _sc_middle ─▶ _sc_terminal: the stack is interior
-    and shown, so it is kept; it is private, so not in the output folder."""
+    and shown, so it outlives the subgraph; it is private, so not in the
+    output folder."""
     return _sc_terminal(config, _sc_middle(config, _sc_shown_stack(seed)))
 
 

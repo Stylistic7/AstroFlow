@@ -106,7 +106,7 @@ def main(sha, ana_url, ben_url, ana_share, ben_share):
         wait(f"{mac.name}'s AstroFlow answering as {sha[:8]}",
              lambda: mac.get("/api/cluster-version")["cluster_version"].startswith(sha), 900)
         call(mac.url + "/api/storage", "PUT", {
-            "input_dirs": [f"{HOME}/raw"], "scratch_dir": f"{HOME}/scratch",
+            "input_dirs": [f"{HOME}/raw"],
             "output_dir": f"{HOME}/output", "private_dir": f"{HOME}/private"})
     for mac in (ana, ben):
         mac.settled("its own frames read")
