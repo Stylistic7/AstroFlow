@@ -8,8 +8,13 @@ this machine sees it (app/two_macs.sh keeps the two copies in step, as a
 file-syncing service would). Standard library only. Exits non-zero naming
 the first thing that is wrong. The suite's version of this, in one process:
 core/shared_output/test_two_installs.py.
+
+With TWO_MACS_TOGETHER set, the two do not take turns: each carts its panel
+at the same moment as the other, and then both cart the mosaic at the same
+moment, so the folder has to settle who makes what.
 """
 import json
+import os
 import sys
 import time
 import urllib.parse
@@ -69,9 +74,21 @@ class Mac:
         wait(f"{self.name}: {what}", idle, seconds, every=15)
         print(f"ok  {self.name}: {what}")
 
+    def cart(self, kind, ident):
+        call(self.url + "/api/sharing/cart", "POST", {"path": FOLDER, "type": kind, "id": ident})
+
     def carted(self, kind, ident):
         """Carts the object into the folder and waits for every step of it."""
-        call(self.url + "/api/sharing/cart", "POST", {"path": FOLDER, "type": kind, "id": ident})
+        self.cart(kind, ident)
+        return self.finished(kind, ident)
+
+    def look_again(self):
+        call(self.url + "/api/sharing", "POST", {"path": FOLDER, "email": self.email})
+        self.settled("the folder read again")
+
+    def finished(self, kind, ident):
+        """Waits for every step of the carted object; the count of steps by
+        how each ended (SKIPPED: left to the other Mac, for a later run)."""
         seen = {}
 
         def done():
@@ -87,6 +104,7 @@ class Mac:
                 sys.exit(f"FAIL: {self.name}'s {kind} {ident[:8]} did not finish: {seen}")
             time.sleep(20)
         print(f"ok  {self.name}: every step of the {kind} is done: {seen}")
+        return dict(seen)
 
     def listed(self):
         """The masters this Mac's cluster lists in the folder: `others` are the
@@ -118,6 +136,8 @@ def main(sha, ana_url, ben_url, ana_share, ben_share):
     # Ana makes the folder with its recipe and carts her panel into it.
     call(ana.url + "/api/sharing", "POST", {"path": FOLDER, "email": ana.email, "pipeline": RECIPE})
     ana.settled("the sharing folder made")
+    if os.environ.get("TWO_MACS_TOGETHER"):
+        return together(ana, ben)
     ana.carted("target", ana.target[0])
     try:
         wait("Ana's master listed in the folder", ana.listed, 600)
@@ -169,6 +189,60 @@ def main(sha, ana_url, ben_url, ana_share, ben_share):
         sys.exit(f"FAIL: Ana made what Ben had already made: {sorted(added)}")
     print("ok  Ana added nothing to the folder: there was nothing left to make")
     print(json.dumps({"mosaic": mosaic, "of_the_mosaic": sorted(of_the_mosaic)}))
+
+
+def both_copies_alike(ana, ben):
+    a, b = ana.images(), ben.images()
+    return set(a) == set(b) and all(a[rel].stat().st_size == b[rel].stat().st_size for rel in a)
+
+
+def together(ana, ben):
+    """Both in the folder from the start, and never waiting for each other."""
+    wait("the folder reaching Ben's copy", lambda: (ben.share / "_shared/manifest.json").is_file(), 600)
+    time.sleep(30)
+    call(ben.url + "/api/sharing", "POST", {"path": FOLDER, "email": ben.email})
+    ben.settled("the folder joined")
+
+    # Each carts its own panel, at the same moment.
+    for mac in (ana, ben):
+        mac.cart("target", mac.target[0])
+    for mac in (ana, ben):
+        mac.finished("target", mac.target[0])
+    lists = lambda mac: {p.stem for p in (mac.share / "_shared" / "masters").glob("*.json")}
+    wait("both masters listed in both copies of the folder",
+         lambda: len(lists(ana)) == 2 and lists(ana) == lists(ben) and both_copies_alike(ana, ben), 900)
+    time.sleep(30)
+    for mac in (ana, ben):
+        mac.look_again()
+    seen = [wait(f"{mac.name}'s mosaic", lambda: list(mac.get("/api/mosaics")), 900) for mac in (ana, ben)]
+    if seen[0] != seen[1] or len(seen[0]) != 1:
+        sys.exit(f"FAIL: the two should see one and the same mosaic: {seen}")
+    (mosaic,) = seen[0]
+    print(f"ok  the mosaic is {mosaic[:8]} on both Macs, before either built it")
+
+    # Both cart the mosaic at the same moment. What one is making the other
+    # leaves alone; a later look at the folder finds it finished.
+    before = set(ana.images()) | set(ben.images())
+    for mac in (ana, ben):
+        mac.cart("mosaic", mosaic)
+    ended = {mac.name: mac.finished("mosaic", mosaic) for mac in (ana, ben)}
+    for again in range(4):
+        if not any(e.get("SKIPPED") for e in ended.values()):
+            break
+        wait("the two copies of the folder alike", lambda: both_copies_alike(ana, ben), 900)
+        time.sleep(30)
+        for mac in (ana, ben):
+            if ended[mac.name].get("SKIPPED"):
+                mac.look_again()
+                ended[mac.name] = mac.finished("mosaic", mosaic)
+    if any(e.get("SKIPPED") for e in ended.values()):
+        sys.exit(f"FAIL: steps were still left to the other Mac after four more looks: {ended}")
+    wait("the two copies of the folder alike", lambda: both_copies_alike(ana, ben), 900)
+    of_the_mosaic = (set(ana.images()) | set(ben.images())) - before
+    if not any(rel.startswith("merge_images_oss/") for rel in of_the_mosaic):
+        sys.exit(f"FAIL: the mosaic is not in the folder: {sorted(of_the_mosaic)}")
+    print(f"ok  both finished the mosaic {mosaic[:8]}: {len(of_the_mosaic)} images of it in the folder")
+    print(json.dumps({"mosaic": mosaic, "of_the_mosaic": sorted(of_the_mosaic), "together": True}))
 
 
 if __name__ == "__main__":

@@ -113,18 +113,28 @@ for i in 0 1; do
     scp -q "${key[@]}" "admin@$(echo "${urls[$i]}" | sed "s,http://,,; s,:8000,,"):Library/Logs/AstroFlow/AstroFlow.log" "$logs/$who.log" 2>/dev/null || true
 done
 [ $rc = 0 ] || { echo "FAIL: see $logs"; exit 1; }
-# From Ana's own log: every image of the mosaic that Ben made, she took from
-# the folder, and no step of hers made one. (Her own panel she did make.)
-/usr/bin/python3 - "$tmp/check.out" "$logs/ana.log" <<'PY'
+# From the two Macs' own logs: who made each image of the mosaic. Taking
+# turns, Ben made them all and Ana took every one from the folder. Carting
+# together (TWO_MACS_TOGETHER), each was made by one of the two, never both.
+/usr/bin/python3 - "$tmp/check.out" "$logs/ana.log" "$logs/ben.log" <<'PY'
 import json, sys
-made = json.loads(open(sys.argv[1]).read().splitlines()[-1])["of_the_mosaic"]
-log = open(sys.argv[2], errors="replace").read().splitlines()
-took = {line.split("### shared: took ")[1].split()[0] for line in log if "### shared: took " in line}
+found = json.loads(open(sys.argv[1]).read().splitlines()[-1])
+made = found["of_the_mosaic"]
+logs = {who: open(path, errors="replace").read().splitlines() for who, path in zip(("Ana", "Ben"), sys.argv[2:])}
+took = {who: {line.split("### shared: took ")[1].split()[0] for line in log if "### shared: took " in line}
+        for who, log in logs.items()}
 # An image lies at <step>/<call hash>.<ext>: the step that makes it, run here, is a miss under that name.
 # (A step that only writes a plate solution beside an image it was given is not.)
-steps = [(m, "op={} call_hash={} outcome=miss".format(*m.rsplit(".", 1)[0].split("/"))) for m in made]
-remade = [m for m, miss in steps if any(miss in line for line in log)]
-print(f"Ana took {len(took & set(made))} of the mosaic's {len(made)} images from the folder and made {len(remade)} herself")
-sys.exit(1 if remade or set(made) - took else 0)
+miss = {m: "op={} call_hash={} outcome=miss".format(*m.rsplit(".", 1)[0].split("/")) for m in made}
+by = {who: {m for m in made if any(miss[m] in line for line in log)} for who, log in logs.items()}
+if found.get("together"):
+    twice, nobody = by["Ana"] & by["Ben"], set(made) - by["Ana"] - by["Ben"]
+    print(f"Of the mosaic's {len(made)} images Ana made {len(by['Ana'] - twice)} and Ben {len(by['Ben'] - twice)}; "
+          f"{len(twice)} were made by both; Ana took {len(took['Ana'] & set(made))} from the folder and Ben {len(took['Ben'] & set(made))}")
+    for m in sorted(twice):
+        print(f"  made twice: {m}")
+    sys.exit(1 if twice or nobody else 0)
+print(f"Ana took {len(took['Ana'] & set(made))} of the mosaic's {len(made)} images from the folder and made {len(by['Ana'])} herself")
+sys.exit(1 if by["Ana"] or set(made) - took["Ana"] else 0)
 PY
 echo "Two Macs, one sharing folder, one mosaic ($sha)."
