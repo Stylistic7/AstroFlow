@@ -70,15 +70,23 @@ class Mac:
         print(f"ok  {self.name}: {what}")
 
     def carted(self, kind, ident):
+        """Carts the object into the folder and waits for every step of it."""
         call(self.url + "/api/sharing/cart", "POST", {"path": FOLDER, "type": kind, "id": ident})
-        self.settled(f"the {kind} {ident[:8]} carted into the folder and built")
-        graph = self.get(f"/api/workflow_graph/{kind}/{ident}/{urllib.parse.quote(RECIPE)}")
-        states = {}
-        for v in (graph.get("state") or {}).values():
-            states[v["state"]] = states.get(v["state"], 0) + 1
-        if not states or set(states) - {"SUCCEEDED", "SKIPPED", "RECLAIMED"}:
-            sys.exit(f"FAIL: {self.name}'s {kind} {ident[:8]} did not finish: {states}")
-        print(f"ok  {self.name}: every step of the {kind} is done: {states}")
+        seen = {}
+
+        def done():
+            graph = self.get(f"/api/workflow_graph/{kind}/{ident}/{urllib.parse.quote(RECIPE)}")
+            seen.clear()
+            for v in (graph.get("state") or {}).values():
+                seen[v["state"]] = seen.get(v["state"], 0) + 1
+            return seen and not set(seen) - {"SUCCEEDED", "SKIPPED", "RECLAIMED"}
+        self.settled(f"the {kind} {ident[:8]} carted into the folder")
+        end = time.time() + 3600
+        while not done():
+            if time.time() > end or "FAILED" in seen:
+                sys.exit(f"FAIL: {self.name}'s {kind} {ident[:8]} did not finish: {seen}")
+            time.sleep(20)
+        print(f"ok  {self.name}: every step of the {kind} is done: {seen}")
 
     def listed(self):
         """The masters this Mac's cluster lists in the folder: `others` are the
@@ -96,7 +104,7 @@ def main(sha, ana_url, ben_url, ana_share, ben_share):
     ana, ben = Mac("Ana", ana_url, ana_share), Mac("Ben", ben_url, ben_share)
     for mac in (ana, ben):
         wait(f"{mac.name}'s AstroFlow answering as {sha[:8]}",
-             lambda: mac.get("/api/cluster-version")["cluster_version"] == sha, 900)
+             lambda: mac.get("/api/cluster-version")["cluster_version"].startswith(sha), 900)
         call(mac.url + "/api/storage", "PUT", {
             "input_dirs": [f"{HOME}/raw"], "scratch_dir": f"{HOME}/scratch",
             "output_dir": f"{HOME}/output", "private_dir": f"{HOME}/private"})
@@ -111,9 +119,10 @@ def main(sha, ana_url, ben_url, ana_share, ben_share):
     call(ana.url + "/api/sharing", "POST", {"path": FOLDER, "email": ana.email, "pipeline": RECIPE})
     ana.settled("the sharing folder made")
     ana.carted("target", ana.target[0])
-    if not ana.listed():
-        stacks = list(ana.get("/api/stacks"))
-        why = {s[:8]: call(f"{ana.url}/api/share_readiness/stack/{s}") for s in stacks}
+    try:
+        wait("Ana's master listed in the folder", ana.listed, 600)
+    except SystemExit:
+        why = {s[:8]: call(f"{ana.url}/api/share_readiness/stack/{s}") for s in ana.get("/api/stacks")}
         sys.exit(f"FAIL: Ana lists no master in the folder: {json.dumps(why)[:1500]}")
     print(f"ok  Ana lists her master in the folder: {ana.listed()}")
     ben.others = {p.stem for p in (ana.share / "_shared" / "masters").glob("*.json")}

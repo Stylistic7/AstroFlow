@@ -202,4 +202,10 @@ if __name__ == "__main__":
     pairs = {Path(f.split("=", 1)[0]): Path(f.split("=", 1)[-1]) for f in files}
     formulas = relocate(Path(lib), pairs)
     check_lock(formulas)
-    record(formulas, Path(licenses), Path(sources))
+    if os.environ.get("NO_SOURCES") == "1":
+        # A test install that is handed to no one (app/two_macs.sh): no source
+        # archives, so Homebrew's formulas need not be the installed versions.
+        Path(licenses).mkdir(parents=True, exist_ok=True)
+        (Path(licenses) / "SOURCES.txt").write_text("")
+    else:
+        record(formulas, Path(licenses), Path(sources))

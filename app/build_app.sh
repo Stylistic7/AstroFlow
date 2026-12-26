@@ -31,6 +31,7 @@
 # again; the build names any formula still behind. app/homebrew.lock records
 # the formulas and versions the last release carried: a build that would carry
 # others stops and names them; HOMEBREW_LOCK_UPDATE=1 accepts them (commit the lock).
+# NO_SOURCES=1 builds a test install with no source archives, never one to hand on.
 #
 # The build is the committed tree (it is stamped with the commit, RELEASE, as
 # its cluster version); ALLOW_DIRTY=1 builds the working tree for a test,

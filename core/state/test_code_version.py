@@ -238,3 +238,15 @@ def test_a_test_build_of_a_dirty_tree_never_deploys(release):
     and no worker will join it."""
     (release / cv.RELEASE_STAMP).write_text("a" * 40 + "-dirty")
     assert not is_deployable_version(head_cluster_version(release, uncommitted=False))
+
+
+def test_a_worker_says_the_cluster_version_the_head_shipped(monkeypatch, tmp_path):
+    """An actor runs from Ray's packaged copy of the tree, with no `.git` and
+    no stamp: it asks for what the head shipped, not its own tree (the first
+    sharing folder on an installed app failed on `git rev-parse`, 2026-12-25)."""
+    monkeypatch.setattr("base_path.get_base_path", lambda: tmp_path)
+    monkeypatch.setenv(cv.CLUSTER_VERSION_ENV, "abc123")
+    assert cv.cluster_version() == "abc123"
+    monkeypatch.delenv(cv.CLUSTER_VERSION_ENV)
+    (tmp_path / cv.RELEASE_STAMP).write_text("def456\n")
+    assert cv.cluster_version() == "def456"

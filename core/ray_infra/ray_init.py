@@ -57,7 +57,8 @@ def connect_to_ray_cluster(create_orchestrator_actors: bool = True):
         working_dir = get_ray_working_dir()
         print(f"### calling ray.init() with working_dir {working_dir}")
 
-        from state.code_version import CODE_VERSION_ENV, RAY_WORKING_DIR_EXCLUDES, deployed_code_version
+        from state.code_version import (CLUSTER_VERSION_ENV, CODE_VERSION_ENV, RAY_WORKING_DIR_EXCLUDES,
+                                        cluster_version, deployed_code_version)
 
         # The session directory `ray start` used (state.ray_control.RAY_ENV):
         # `address="auto"` reads `<RAY_TMPDIR>/ray/ray_current_cluster`.
@@ -72,7 +73,8 @@ def connect_to_ray_cluster(create_orchestrator_actors: bool = True):
                     # One code version for the whole job: a remote worker runs
                     # from Ray's packaged copy (no .git) and would hash its own
                     # tree to "", keying trace/tap snapshots the head can't read.
-                    "env_vars": {CODE_VERSION_ENV: deployed_code_version()},
+                    "env_vars": {CODE_VERSION_ENV: deployed_code_version(),
+                                 CLUSTER_VERSION_ENV: cluster_version()},
                     # web_server/backend Python is needed at runtime (the
                     # announcer is imported by status callbacks inside
                     # actors). We only want to skip the heavy artifacts:

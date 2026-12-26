@@ -66,11 +66,10 @@ def _tools() -> dict:
 
 
 def install() -> Install:
-    from base_path import get_base_path
     from context import local_context as context
-    from state.code_version import head_cluster_version
+    from state.code_version import cluster_version
     return Install(email=context.sharing_email or "",
-                   astroflow=head_cluster_version(Path(get_base_path()), False),
+                   astroflow=cluster_version(),
                    tools=_tools())
 
 

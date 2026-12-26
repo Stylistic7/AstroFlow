@@ -12,10 +12,10 @@
 # pipeline would be, with ASTROFLOW_MOCK_TOOLS passing the star tools through;
 # stacking, solving, flux calibration, placing and merging are real.
 #
-# Each Mac has its own copy of the sharing folder, on this machine, and a loop
-# here copies whatever is new in one to the other every few seconds: a
-# file-syncing service that knows nothing of AstroFlow. app/two_macs_check.py
-# drives both installs over their APIs and says what it found.
+# Each Mac has its own copy of the sharing folder, on this machine, and
+# app/two_macs_sync.py keeps the two alike every few seconds: a file-syncing
+# service that knows nothing of AstroFlow. app/two_macs_check.py drives both
+# installs over their APIs and says what it found.
 #
 # Needs the app on this machine stopped (two VMs take 64 GB), the fixtures in
 # core/testdata, and what app/release.sh needs. About an hour.
@@ -48,7 +48,7 @@ if [ -n "${TWO_MACS_DMG:-}" ]; then   # an installer of HEAD built earlier
 else
     echo "==> build"
     GIT_LFS_SKIP_SMUDGE=1 git -C "$repo" worktree add --detach -q "$wt" HEAD
-    (cd "$wt" && nice -n 15 bash app/build_app.sh)
+    (cd "$wt" && NO_SOURCES=1 nice -n 15 bash app/build_app.sh)
     dmg=$wt/app/dist/AstroFlow-$version.dmg
 fi
 
@@ -58,6 +58,10 @@ for who in ana:1 ben:2; do
     (cd "$repo/core" && ASTROFLOW_MOCK_CACHE=$tmp/stores PYTHONPATH=. uv run python -c "
 from mosaics.orion_mosaic import add_lendable_pane
 add_lendable_pane(${who#*:}, '$tmp/${who%:*}/raw')" >/dev/null)
+    # Frames as a camera leaves them: nothing beside them that the suite's
+    # helpers know in advance (a banked plate solution, metadata), so each
+    # Mac reads and solves its own.
+    find "$tmp/${who%:*}/raw" -name '*.json' -delete
     cp "$repo/app/two_macs_pipeline.py" "$tmp/${who%:*}/"
     cp -c "$dmg" "$tmp/${who%:*}/AstroFlow.dmg"
 done
@@ -84,7 +88,6 @@ for who in ana ben; do
     ssh "${key[@]}" "$h" "set -e; quit() { pkill -f '[A]stroFlow.app' || true; sleep 3; }
 until pgrep -xq Dock; do sleep 2; done
 quit; rm -rf /Applications/AstroFlow.app \"\$HOME/Pictures/AstroFlow\" \"\$HOME/Library/Application Support/AstroFlow\" \"\$HOME/two-macs\"
-sudo scutil --set ComputerName $who-mac; sudo scutil --set LocalHostName $who-mac
 hdiutil attach -nobrowse -quiet '/Volumes/My Shared Files/share/AstroFlow.dmg'
 ditto /Volumes/AstroFlow/AstroFlow.app /Applications/AstroFlow.app; hdiutil detach -quiet /Volumes/AstroFlow
 d=\"\$HOME/Library/Application Support/AstroFlow\"; mkdir -p \"\$d\" \"\$HOME\"/two-macs/{scratch,output,private}
@@ -92,22 +95,17 @@ cp -R '/Volumes/My Shared Files/share/refdata' \"\$d/refdata\"
 cp -R '/Volumes/My Shared Files/share/raw' \"\$HOME/two-macs/raw\"
 rm -rf \"\$HOME/AstroFlow/pipelines\"; mkdir -p \"\$HOME/AstroFlow/pipelines\"
 cp '/Volumes/My Shared Files/share/two_macs_pipeline.py' \"\$HOME/AstroFlow/pipelines/\"
-quit; printf head > \"\$d/role\"; launchctl setenv ASTROFLOW_MOCK_TOOLS 1; open -a /Applications/AstroFlow.app"
+quit; printf head > \"\$d/role\"; open --env ASTROFLOW_MOCK_TOOLS=1 -a /Applications/AstroFlow.app"
     urls+=("http://$ip:8000")
 done
 
-# The file-syncing service: every few seconds, whatever one copy of the
-# folder has that the other lacks, or has newer.
-( while :; do
-    rsync -a --update "$tmp/ana-sharing/" "$tmp/ben-sharing/" 2>/dev/null || true
-    rsync -a --update "$tmp/ben-sharing/" "$tmp/ana-sharing/" 2>/dev/null || true
-    sleep 5
-  done ) &
+# The file-syncing service between the two copies of the folder.
+/usr/bin/python3 "$repo/app/two_macs_sync.py" "$tmp/ana-sharing" "$tmp/ben-sharing" &
 syncpid=$!
 
 echo "==> one mosaic"
 rc=0
-/usr/bin/python3 "$repo/app/two_macs_check.py" "$sha" "${urls[@]}" "$tmp/ana-sharing" "$tmp/ben-sharing" | tee "$tmp/check.out" || rc=1
+/usr/bin/python3 -u "$repo/app/two_macs_check.py" "$sha" "${urls[@]}" "$tmp/ana-sharing" "$tmp/ben-sharing" | tee "$tmp/check.out" || rc=1
 logs=${TWO_MACS_LOGS:-$repo/app/dist/two-macs-logs}
 mkdir -p "$logs"
 for i in 0 1; do

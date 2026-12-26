@@ -219,6 +219,7 @@ def make_synthetic_frames(
     rotation_angle_deg: float = 90.0,
     pixel_arrays: list[np.ndarray] | None = None,
     solvable: bool = False,
+    seed_metadata: bool = True,
 ) -> list[str]:
     """Write `number` synthetic FITS frames.
 
@@ -411,8 +412,10 @@ def make_synthetic_frames(
         fn_hash = hash_source_code(compute_image_metadata)
         call_hash = hash_call(fn_hash, Path(fits_filename))
         key = ("compute_image_metadata", call_hash)
-        if not solvable:
+        if not solvable and seed_metadata:
             # Pre-seed the metadata cache only for non-solvable frames.
+            # `seed_metadata=False` writes the files and touches no store:
+            # frames for another machine to read (app/two_macs.sh).
             # A solvable frame must flow through the real
             # compute_image_metadata + solve-field path like a real image.
             context.set(key, metadata)

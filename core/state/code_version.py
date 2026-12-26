@@ -188,6 +188,21 @@ def require_clean_and_pushed(repo: Path) -> tuple[bool, str]:
     return True, ""
 
 
+CLUSTER_VERSION_ENV = "ASTROFLOW_CLUSTER_VERSION"   # shipped to every Ray worker, as CODE_VERSION_ENV is
+
+
+def cluster_version() -> str:
+    """The commit this cluster runs (a release's stamp), whichever of its
+    processes asks. An actor or a task runs from Ray's packaged copy of the
+    tree, which has neither `.git` nor the stamp, so the head ships it
+    (`ray_infra.ray_init`); the head and the web server read their own tree."""
+    shipped = os.environ.get(CLUSTER_VERSION_ENV)
+    if shipped is not None:
+        return shipped
+    from base_path import get_base_path
+    return head_cluster_version(Path(get_base_path()), False)
+
+
 _deployed_version_cache: "str | None" = None
 CODE_VERSION_ENV = "ASTROFLOW_CODE_VERSION"   # the head ships its version to every Ray worker
 

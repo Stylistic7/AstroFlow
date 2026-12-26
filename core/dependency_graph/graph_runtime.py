@@ -254,6 +254,7 @@ class GraphRuntime:
         self.not_before: dict[tuple, float] = {}
         self._units: dict[Node, tuple] = {}
         self.outbox: list[tuple] = []
+        self._outboxed: set[str] = set()   # one image can be the result of several steps
         self._shared_into: list | None = None
         # (started_at, ray node id or None) per started node — what
         # `running_snapshot` publishes as "running where, since when".
@@ -530,8 +531,11 @@ class GraphRuntime:
             output_dir = Path(local_context.output_dir)
             for image in (result if isinstance(result, tuple) else (result,)):
                 path = getattr(image, "filename", None)
-                lacking = wanted(folders, output_dir, Path(path)) if path else []
+                if not path or str(path) in self._root._outboxed:
+                    continue
+                lacking = wanted(folders, output_dir, Path(path))
                 if lacking:
+                    self._root._outboxed.add(str(path))
                     self._root.outbox.append((lacking, str(output_dir), str(path)))
         except Exception as e:
             print(f"### shared: could not note {node} for copying: {e!r}")
