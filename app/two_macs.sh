@@ -113,9 +113,18 @@ for i in 0 1; do
     scp -q "${key[@]}" "admin@$(echo "${urls[$i]}" | sed "s,http://,,; s,:8000,,"):Library/Logs/AstroFlow/AstroFlow.log" "$logs/$who.log" 2>/dev/null || true
 done
 [ $rc = 0 ] || { echo "FAIL: see $logs"; exit 1; }
-# What Ana took from the folder against what she made herself, from her own log.
-took=$(grep -ac '^.*### shared: took ' "$logs/ana.log" || true)
-made=$(grep -a '### node_exec' "$logs/ana.log" | grep -a 'outcome=miss' | grep -ac 'op=merge_images_oss\|op=place_image' || true)
-echo "Ana took $took files from the folder; placing and merging steps she ran herself: $made"
-[ "$made" = 0 ] || { echo "FAIL: Ana re-made part of the mosaic Ben had finished"; exit 1; }
+# From Ana's own log: every image of the mosaic that Ben made, she took from
+# the folder, and no step of hers made one. (Her own panel she did make.)
+/usr/bin/python3 - "$tmp/check.out" "$logs/ana.log" <<'PY'
+import json, sys
+made = json.loads(open(sys.argv[1]).read().splitlines()[-1])["of_the_mosaic"]
+log = open(sys.argv[2], errors="replace").read().splitlines()
+took = {line.split("### shared: took ")[1].split()[0] for line in log if "### shared: took " in line}
+# An image lies at <step>/<call hash>.<ext>: the step that makes it, run here, is a miss under that name.
+# (A step that only writes a plate solution beside an image it was given is not.)
+steps = [(m, "op={} call_hash={} outcome=miss".format(*m.rsplit(".", 1)[0].split("/"))) for m in made]
+remade = [m for m, miss in steps if any(miss in line for line in log)]
+print(f"Ana took {len(took & set(made))} of the mosaic's {len(made)} images from the folder and made {len(remade)} herself")
+sys.exit(1 if remade or set(made) - took else 0)
+PY
 echo "Two Macs, one sharing folder, one mosaic ($sha)."
