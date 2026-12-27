@@ -118,3 +118,19 @@ def test_an_installed_file_that_reaches_beyond_astroflow_is_held_back_until_allo
     finally:
         r._REGISTRY.pop(("Held Back Pipeline", Mosaic), None)
         r._GATED.clear()
+
+
+def test_a_ray_process_says_the_version_the_head_shipped(monkeypatch):
+    """An actor runs from Ray's packaged copy of `core/`, with no
+    pyproject.toml above it: it says what the head shipped (on an installed
+    app every run failed once a sharing folder was joined, 2026-12-26)."""
+    from pathlib import Path
+
+    import extension_info
+    monkeypatch.setattr(extension_info, "_CORE", Path("/nowhere/core"))
+    monkeypatch.setenv(extension_info.VERSION_ENV, "0.5 (abc123)")
+    extension_info.astroflow_version.cache_clear()
+    try:
+        assert extension_info.astroflow_version() == "0.5 (abc123)"
+    finally:
+        extension_info.astroflow_version.cache_clear()

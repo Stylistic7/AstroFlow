@@ -59,6 +59,7 @@ def connect_to_ray_cluster(create_orchestrator_actors: bool = True):
 
         from state.code_version import (CLUSTER_VERSION_ENV, CODE_VERSION_ENV, RAY_WORKING_DIR_EXCLUDES,
                                         cluster_version, deployed_code_version)
+        from extension_info import VERSION_ENV, astroflow_version
 
         # The session directory `ray start` used (state.ray_control.RAY_ENV):
         # `address="auto"` reads `<RAY_TMPDIR>/ray/ray_current_cluster`.
@@ -74,7 +75,8 @@ def connect_to_ray_cluster(create_orchestrator_actors: bool = True):
                     # from Ray's packaged copy (no .git) and would hash its own
                     # tree to "", keying trace/tap snapshots the head can't read.
                     "env_vars": {CODE_VERSION_ENV: deployed_code_version(),
-                                 CLUSTER_VERSION_ENV: cluster_version()},
+                                 CLUSTER_VERSION_ENV: cluster_version(),
+                                 VERSION_ENV: astroflow_version()},
                     # web_server/backend Python is needed at runtime (the
                     # announcer is imported by status callbacks inside
                     # actors). We only want to skip the heavy artifacts:

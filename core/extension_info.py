@@ -11,17 +11,24 @@ whatever their author declared (`author=`, `version=`, `description=` on
 from __future__ import annotations
 
 import inspect
+import os
 import subprocess
 import tomllib
 from functools import cache
 from pathlib import Path
 
 _CORE = Path(__file__).resolve().parent
+VERSION_ENV = "ASTROFLOW_VERSION"   # shipped to every Ray worker (`ray_infra.ray_init`)
 
 
 @cache
 def astroflow_version() -> str:
-    """`0.1 (3f4ec514)`: the project version plus the commit it runs."""
+    """`0.1 (3f4ec514)`: the project version plus the commit it runs. An
+    actor or a task runs from Ray's packaged copy of `core/`, with no
+    pyproject.toml above it, so it says what the head shipped."""
+    shipped = os.environ.get(VERSION_ENV)
+    if shipped is not None:
+        return shipped
     repo = _CORE.parent
     version = tomllib.loads((repo / "pyproject.toml").read_text())["project"]["version"]
     try:
