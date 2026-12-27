@@ -78,6 +78,14 @@ def main(base, sha):
         graph = get(f"{base}/api/workflow_graph/{kind}/{ident}/{urllib.parse.quote(pipeline)}",
                     timeout=300)
         states = graph.get("state") or {}
+        # A subgraph reports its members inside itself: a tool missing there
+        # shows as a failed group at this level and a failed op within.
+        todo = list(states.values())
+        while todo:
+            for nid, member in (todo.pop().get("groupMeta") or {}).items():
+                if nid not in states:
+                    states[nid] = member
+                    todo.append(member)
         succ, members, holder = edges(graph.get("skeleton") or [])
         by_state = {}
         for nid, v in states.items():
