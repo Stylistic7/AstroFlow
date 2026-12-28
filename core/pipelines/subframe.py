@@ -38,6 +38,11 @@ from stacks.composite_stack import Stack
 from targets.types import Target
 
 
+# How `place_image` puts a subframe on the preview canvas (`mosaics.placement.
+# astroflow._averaged`): a term of `subframe_channel`'s key.
+PLACEMENT = "averaged in blocks"
+
+
 @node(resources={"diskcache": 0.001})
 def subframe_channel(stack: Stack) -> ImageMetadata:
     """Best light frame's metadata, RE-IDENTIFIED under this op's call hash.
@@ -60,6 +65,9 @@ def subframe_channel(stack: Stack) -> ImageMetadata:
     inner ops run via `._function`: pure lookups (frames sorted by star
     count; sidecar-restored metadata), no nested dispatch."""
     import dataclasses
+    # In the body so that it is in this op's key: every preview placed before
+    # `place_image` averaged a subframe onto the coarse canvas is re-made.
+    assert PLACEMENT == "averaged in blocks"
     path = get_stack_subframe_image._function(stack)
     meta = compute_image_metadata._function(path)
     return dataclasses.replace(meta, content_hash="")

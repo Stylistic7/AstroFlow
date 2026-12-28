@@ -155,3 +155,56 @@ def test_no_two_threads_project_through_one_wcs(monkeypatch):
     assert not shared and id(wcs) not in seen and len(seen) > 1
     again, _, _ = _project_in_tiles(vb, interp, wcs)
     assert np.array_equal(first, again) and first.any()
+
+
+def _coarse_viewbox(vb: Viewbox, factor: int) -> Viewbox:
+    """The same patch of sky on a canvas `factor` times coarser."""
+    return Viewbox(
+        projection=vb.projection, x_min=vb.x_min, y_min=vb.y_min, x_span=vb.x_span, y_span=vb.y_span,
+        resolution=vb.resolution * factor,
+        num_pixels_x=vb.num_pixels_x // factor, num_pixels_y=vb.num_pixels_y // factor)
+
+
+def test_a_canvas_much_coarser_than_its_source_averages_the_source():
+    """A subframe on the preview canvas: each canvas pixel spans many source
+    pixels. Read at one point, it shows one pixel's noise; averaged first, the
+    noise falls by the factor and the level stays."""
+    nx = ny = 800
+    rng = np.random.default_rng(5)
+    image = 1000.0 + rng.normal(0, 40.0, (ny, nx))
+    wcs = _make_tan_wcs(100.0, 0.0, 10.0, nx, ny)
+    vb = _coarse_viewbox(_make_viewbox_for_wcs(wcs, nx, ny), 8)
+    placed, _, _ = _project_in_tiles(vb, _make_interpolator(image), wcs)
+    inside = placed[10:-10, 10:-10]
+    inside = inside[inside != 0]
+    assert inside.size > 5000
+    assert abs(inside.mean() - 1000.0) < 1.0
+    assert inside.std() < 40.0 / 5          # 8 x 8 blocks: about 40 / 8, never the source's 40
+
+
+def test_averaging_keeps_every_feature_where_it_was():
+    """The block average shifts the source's coordinates by half a block; a
+    ramp placed through it reads the same values as the ramp placed at its
+    own scale and then reduced."""
+    nx = ny = 800
+    yy, xx = np.mgrid[0:ny, 0:nx].astype(np.float64)
+    image = 100.0 + 2.0 * xx + 3.0 * yy
+    wcs = _make_tan_wcs(100.0, 0.0, 10.0, nx, ny)
+    fine = _make_viewbox_for_wcs(wcs, nx, ny)
+    full, _, _ = _project_in_tiles(fine, _make_interpolator(image), wcs)
+    coarse, _, _ = _project_in_tiles(_coarse_viewbox(fine, 8), _make_interpolator(image), wcs)
+    # canvas pixel (j, i) of the coarse canvas sits where fine pixel (8j, 8i) does
+    h, w = coarse.shape
+    expected = full[: h * 8 : 8, : w * 8 : 8]
+    both = (coarse[5:-5, 5:-5] != 0) & (expected[5:-5, 5:-5] != 0)
+    assert both.sum() > 5000
+    assert np.abs(coarse[5:-5, 5:-5] - expected[5:-5, 5:-5])[both].max() < 0.5
+
+
+def test_a_canvas_at_the_source_scale_is_not_averaged():
+    wcs, interp, vb, _ = _setup(0)
+    from mosaics.placement.astroflow import _source_pixels_per_canvas_pixel
+    assert int(_source_pixels_per_canvas_pixel(vb, wcs, (0, 1, 0, 1)) + 0.1) == 1
+    plain, _, _ = _project_in_tiles(vb, interp, wcs)
+    from mosaics.placement.astroflow import place_tile
+    assert np.array_equal(plain[:_TILE, :_TILE], place_tile(vb, 0, 0, wcs, interp, False)[2][:plain.shape[0], :plain.shape[1]][:_TILE, :_TILE])

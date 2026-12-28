@@ -76,6 +76,7 @@ def place_tile(
     interp: RegularGridInterpolator,
     skip_empty: bool = True,
     footprint_px: Any = None,
+    shrink: int = 1,
 ) -> tuple[int, int, np.ndarray | None]:
     tile_y_min = (
         viewbox.y_min + tile_y * _TILE_SIZE * viewbox.resolution
@@ -127,8 +128,40 @@ def place_tile(
     ras, decs = np.degrees(ras), np.degrees(decs)
 
     source_xs, source_ys = wcs.all_world2pix(ras, decs, 0, quiet=True)
+    if shrink > 1:   # `interp` holds the source averaged in blocks (`_averaged`)
+        source_xs = (source_xs - (shrink - 1) / 2) / shrink
+        source_ys = (source_ys - (shrink - 1) / 2) / shrink
     tile_data = interp((source_ys, source_xs)).astype(np.float32)
     return tile_y, tile_x, tile_data
+
+
+def _source_pixels_per_canvas_pixel(viewbox: Viewbox, wcs: Any, tile_range) -> float:
+    """How many source pixels one canvas pixel spans, along the axis where it
+    spans fewest, measured at the middle of `tile_range`."""
+    ty0, ty1, tx0, tx1 = tile_range
+    y = viewbox.y_min + (ty0 + ty1) / 2 * _TILE_SIZE * viewbox.resolution
+    x = viewbox.x_min + (tx0 + tx1) / 2 * _TILE_SIZE * viewbox.resolution
+    xs = np.array([x, x + viewbox.resolution, x])
+    ys = np.array([y, y, y + viewbox.resolution])
+    ras, decs = viewbox.projection.unproject(xs, ys)
+    sx, sy = wcs.all_world2pix(np.degrees(ras), np.degrees(decs), 0, quiet=True)
+    return float(min(np.hypot(sx[1] - sx[0], sy[1] - sy[0]), np.hypot(sx[2] - sx[0], sy[2] - sy[0])))
+
+
+def _averaged(interp: RegularGridInterpolator, shrink: int) -> RegularGridInterpolator:
+    """`interp`'s image averaged in `shrink` x `shrink` blocks. A canvas much
+    coarser than its source reads one source pixel in `shrink` squared when
+    it interpolates at a point, and shows that pixel's noise: a subframe on
+    the 2048 px preview canvas kept one pixel in several hundred and was all
+    grain (2026-12-27). A block touching a no-data zero is no data."""
+    image = interp.values
+    h, w = (image.shape[0] // shrink) * shrink, (image.shape[1] // shrink) * shrink
+    blocks = image[:h, :w].reshape(h // shrink, shrink, w // shrink, shrink)
+    small = blocks.mean(axis=(1, 3), dtype=np.float32)
+    small[(blocks == 0).any(axis=(1, 3))] = 0
+    return RegularGridInterpolator(
+        (range(h // shrink), range(w // shrink)), small,
+        method="linear", bounds_error=False, fill_value=0)
 
 def _make_interpolator(
     filename: Path,
@@ -201,6 +234,13 @@ def _project_in_tiles(
     buf_w = (tx1 - tx0) * _TILE_SIZE
     projected_image = np.zeros((buf_h, buf_w), dtype=np.float32)
 
+    # A canvas at the source's own scale (every full-resolution mosaic) has
+    # shrink 1 and is projected exactly as before.
+    # (the tenth: a ratio measured as 7.99 is 8, and 0.99 is 1)
+    shrink = int(_source_pixels_per_canvas_pixel(viewbox, wcs, (ty0, ty1, tx0, tx1)) + 0.1)
+    if shrink > 1:
+        interp = _averaged(interp, shrink)
+
     # Prepare the footprint ONCE for the whole tile sweep. `prep` builds an
     # index that makes each `intersects` a hair's-breadth test; doing it per
     # tile would throw that away.
@@ -213,7 +253,7 @@ def _project_in_tiles(
     def project(tile):
         own = copies.get()
         try:
-            return place_tile(viewbox, tile[0], tile[1], own, interp, skip_empty, footprint_px)
+            return place_tile(viewbox, tile[0], tile[1], own, interp, skip_empty, footprint_px, max(shrink, 1))
         finally:
             copies.put(own)
 
