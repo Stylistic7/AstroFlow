@@ -180,6 +180,7 @@ def test_a_node_says_which_panel_frames_or_filter_it_is_for():
         return SimpleNamespace(contents=(), image_type=image_type, filter=filter, exposure=exposure)
     assert _node_description(_node(integrate, frames("light", "H", 300.0))) == "light H 300 s"
     assert _node_description(_node(integrate, frames("dark", "none", 300.0))) == "dark 300 s"
+    assert _node_description(_node(integrate, frames("light", "Ha", 1800.0))) == "light Ha 1800 s"
     assert _node_description(_node(integrate, frames("flat", "O", 0.216666))) == "flat O 0.217 s"
     assert _node_description(_node(integrate, frames("bias", None, 0.0001))) == "bias"
     assert _node_description(_node(calibrate)) is None

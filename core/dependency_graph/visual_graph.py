@@ -461,7 +461,8 @@ def _node_description(node) -> str | None:
             exposure = getattr(stack, "exposure", None)
             parts.append(" ".join(x for x in (
                 str(stack.image_type), _said(getattr(stack, "filter", None)),
-                f"{exposure:.3g} s" if exposure and exposure >= 0.01 else None,   # a bias has none to speak of
+                # Three figures, never an exponent: "0.217 s", "1800 s". A bias has none to speak of.
+                f"{float(f'{exposure:.3g}'):g} s" if exposure and exposure >= 0.01 else None,
             ) if x))
         elif not getattr(getattr(node.task, "_function", node.task), "_tap_filter", None) \
                 and not getattr(node.task, "_tap_filter", None):

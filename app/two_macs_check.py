@@ -12,6 +12,9 @@ core/shared_output/test_two_installs.py.
 With TWO_MACS_TOGETHER set, the two do not take turns: each carts its panel
 at the same moment as the other, and then both cart the mosaic at the same
 moment, so the folder has to settle who makes what.
+
+With TWO_MACS_HANDS set, nothing is driven once each Mac has read its own
+frames: the rest is done by hand, in two browser windows, for a recording.
 """
 import json
 import os
@@ -21,10 +24,12 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-RECIPE = "Two Macs (test)"   # app/two_macs_pipeline.py
+RECIPE = os.environ.get("TWO_MACS_RECIPE", "Two Macs (test)")   # the default is app/two_macs_pipeline.py
+LIMIT = int(os.environ.get("TWO_MACS_LIMIT_S", 3600))   # how long one step of the story may take
 HOME = "/Users/admin/two-macs"            # each Mac's own folders, made by two_macs.sh
 FOLDER = "/Volumes/My Shared Files/sharing"   # the sharing folder, as each Mac sees its copy
 IMAGES = (".fits", ".xisf", ".tiff")
+MERGED = ("merge_images_oss/", "polish_background/")   # the merged mosaic, as a recipe without or with the polish leaves it
 
 
 def call(url, method="GET", body=None, timeout=120):
@@ -59,7 +64,7 @@ class Mac:
     def get(self, path):
         return call(self.url + path)
 
-    def settled(self, what, seconds=3600):
+    def settled(self, what, seconds=LIMIT):
         """The pass a change started has run, and nothing is left of it."""
         def remaining():
             totals = self.get("/api/compute_graph/status").get("_totals")
@@ -104,7 +109,7 @@ class Mac:
                 seen[v["state"]] = seen.get(v["state"], 0) + 1
             return seen and not set(seen) - {"SUCCEEDED", "SKIPPED", "RECLAIMED"}
         self.settled(f"the {kind} {ident[:8]} carted into the folder")
-        end = time.time() + 3600
+        end = time.time() + LIMIT
         while not done():
             if time.time() > end or "FAILED" in seen:
                 sys.exit(f"FAIL: {self.name}'s {kind} {ident[:8]} did not finish: {seen}")
@@ -139,6 +144,9 @@ def main(sha, ana_url, ben_url, ana_share, ben_share):
             sys.exit(f"FAIL: {mac.name} alone should have one panel and no mosaic: "
                      f"{mac.target}, {list(mac.get('/api/mosaics'))}")
 
+    if os.environ.get("TWO_MACS_HANDS"):
+        return by_hand(ana, ben)
+
     # Ana makes the folder with its recipe and carts her panel into it.
     call(ana.url + "/api/sharing", "POST", {"path": FOLDER, "email": ana.email, "pipeline": RECIPE})
     ana.settled("the sharing folder made")
@@ -172,7 +180,7 @@ def main(sha, ana_url, ben_url, ana_share, ben_share):
     bens_work = set(ben.images()) - before
     ana.others = {p.stem for p in (ben.share / "_shared" / "masters").glob("*.json")} - ben.others
     of_the_mosaic = bens_work - set(ben.listed())
-    if not any(rel.startswith("merge_images_oss/") for rel in of_the_mosaic):
+    if not any(rel.startswith(MERGED) for rel in of_the_mosaic):
         sys.exit(f"FAIL: Ben's mosaic is not in the folder: {sorted(bens_work)}")
     print(f"ok  Ben built the mosaic {mosaic[:8]}: {len(of_the_mosaic)} images of it in the folder")
 
@@ -195,6 +203,23 @@ def main(sha, ana_url, ben_url, ana_share, ben_share):
         sys.exit(f"FAIL: Ana made what Ben had already made: {sorted(added)}")
     print("ok  Ana added nothing to the folder: there was nothing left to make")
     print(json.dumps({"mosaic": mosaic, "of_the_mosaic": sorted(of_the_mosaic)}))
+
+
+def by_hand(ana, ben):
+    """The starting line of a recording: each Mac has read its own frames
+    and knows of no sharing folder."""
+    print(f"""
+Both Macs have read their frames. From here it is yours:
+
+  Ana's AstroFlow   {ana.url}      her copy of the folder   {ana.share}
+  Ben's AstroFlow   {ben.url}      his copy of the folder   {ben.share}
+
+On each Mac the sharing folder is  {FOLDER}  (Folders page, "Folder to join,
+or a new one to make"), and the recipe both carry is "{RECIPE}".
+A Mac reads the folder again whenever a pass starts: carting does that, and
+so does adding the folder a second time (Accept and join).
+""")
+    input("Press Return here to take both Macs down. ")
 
 
 def both_copies_alike(ana, ben):
@@ -245,7 +270,7 @@ def together(ana, ben):
         sys.exit(f"FAIL: steps were still left to the other Mac after four more looks: {ended}")
     wait("the two copies of the folder alike", lambda: both_copies_alike(ana, ben), 900)
     of_the_mosaic = (set(ana.images()) | set(ben.images())) - before
-    if not any(rel.startswith("merge_images_oss/") for rel in of_the_mosaic):
+    if not any(rel.startswith(MERGED) for rel in of_the_mosaic):
         sys.exit(f"FAIL: the mosaic is not in the folder: {sorted(of_the_mosaic)}")
     print(f"ok  both finished the mosaic {mosaic[:8]}: {len(of_the_mosaic)} images of it in the folder")
     print(json.dumps({"mosaic": mosaic, "of_the_mosaic": sorted(of_the_mosaic), "together": True}))
