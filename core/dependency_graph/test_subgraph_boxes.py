@@ -168,3 +168,24 @@ def test_the_body_travels_with_the_pipelines_graph(out):
     graph = cloudpickle.loads(cloudpickle.dumps(_pipeline(build_nested, 16, "a")))
     box = _box(to_workflow_graph(GraphRuntime(graph)), "build_nested")
     assert box["subgraph"] == "planned" and _names(box) == ["_sc_outer", "build_scope"]
+
+
+def test_a_box_whose_steps_all_say_the_same_thing_says_it_too(out):
+    from types import SimpleNamespace
+    from dependency_graph.classes import Node
+
+    def calibrate(stack): ...
+    def declare(stack): ...
+    def solve(image): ...
+    boxes = {}
+    for name in ("H", "O"):
+        frames = SimpleNamespace(contents=(), image_type="light", filter=name, exposure=300.0,
+                                 stable_hash=name, content_hash=name)
+        steps = [Node(SimpleNamespace(_function=fn), frames) for fn in (calibrate, declare)]
+        steps.append(Node(SimpleNamespace(_function=solve), name=name))     # says nothing
+        for step in steps:
+            step._group_path = (("post_processed_master", name),)
+        boxes.update({steps[0]: [], steps[1]: [steps[0]], steps[2]: [steps[0]]})
+    state = to_workflow_graph(GraphRuntime(Graph(boxes)))["state"]
+    assert sorted(m["description"] for m in state.values() if m["displayName"] == "post_processed_master") == [
+        "light H 300 s", "light O 300 s"]

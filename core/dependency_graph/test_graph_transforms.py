@@ -240,3 +240,13 @@ def test_sanitize_for_display_runs_both_transforms():
     ]
     assert out[c_a] == [p_copies[0]]
     assert out[c_b] == [p_copies[1]]
+
+
+def test_the_handle_for_one_terminal_of_a_subgraph_is_not_drawn():
+    """`separation_scope → _terminal_of → merge_scope` is drawn as
+    `separation_scope → merge_scope`."""
+    unit = _vn(_node("separation_scope", "1"))
+    handle = _vn(_node("_terminal_of", "0"))
+    merge = _vn(_node("merge_scope", "1"))
+    out = remove_transparent_nodes({unit: [], handle: [unit], merge: [handle]})
+    assert handle not in out and out[merge] == [unit]

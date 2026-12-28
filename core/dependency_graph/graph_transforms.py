@@ -15,13 +15,15 @@ from dependency_graph.visual_graph import VisualGraph, VisualNode
 
 
 # Op names hidden in the sanitized view. These are system-glue
-# nodes the user didn't write — trace hooks (`compute_image_metadata`)
-# and sub-runtime sentinels (`run_pipeline_done`).
+# nodes the user didn't write — trace hooks (`compute_image_metadata`),
+# sub-runtime sentinels (`run_pipeline_done`) and the handle for one
+# terminal of a subgraph that ends in several (`tracing.terminal_of`).
 # `remove_transparent_nodes` stitches each transparent node's
 # upstreams directly to its downstreams.
 TRANSPARENT_OP_NAMES = frozenset({
     "compute_image_metadata",
     "run_pipeline_done",
+    "_terminal_of",
 })
 
 

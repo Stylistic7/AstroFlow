@@ -164,3 +164,18 @@ def test_a_shared_input_built_from_other_stacks_is_shown_but_not_followed():
     targets = _membership(vg, "targets")
     assert targets[vn[gain1]] == {"t1"} and targets[vn[flat]] == {"t1"}
     assert targets[vn[sol2]] == set() and targets[vn[int2]] == set(), "other stacks' work is no panel's"
+
+
+def test_a_node_says_which_panel_frames_or_filter_it_is_for():
+    from dependency_graph.visual_graph import _node_description
+
+    def frames(image_type, filter, exposure):
+        return SimpleNamespace(contents=(), image_type=image_type, filter=filter, exposure=exposure)
+    assert _node_description(_node(integrate, frames("light", "H", 300.0))) == "light H 300 s"
+    assert _node_description(_node(integrate, frames("dark", None, 300.0))) == "dark 300 s"
+    assert _node_description(_node(integrate, frames("flat", "O", 2.5))) == "flat O 2.5 s"
+    assert _node_description(_node(integrate, frames("bias", None, 0.0001))) == "bias"
+    m = _Mosaic("m", ("t1", "t2"))
+    assert _node_description(_node(merge_mosaic, m, "S")) == "S"
+    assert _node_description(_node(place, m, _Target("t2", ()), "H")) == "Panel 2 · H"
+    assert _node_description(_node(calibrate)) is None

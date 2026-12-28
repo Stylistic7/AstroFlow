@@ -430,22 +430,37 @@ def _resolved_filename(rt, node: Node, output_dir) -> str | None:
 
 
 def _node_description(node) -> str | None:
-    """Friendly subtitle for a graph node: the **panel number** — the one
-    identifier the user recognizes (it labels the mosaic-viewer polygons and is
-    the "Panel N" prefix of the Telescopius/text export, via
-    `Mosaic.panel_numbers`). Only per-panel ops carry a `Target`; everything else
-    gets no subtitle (blank beats the opaque node id). Best-effort, never raises;
-    duck-typed so it stays a local read of `node.args`, not a type dependency."""
+    """A graph node's subtitle: what tells it apart from the other nodes of
+    its op. For a per-panel op the **panel number**, the identifier the user
+    recognizes (it labels the mosaic-viewer polygons and is the "Panel N"
+    prefix of the Telescopius/text export, via `Mosaic.panel_numbers`). Then
+    the frames a stack's op works on ("light H 300 s", "dark 300 s"), or else
+    the filter the node carries. Blank beats the opaque node id. Best-effort,
+    never raises; duck-typed so it stays a local read of `node.args`, not a
+    type dependency."""
     try:
         args = getattr(node, "args", ()) or ()
+        parts = []
         mosaic = next(
             (a for a in args if callable(getattr(a, "panel_numbers", None))), None
         )
-        if mosaic is None:
-            return None
-        panels = mosaic.panel_numbers()
-        target = next((a for a in args if getattr(a, "id", None) in panels), None)
-        return f"Panel {panels[target.id]}" if target is not None else None
+        if mosaic is not None:
+            panels = mosaic.panel_numbers()
+            target = next((a for a in args if getattr(a, "id", None) in panels), None)
+            if target is not None:
+                parts.append(f"Panel {panels[target.id]}")
+        stack = next((a for a in args if hasattr(a, "contents") and getattr(a, "image_type", None)), None)
+        if stack is not None:
+            exposure = getattr(stack, "exposure", None)
+            parts.append(" ".join(str(x) for x in (
+                stack.image_type, getattr(stack, "filter", None),
+                f"{exposure:g} s" if exposure and exposure >= 0.01 else None,   # a bias has none to speak of
+            ) if x))
+        else:
+            filter = _filter_of(node)
+            if filter:
+                parts.append(filter)
+        return " · ".join(parts) or None
     except Exception:
         return None
 
@@ -556,6 +571,11 @@ def gather_state_from_visual(
             "hasControlNode": True,
             "groupMeta": group_meta,
         }
+        # A box whose steps all say the same thing says it too: one stack's
+        # master among six is then told apart without opening it.
+        said = {m["description"] for m in group_meta.values() if m.get("description")}
+        if len(said) == 1:
+            meta[gid]["description"] = said.pop()
     return meta
 
 
