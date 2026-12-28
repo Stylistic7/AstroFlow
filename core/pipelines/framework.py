@@ -224,7 +224,7 @@ def measured_viewbox(channels, single_panel: bool):
 
 
 def merged_channels(mosaic, targets_by_id, channels, config, viewbox, polish: bool = False,
-                    bxt: bool = True, merge=None, order: tuple = ()) -> tuple:
+                    bxt: bool = True, merge=None, order: tuple = (), separate: bool = True) -> tuple:
     """Per-filter LAYER mosaics: `({filter: starless}, {filter: stars})`.
 
     The native per-panel chain runs first, per (target, filter):
@@ -237,7 +237,11 @@ def merged_channels(mosaic, targets_by_id, channels, config, viewbox, polish: bo
     so changing it re-keys every channel. `viewbox` is the SHARED
     measured-geometry handle from `measured_viewbox`: one canvas across
     every filter and layer, so the colour tail combines them pixel by
-    pixel. It resolves at runtime inside the scopes."""
+    pixel. It resolves at runtime inside the scopes.
+
+    `separate=False` skips the native chain: each channel is placed and
+    merged as it is, stars included, in the starless layer's place, and no
+    stars layer is made."""
     merge = merge or FEATHER
     order = tuple(order) or tuple(tid for strip in mosaic.strips for tid in strip)
     starless_out, stars_out = {}, {}
@@ -247,19 +251,21 @@ def merged_channels(mosaic, targets_by_id, channels, config, viewbox, polish: bo
             if (tid, filter) not in channels:
                 continue
             channel = channels[(tid, filter)]
-            starless, stars = native_star_separation(targets_by_id[tid], filter, config, channel,
-                                                     bxt=bxt and merge.bxt)
+            starless, stars = (native_star_separation(targets_by_id[tid], filter, config, channel,
+                                                      bxt=bxt and merge.bxt)
+                               if separate else (channel, None))
             entries.append((targets_by_id[tid], channel, starless, stars))
         if not entries:
             continue
         starless_out[filter] = merge.starless(mosaic, filter, viewbox, config, entries, polish)
-        stars_out[filter] = merge.stars(mosaic, filter, viewbox, config, entries)
+        if separate:
+            stars_out[filter] = merge.stars(mosaic, filter, viewbox, config, entries)
     return starless_out, stars_out
 
 
 def register(name: str, post_processed_master, channel: ChannelRecipe | None = None,
              panel_graxpert: bool = True, polish: bool = True, merge=None,
-             admits_foreign: bool = False) -> tuple:
+             admits_foreign: bool = False, rc_astro: bool = True) -> tuple:
     """Offer a pipeline under `name` for stacks, targets, mosaics and the
     All-Sky Image, built from its per-stack recipe `post_processed_master(
     stack, config)` and, optionally, its `channel` recipe (see
@@ -276,7 +282,11 @@ def register(name: str, post_processed_master, channel: ChannelRecipe | None = N
     on any master: each panel's gradients are left to the flats, the
     pedestal and the overlap level solve; the polish of the merged mosaic
     still runs. `polish=False` leaves the merged mosaic's background as the
-    level solve made it (the PixInsight pipeline predates the polish)."""
+    level solve made it (the PixInsight pipeline predates the polish).
+
+    `rc_astro=False` is a pipeline that needs none of the RC Astro tools: no
+    deconvolution, no star separation, no denoising. The panels are merged
+    with their stars in them and the colour images are made from that."""
     post_processed_master = workflow_group(post_processed_master)
     geometry = channel.geometry if channel is not None else None
     # The pipeline is the FILE that calls register: that is where the
@@ -320,15 +330,15 @@ def register(name: str, post_processed_master, channel: ChannelRecipe | None = N
             return {}
         viewbox = _viewbox([target], channels, config, single_panel=True)
         starless, stars = merged_channels(target, {target.id: target}, channels,
-                                          config, viewbox)
+                                          config, viewbox, separate=rc_astro)
         # Per-panel pre-merge identity — this is what keeps one pipeline's colour
         # tail distinct from another's on the same target (see panels.py).
         panel_sources = {
             f: panel_source_manifest({target.id: target}, f, config, channels)
             for f in starless
-        }
+        } if rc_astro else None
         color = color_post_process(target, starless, stars, config, viewbox,
-                                   panel_sources)
+                                   panel_sources, denoise=rc_astro)
         return {**starless, **{f"{f} Stars": h for f, h in stars.items()}, **color}
 
     @pipeline(name, processes=Mosaic, home=home)
@@ -350,13 +360,14 @@ def register(name: str, post_processed_master, channel: ChannelRecipe | None = N
             channels.update(_foreign_channels(mosaic, target, config, post_processed_master, channel))
         starless, stars = merged_channels(mosaic, targets_by_id, channels, config, viewbox,
                                           polish=polish and len(targets_by_id) > 1, merge=merge,
-                                          order=(*(t.id for t in panels), *(t.id for t in extra)))
+                                          order=(*(t.id for t in panels), *(t.id for t in extra)),
+                                          separate=rc_astro)
         panel_sources = {
             f: panel_source_manifest(targets_by_id, f, config, channels, bxt=(merge or FEATHER).bxt)
             for f in starless
-        }
+        } if rc_astro else None
         color = color_post_process(mosaic, starless, stars, config, viewbox,
-                                   panel_sources)
+                                   panel_sources, denoise=rc_astro)
         return {**starless, **{f"{f} Stars": h for f, h in stars.items()}, **color}
 
     @pipeline(name, processes=Sky, home=home)

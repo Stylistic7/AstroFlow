@@ -726,3 +726,36 @@ def test_siril_canvas_never_waits_on_calibration(test_context):
     ops = _ancestor_ops(g, viewboxes[0])
     assert "integrate_with_siril" in ops and "plate_solve_image" in ops, ops
     assert not ops & {"post_stack_calibrate", "calibrate_channel", "hdr_merge_masters"}, ops
+
+
+@pytest.mark.timeout(900)
+def test_quick_look_reaches_no_rc_astro_tool(test_context):
+    """The Quick Look pipeline is the Siril pipeline without deconvolution,
+    star separation and denoising: its mosaic is stacked, merged and made
+    into colour images with no step that needs the RC Astro tools, inside a
+    subgraph or out of it."""
+    mosaic = _identify(test_context)
+    config = _make_config()
+
+    import pipelines.quick_look as quick
+    import pipelines.hybrid_siril_graxpert_oss_mosaic as siril
+
+    def ops_of(graph) -> set:
+        found, todo = set(), [n for n in {*graph, *(d for ds in graph.values() for d in ds)} if isinstance(n, Node)]
+        while todo:
+            n = todo.pop()
+            found.add(getattr(n, "_op_name", None) or getattr(getattr(n.task, "_function", n.task), "__name__", ""))
+            inner = getattr(n.task, "graph", None) or {}
+            todo += [m for m in {*inner, *(d for ds in inner.values() for d in ds)} if isinstance(m, Node)]
+        return found
+
+    paid = {"bxt_channel", "sxt_channel", "stars_channel", "nxt", "separation_scope", "merge_stars_scope",
+            "blend_linear_sho", "stack_sho_channels", "linear_rgb_stars", "linear_lum_stars"}
+    full = ops_of(trace(siril.for_mosaic._function, mosaic, config))
+    assert full & paid, f"the full pipeline should reach them: {sorted(full)}"
+
+    g = trace(quick.for_mosaic._function, mosaic, config)
+    ops = ops_of(g)
+    assert not ops & paid, sorted(ops & paid)
+    assert "integrate_with_siril" in ops and ops & {"polish_background", "merge_images_oss"}, sorted(ops)
+    assert ops & {"plain_linear_sho", "linear_rgb_starless", "linear_narrowband_starless"}, sorted(ops)

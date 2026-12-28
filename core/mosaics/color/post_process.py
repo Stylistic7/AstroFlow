@@ -400,6 +400,22 @@ def stack_sho_channels(
     return Produced(out)
 
 
+@node(display=LINEAR_SHO_DISPLAY, filter="RGB", final=True, auto_memory=True)  # pure bandjoin
+def plain_linear_sho(
+    mosaic: Mosaic, sii: ImageMetadata, ha: ImageMetadata, oiii: ImageMetadata, *, out: TiffFilePath,
+) -> Produced:
+    """Scene format: the three merged narrowband channels as they are, stars
+    and noise included, in S,H,O order. What a pipeline without the RC Astro
+    tools serves as "Linear SHO" in place of the denoised starless one."""
+    meta = {"PIPELINE": "AstroFlow-OSS", "COLORSPC": "linear-sho"}
+    monos = [_open_mono_vips(m) for m in (sii, ha, oiii)]
+    stacked = monos[0].bandjoin([monos[1], monos[2]]).copy()
+    stacked.set_type(pyvips.GValue.gstr_type, "image-description", json.dumps(meta))
+    _atomic_tiffsave(stacked, Path(out), tile=tile_size_for(stacked.width, stacked.height),
+                     compression=FAST_COMPRESSION)
+    return Produced(out)
+
+
 # Where NXT should see the sky, in sigmas of sky noise above zero. rc-astro's
 # internal stretch (undocumented) is anchored near zero, so how far above zero
 # the sky sits decides what NXT does. Measured 2026-11-17 on a deep mosaic tile
@@ -627,7 +643,7 @@ def panel_source_manifest(targets_by_id: dict, filter: str, config,
 @workflow_group
 def color_post_process(mosaic: Mosaic, starless: dict, stars: dict, config,
                        viewbox=None,
-                       panel_sources: dict | None = None) -> dict:
+                       panel_sources: dict | None = None, denoise: bool = True) -> dict:
     """Turn the per-filter LAYER mosaics into the LINEAR SCENE FORMATS —
     the orthogonal ≤3-band basis every colour look is assembled from,
     LIVE, in the viewer's WGSL finishes (finishes/stock.py +
@@ -652,6 +668,11 @@ def color_post_process(mosaic: Mosaic, starless: dict, stars: dict, config,
     pipelines' `_merged_channels`. `viewbox` gives the trace-time canvas
     dims for the tiled NXT round (`linear_sho`); defaults to the Master
     viewbox for callers (e.g. tests) that don't tile at another quality.
+
+    A pipeline without the RC Astro tools passes its merged channels, stars
+    included, as `starless`, no `stars`, and `denoise=False`: the same
+    formats come out under the same names, so every finish shows them, with
+    nothing for its stars slider to add.
     """
     if viewbox is None:
         viewbox = mosaic.viewbox("Master")
@@ -664,7 +685,9 @@ def color_post_process(mosaic: Mosaic, starless: dict, stars: dict, config,
                        for f, p in (panel_sources or {}).items()}
 
     out: dict[str, object] = {}
-    if _NARROWBAND <= set(sl):
+    if _NARROWBAND <= set(sl) and not denoise:
+        out["Linear SHO"] = plain_linear_sho(mosaic, sl["S"], sl["H"], sl["O"])
+    elif _NARROWBAND <= set(sl):
         # The linear S/H/O viewer source: starless layers stacked +
         # NXT-denoised per panel, finished live in the WebGPU shader
         # (Hubble/Foraxx and friends). base_panel_mosaic wraps each merged
@@ -691,11 +714,13 @@ def color_post_process(mosaic: Mosaic, starless: dict, stars: dict, config,
     if _BROADBAND <= set(sl):
         out["Linear RGB Starless"] = linear_rgb_starless(
             mosaic, sl["R"], sl["G"], sl["B"])
-        out["Linear RGB Stars"] = linear_rgb_stars(
-            mosaic, st["R"], st["G"], st["B"])
+        if _BROADBAND <= set(st):
+            out["Linear RGB Stars"] = linear_rgb_stars(
+                mosaic, st["R"], st["G"], st["B"])
         if "L" in sl:
             # Luminance serves as the LRGB lightness; skipped entirely
             # unless full R/G/B exists to give it chrominance.
             out["Linear L Starless"] = linear_lum(mosaic, sl["L"])
-            out["Linear L Stars"] = linear_lum_stars(mosaic, st["L"])
+            if "L" in st:
+                out["Linear L Stars"] = linear_lum_stars(mosaic, st["L"])
     return out
