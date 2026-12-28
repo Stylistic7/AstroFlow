@@ -44,17 +44,26 @@ def main(base, sha):
          lambda: get(f"{base}/api/cluster-version")["cluster_version"] == sha, 900)
     print(f"ok  running {sha[:8]}")
 
-    def checked():   # a node that did not answer in time is asked again: a new install's first check is slow
-        nodes = get(f"{base}/api/tools/check", "POST", 600).get("nodes")
-        return nodes if nodes and all("tools" in node for node in nodes) else None
+    # A new install's first checks are slow (the Windows VM's virus scanner reads
+    # every fresh file): a node that did not answer in time, or a carried tool
+    # whose trial ran out of time, is asked again, and the last answer is what fails.
+    failed = []
 
-    tools = wait("the tools check", checked, 900)
+    def checked():
+        nodes = get(f"{base}/api/tools/check", "POST", 600).get("nodes")
+        failed[:] = [f"{node['node']['host']}: {node['error']}" for node in nodes if "tools" not in node]
+        failed.extend(f"{name} on {node['node']['host']}: {node['tools'][name]['detail']}"
+                      for node in nodes if "tools" in node for name in BUNDLED if not node["tools"][name]["ok"])
+        return None if failed or not nodes else nodes
+
+    end = time.time() + 900
+    while not (tools := checked()):
+        if time.time() > end:
+            sys.exit("FAIL: the tools check, after 15 min: " + "; ".join(failed))
+        time.sleep(10)
     for node in tools:
         for name in BUNDLED:
-            t = node["tools"][name]
-            if not t["ok"]:
-                sys.exit(f"FAIL: {name} on {node['host']}: {t['detail']}")
-            print(f"ok  {name}: {t['detail']}")
+            print(f"ok  {name}: {node['tools'][name]['detail']}")
 
     cart = get(f"{base}/api/shopping_cart")
     if not cart:
