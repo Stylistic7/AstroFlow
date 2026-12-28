@@ -38,7 +38,7 @@ from typing import Callable, NamedTuple
 from allsky.recipe import sky_filter
 from allsky.sky import Sky
 from astroflow.pipeline import pipeline
-from dependency_graph.tracing import subgraph, workflow_group
+from dependency_graph.tracing import subgraph
 from metadata.master_analysis import analyze_master
 from metadata.solve_nodes import inherit_plate_solution, plate_solve_image, solved_channel
 from mosaics.color.post_process import color_post_process, native_star_separation, panel_source_manifest
@@ -119,7 +119,7 @@ def oss_channel(raw_master, post_processed_master):
     A shared (foreign) stack has no raw master here, so a channel holding one
     combines the post-processed masters instead and skips that second
     calibration, each input being calibrated already."""
-    post_processed_master = workflow_group(post_processed_master)
+    post_processed_master = subgraph(post_processed_master, unit=False)
 
     def channel(target, filter, stacks, config):
         if len(stacks) == 1:
@@ -146,7 +146,7 @@ def oss_channel(raw_master, post_processed_master):
 
 # ── the shared steps after the per-stack master ──────────────────────────
 
-@workflow_group
+@subgraph(unit=False)
 def channels_for_target(target, config, post_processed_master, channel=None):
     """Per-filter channel masters for one target. `post_processed_master` is
     the pipeline's per-stack recipe; a pipeline with its own `channel` recipe
@@ -287,7 +287,7 @@ def register(name: str, post_processed_master, channel: ChannelRecipe | None = N
     `rc_astro=False` is a pipeline that needs none of the RC Astro tools: no
     deconvolution, no star separation, no denoising. The panels are merged
     with their stars in them and the colour images are made from that."""
-    post_processed_master = workflow_group(post_processed_master)
+    post_processed_master = subgraph(post_processed_master, unit=False)
     geometry = channel.geometry if channel is not None else None
     # The pipeline is the FILE that calls register: that is where the
     # Pipelines page points and whose docstring describes it.

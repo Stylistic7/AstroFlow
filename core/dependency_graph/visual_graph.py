@@ -7,7 +7,7 @@ wraps a canonical `Node` plus enough disambiguation to allow MORE
 than one VisualNode per canonical Node. That's how render-time
 transforms (see `graph_transforms.py`) can express things like
 "duplicate this shared cal-master Node into each consumer's
-`@workflow_group` scope" without touching execution semantics.
+box" without touching execution semantics.
 
 Build a VisualGraph from a `Graph` via `to_visual_graph`. Serialize
 a VisualGraph to the `{skeleton, state}` dict the frontend reads
@@ -15,6 +15,7 @@ via `build_skeleton_from_visual` and `gather_state_from_visual`.
 """
 from __future__ import annotations
 
+import functools
 import os
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -39,9 +40,9 @@ class VisualNode:
 
     - `canonical`: the underlying execution-time Node. Used for
       `/api/node_status/<id>` lookup (one Node = one status entry).
-    - `scope`: the `@workflow_group` lexical scope this rendering
-      lives in, expressed as a tuple of `(group_name, group_id)`
-      segments. Empty tuple = top-level (no group).
+    - `scope`: the boxes this rendering lives in
+      (`tracing.subgraph(unit=False)`), expressed as a tuple of
+      `(group_name, group_id)` segments. Empty tuple = top-level.
     - `copy_tag`: extra disambiguator for two visual copies in the
       same scope (rare; reserved for future transforms).
     """
@@ -95,8 +96,8 @@ def _synthetic_group_id(segment: tuple) -> str:
 
 def _group_path_of(node: Node) -> tuple:
     """The lexical scope a canonical Node was traced into.
-    `tracing.record()` sets `_group_path` to the active
-    `@workflow_group` stack; Nodes that bypass `record()` (e.g.
+    `tracing.record()` sets `_group_path` to the boxes open at
+    that moment; Nodes that bypass `record()` (e.g.
     the `run_pipeline_done` sentinel) default to `()`."""
     return getattr(node, "_group_path", ())
 
@@ -125,6 +126,64 @@ def to_visual_graph(graph: Graph) -> VisualGraph:
     for vn in nodes.values():
         out.setdefault(vn, [])
     return out
+
+
+class Planned:
+    """A unit subgraph drawn from its traced body (`tracing.subgraph`): what
+    its box opens onto while the unit has no runtime of its own, because it
+    has not been launched yet or was skipped whole. It stands in for the
+    runtime the serializers read. Nothing in it has a result: whether a step
+    is done is read from the disk when the graph is served
+    (`compute_graphs._overlay_durable_state`)."""
+    subgraphs_by_parent: dict = {}
+    results: dict = {}
+    filenames: dict = {}
+
+    def __init__(self, body: Graph) -> None:
+        # A dependency outside the body is a step of the graph around it,
+        # drawn there.
+        self.graph = {node: [d for d in deps if d in body] for node, deps in body.items()}
+        self.expected_paths = _planned_paths(body)
+
+    @functools.cached_property
+    def drawn(self) -> tuple[list, dict]:
+        """`(skeleton, state)`. Nothing in it changes while the unit has no
+        runtime, so it is drawn once: a graph is drawn again at every change
+        of state around it, and each path costs a round trip to the context."""
+        vg = to_visual_graph(self.graph)
+        return build_skeleton_from_visual(vg, self), gather_state_from_visual(vg, self)
+
+
+def _planned_paths(body: Graph) -> dict[Node, str]:
+    """Where each step of a traced body will put its image, from its handles
+    (`tracing.image_of`); a terminal that is itself a unit carries its own."""
+    from dependency_graph.classes import reconstruct_call_args
+    paths: dict[Node, str] = {}
+    for node, deps in body.items():
+        filename_fn = getattr(node.task, "filename_fn", None)
+        if filename_fn is None:
+            if getattr(node, "_presents_path", None):
+                paths[node] = node._presents_path
+            continue
+        positions = getattr(node, "_dep_positions", None)
+        deps = list(deps) if positions is None else list(deps)[: len(positions)]
+        try:
+            paths[node] = str(filename_fn(*reconstruct_call_args(list(node.args), deps, positions)))
+        except Exception:
+            pass    # drawn without a path: its state then follows the unit's
+    return paths
+
+
+def inside(node: Node, subgraphs_by_parent: dict) -> Any:
+    """What the box of `node` opens onto: the runtime of a launched subgraph,
+    else a unit's traced body (`Planned`). None for a step that is no
+    subgraph. Every unit has one or the other, so every unit is a box."""
+    rt = subgraphs_by_parent.get(node)
+    if rt is None and getattr(node, "_body", None) is not None:
+        rt = node.__dict__.get("_planned")      # kept on the node, see `Planned.drawn`
+        if rt is None:
+            rt = node._planned = Planned(node._body)
+    return rt
 
 
 # ---------------------------------------------------------------------------
@@ -428,15 +487,24 @@ def gather_state_from_visual(
         desc = _node_description(node)
         if desc:
             entry["description"] = desc
-        if node in subgraphs_by_parent:
-            sub_rt = subgraphs_by_parent[node]
-            sub_vg = to_visual_graph(sub_rt.graph)
+        call_hash = getattr(node, "_call_hash", None)
+        if call_hash:   # where the record of its run is kept (`logging.run_key`)
+            entry["options"]["run"] = f"{node.task._function.__name__}/{call_hash}"
+        sub_rt = inside(node, subgraphs_by_parent)
+        if sub_rt is not None:
             entry["hasControlNode"] = True
-            entry["groupMeta"] = gather_state_from_visual(
-                sub_vg, sub_rt, sub_rt.subgraphs_by_parent,
-            )
-            if _subgraph_has_exception(sub_rt, subgraphs_by_parent):
-                entry["state"] = "FAILED"
+            # `subgraph` is for the serve layer only: it shows a subgraph's
+            # inside whole, and works a planned one's states out from the disk.
+            if isinstance(sub_rt, Planned):
+                entry["subgraph"] = "planned"
+                entry["groupMeta"] = sub_rt.drawn[1]
+            else:
+                entry["subgraph"] = "launched"
+                entry["groupMeta"] = gather_state_from_visual(
+                    to_visual_graph(sub_rt.graph), sub_rt, sub_rt.subgraphs_by_parent,
+                )
+                if _subgraph_has_exception(sub_rt, subgraphs_by_parent):
+                    entry["state"] = "FAILED"
         meta[vn.visual_id] = entry
 
     # Synthetic group entries: for every distinct prefix of every
@@ -510,8 +578,8 @@ def build_skeleton_from_visual(
 
     Each lexical scope prefix becomes a synthetic `type: "group"`
     entry; VisualNodes at the exact scope appear as `type:
-    "execution"` (or `type: "group"` if their canonical Node has
-    a runtime sub-graph)."""
+    "execution"`, or `type: "group"` if their canonical Node is a
+    subgraph (`inside`)."""
     if subgraphs_by_parent is None:
         subgraphs_by_parent = {}
     return _build_subskeleton_visual(vg, rt, subgraphs_by_parent, group_prefix=())
@@ -582,14 +650,13 @@ def _build_subskeleton_visual(
         kind, payload = entry_kind[entry_id]
         if kind == "node":
             vn: VisualNode = payload
-            if vn.canonical in subgraphs_by_parent:
-                sub_rt = subgraphs_by_parent[vn.canonical]
-                sub_vg = to_visual_graph(sub_rt.graph)
+            sub_rt = inside(vn.canonical, subgraphs_by_parent)
+            if sub_rt is not None:
                 result = {
                     "id": entry_id,
                     "type": "group",
-                    "definition": build_skeleton_from_visual(
-                        sub_vg, sub_rt, sub_rt.subgraphs_by_parent,
+                    "definition": sub_rt.drawn[0] if isinstance(sub_rt, Planned) else build_skeleton_from_visual(
+                        to_visual_graph(sub_rt.graph), sub_rt, sub_rt.subgraphs_by_parent,
                     ),
                 }
             else:

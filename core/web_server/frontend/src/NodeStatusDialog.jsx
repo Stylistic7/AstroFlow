@@ -128,18 +128,28 @@ const copyToClipboard = async (text) => {
   }
 };
 
+const duration = (seconds) => {
+  if (seconds < 1) return `${Math.round(seconds * 1000)} ms`;
+  if (seconds < 90) return `${seconds.toFixed(1)} s`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
+  return `${(seconds / 3600).toFixed(1)} h`;
+};
+
 /**
- * Expected backend payload:
+ * Backend payload (null when nothing is recorded):
  * {
- *   result_type: string | null,
- *   logs: any[],
- *   exception: string | null,
- *   stack_trace: string | null,
- *   path?: string | null,                 // if present -> show "Open result"
- *   open_image_url?: string | null,       // optional legacy hook
+ *   result_type?: string,                 // how the last pass that reached the step ended
+ *   exception?: string,
+ *   stack_trace?: string,
+ *   path?: string,                        // if present -> show "Open result"
+ *   at?: number,                          // the run that made its result: when it started (epoch s),
+ *   elapsed_s?: number,                   //   how long it took,
+ *   host?: string,                        //   on which machine,
+ *   logs?: any[],                         //   and what it logged
  * }
+ * `run` is the step's `options.run` in the graph: where that record is kept.
  */
-export function NodeStatusDialog({ open, onClose, nodeId, nodeLabel }) {
+export function NodeStatusDialog({ open, onClose, nodeId, nodeLabel, run }) {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState(null);
   const [details, setDetails] = useState(null);
@@ -160,7 +170,8 @@ export function NodeStatusDialog({ open, onClose, nodeId, nodeLabel }) {
 
     (async () => {
       try {
-        const res = await fetch(`/api/node_status/${encodeURIComponent(nodeId)}`);
+        const res = await fetch(`/api/node_status/${encodeURIComponent(nodeId)}`
+          + (run ? `?run=${encodeURIComponent(run)}` : ""));
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         if (!cancelled) setDetails(data);
@@ -174,7 +185,7 @@ export function NodeStatusDialog({ open, onClose, nodeId, nodeLabel }) {
     return () => {
       cancelled = true;
     };
-  }, [open, nodeId]);
+  }, [open, nodeId, run]);
 
   const resultType = details?.result_type ?? null;
 
@@ -198,9 +209,18 @@ export function NodeStatusDialog({ open, onClose, nodeId, nodeLabel }) {
 
   const state = useMemo(() => {
     if (!details) return null;
-    if (hasException || resultType) return "FAILED";
-    return "SUCCEEDED";
+    if (hasException) return "FAILED";
+    if (resultType === "SkippedType") return "SKIPPED";
+    return resultType && resultType !== "NeverRunType" ? "SUCCEEDED" : null;
   }, [details, hasException, resultType]);
+
+  // The run that made the step's result: this session's, or an earlier one's
+  // when the result was found in the cache.
+  const made = details?.at != null
+    ? `Ran ${new Date(details.at * 1000).toLocaleString()}`
+      + (details.host ? ` on ${details.host}` : "")
+      + (details.elapsed_s != null ? `, ${duration(details.elapsed_s)}` : "")
+    : null;
 
   const openImageUrl = details?.open_image_url ?? null;
   const hasImage = Boolean(openImageUrl);
@@ -291,7 +311,7 @@ export function NodeStatusDialog({ open, onClose, nodeId, nodeLabel }) {
               <Stack direction="row" spacing={1} alignItems="center">
                 {hasException && <ErrorOutlineIcon fontSize="small" />}
                 <Typography variant="body2" color="text.secondary">
-                  {hasException ? "This node raised an exception." : "No exception reported."}
+                  {hasException ? "This node raised an exception." : (made ?? "No run recorded.")}
                 </Typography>
               </Stack>
 

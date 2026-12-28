@@ -373,7 +373,7 @@ class _Node:
         if is_artifact_producer:
             wrapped = _metadata_wrap(wrapped)
 
-        wrapped = capture_logs(wrapped, cache_key_narrow=cache_key_narrow)
+        wrapped = capture_logs(wrapped, call_hash=canonical_call_hash)
         wrapped = measure_performance(wrapped, ray_opts=ray_opts)
 
         # Isolate PROFILED auto_memory ops in a fresh worker so the absolute

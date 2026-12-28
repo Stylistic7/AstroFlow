@@ -263,3 +263,62 @@ def test_a_hidden_entrys_visible_descendants_take_its_place():
     assert roots == ["gain", "integrate"], roots
     assert [e["id"] for e in out["skeleton"][0]["next"]] == ["integrate"], "the hoisted subtree keeps its own children"
     assert set(out["state"]) == {"gain", "integrate", "solve"}
+
+
+def _planned_unit(tmp_path, terminal_on_disk: bool) -> dict:
+    """A unit no pass launched (`visual_graph.Planned`): a working image
+    feeding a terminal, and a step that writes no image."""
+    terminal = tmp_path / "terminal.fits"
+    if terminal_on_disk:
+        terminal.write_text("x")
+    steps = {
+        "work@root": {"displayName": "place_image", "state": "NO_STATE_RUNTIME", "targets": [],
+                      "options": {"expectedPath": str(tmp_path / "work.fits"), "run": "place_image/abc"}},
+        "end@root": {"displayName": "merge_images_oss", "state": "NO_STATE_RUNTIME", "targets": [],
+                     "options": {"expectedPath": str(terminal)}},
+        "note@root": {"displayName": "channel_psf", "state": "NO_STATE_RUNTIME", "targets": [], "options": {}},
+    }
+    return {
+        "skeleton": [{"id": "unit@root", "type": "group", "definition": [
+            {"id": "work@root", "type": "execution", "next": [{"id": "end@root", "type": "execution"}]},
+            {"id": "note@root", "type": "execution"}]}],
+        "state": {"unit@root": {"displayName": "merge_scope", "state": "NO_STATE_RUNTIME", "subgraph": "planned",
+                                "targets": ["t1"], "options": {"expectedPath": str(terminal)},
+                                "groupMeta": steps}},
+    }
+
+
+def test_a_finished_unit_nobody_launched_shows_its_steps_done_and_its_working_images_deleted(tmp_path, monkeypatch):
+    monkeypatch.setattr(compute_graphs, "context", _FakeCtx({}))
+    snap = compute_graphs._overlay_durable_state(_planned_unit(tmp_path, terminal_on_disk=True))
+    unit = snap["state"]["unit@root"]
+    assert unit["state"] == "SUCCEEDED" and "modifiers" not in unit
+    steps = unit["groupMeta"]
+    assert steps["end@root"]["state"] == "SUCCEEDED" and "modifiers" not in steps["end@root"]
+    assert steps["note@root"]["state"] == "SUCCEEDED"
+    assert steps["work@root"]["state"] == "SUCCEEDED" and steps["work@root"]["modifiers"] == ["deleted"]
+    assert "subgraph finished" in steps["work@root"]["stateTooltip"]
+
+
+def test_a_unit_not_made_yet_shows_its_steps_not_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(compute_graphs, "context", _FakeCtx({}))
+    snap = compute_graphs._overlay_durable_state(_planned_unit(tmp_path, terminal_on_disk=False))
+    unit = snap["state"]["unit@root"]
+    assert unit["state"] == "NO_STATE_RUNTIME"
+    assert {m["state"] for m in unit["groupMeta"].values()} == {"NO_STATE_RUNTIME"}
+
+
+def test_an_objects_slice_keeps_a_subgraph_whole_and_the_client_never_sees_the_mark(tmp_path):
+    """The steps inside a subgraph are not entries of the snapshot's state,
+    and carry no tag of the object: they come with their box or not at all."""
+    snap = _planned_unit(tmp_path, terminal_on_disk=True)
+    snap["state"]["other@root"] = {"displayName": "merge_scope", "state": "SUCCEEDED", "targets": ["t2"],
+                                   "options": {}}
+    snap["skeleton"].append({"id": "other@root", "type": "execution"})
+    sliced = compute_graphs._slice_workflow_graph_by_object(snap, "targets", "t1")
+    assert list(sliced["state"]) == ["unit@root"]
+    assert sorted(sliced["state"]["unit@root"]["groupMeta"]) == ["end@root", "note@root", "work@root"]
+    assert sliced["skeleton"] == [snap["skeleton"][0]]
+    served = compute_graphs._strip_server_internal_fields(sliced)["state"]["unit@root"]
+    assert "subgraph" not in served and "targets" not in served
+    assert served["groupMeta"]["work@root"]["options"] == {"run": "place_image/abc"}

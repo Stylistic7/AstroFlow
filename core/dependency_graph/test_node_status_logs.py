@@ -1,4 +1,6 @@
-"""End-to-end test: @node functions capture structlog output into context."""
+"""End-to-end test: a @node function's run leaves a record in context (when,
+where, how long, its structlog output), under the key its result is cached
+under, and a later pass that finds the result in the cache leaves it alone."""
 import structlog
 
 import pytest
@@ -6,7 +8,7 @@ import pytest
 from context import context
 from decorators import node
 from dependency_graph import Graph, Node, run_graph
-from hashing import hash_call, hash_source_code
+from dependency_graph.logging import node_report, run_key
 
 log = structlog.get_logger()
 
@@ -26,10 +28,8 @@ def task_that_fails(x: int) -> int:
     raise ValueError("something went wrong")
 
 
-def _log_key(func, *args):
-    fn_hash = hash_source_code(func._function)
-    call_hash = hash_call(fn_hash, *args)
-    return ("logs", func._function.__name__, call_hash)
+def _run(func, *args) -> dict:
+    return context[run_key(*func.call_key(*args))]
 
 
 def test_node_captures_structured_logs(test_context):
@@ -37,12 +37,12 @@ def test_node_captures_structured_logs(test_context):
     graph = Graph({task_node: {}})
     run_graph(graph)
 
-    logs = context[_log_key(task_with_logs, 21)]
+    logs = _run(task_with_logs, 21)["logs"]
     assert len(logs) == 3
 
     assert logs[0]["event"] == "Starting computation"
     assert logs[0]["level"] == "info"
-    assert logs[0]["input"] == 21
+    assert logs[0]["input"] == "21", "kept as bounded text"
 
     assert logs[1]["event"] == "Debug detail"
     assert logs[1]["level"] == "debug"
@@ -50,7 +50,7 @@ def test_node_captures_structured_logs(test_context):
 
     assert logs[2]["event"] == "Large result"
     assert logs[2]["level"] == "warning"
-    assert logs[2]["result"] == 42
+    assert logs[2]["result"] == "42"
 
     for entry in logs:
         assert "timestamp" in entry
@@ -61,7 +61,23 @@ def test_node_captures_logs_on_exception(test_context):
     graph = Graph({task_node: {}})
     run_graph(graph)
 
-    logs = context[_log_key(task_that_fails, 5)]
+    run = _run(task_that_fails, 5)
+    assert "something went wrong" in run["exception"]
+    assert "ValueError" in run["stack_trace"], "the worker's own traceback"
+    logs = run["logs"]
     assert len(logs) >= 1
     assert logs[0]["event"] == "About to fail"
-    assert logs[0]["input"] == 5
+    assert logs[0]["input"] == "5"
+
+
+def test_the_record_is_of_the_run_that_made_the_result(test_context):
+    run_graph(Graph({Node(task_with_logs, 7): {}}))
+    first = _run(task_with_logs, 7)
+    assert first["host"] and first["elapsed_s"] >= 0 and "exception" not in first
+
+    run_graph(Graph({Node(task_with_logs, 7): {}}))          # found in the cache: not run
+    assert _run(task_with_logs, 7) == first
+
+    report = node_report(context, "no-such-node", "/".join(task_with_logs.call_key(7)))
+    assert report["at"] == first["at"] and len(report["logs"]) == 3
+    assert node_report(context, "no-such-node") is None

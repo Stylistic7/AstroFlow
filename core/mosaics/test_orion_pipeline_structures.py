@@ -5,7 +5,7 @@ These trace each `@pipeline(processes=Mosaic)` body's function
 against the Orion testdata's identified mosaic and assert:
 
 1. Per-op node counts match what the algorithm should emit.
-2. The lexical `@workflow_group` structure makes sense — each
+2. The lexical `@subgraph(unit=False)` structure makes sense — each
    group has expected membership, and shared upstreams (cal
    masters) live where they should.
 
@@ -51,7 +51,7 @@ def _count_by_op(graph) -> dict[str, int]:
 
 def _path_of(node) -> tuple:
     """A Node's lexical scope. `record()` sets `_group_path` to
-    the active `@workflow_group` stack; on shared re-record the
+    the boxes open at that moment; on shared re-record the
     canonical's `_group_path` is cleared to `()`."""
     return getattr(node, "_group_path", ())
 
@@ -310,7 +310,7 @@ def test_pi_oss_pipeline_sets_status_callbacks(test_context):
 
 @pytest.mark.exhaustive
 def test_pi_oss_node_status_fn_writes_context(test_context):
-    """Firing `graph.node_status_fn(node, result, logs)` writes a
+    """Firing `graph.node_status_fn(node, result)` writes a
     `("node_status", node_id)` entry into context. This is the path
     the runtime takes for every node completion."""
     mosaic = _identify(test_context)
@@ -320,9 +320,7 @@ def test_pi_oss_node_status_fn_writes_context(test_context):
     graph = pi.for_mosaic(mosaic, config)
     leaf = next(n for n in graph if isinstance(n, Node) and not graph[n])
 
-    graph.node_status_fn(leaf, "fake-result-string", [
-        {"event": "fake log entry"},
-    ])
+    graph.node_status_fn(leaf, "fake-result-string")
 
     status = context[("node_status", node_to_id(leaf))]
     assert status is not None, (
@@ -331,8 +329,6 @@ def test_pi_oss_node_status_fn_writes_context(test_context):
         f"write to context."
     )
     assert status["result_type"] == "str", status
-    assert any("fake log entry" in entry.get("event", "")
-               for entry in status["logs"]), status["logs"]
 
 
 @pytest.mark.exhaustive

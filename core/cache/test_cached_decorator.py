@@ -88,7 +88,7 @@ def test_large_object(test_context) -> None:
     print_graph(graph)
 
     captured = {}
-    def on_node_done(node, result, logs):
+    def on_node_done(node, result):
         captured[node.task._function.__name__] = result
 
     graph.node_status_fn = on_node_done

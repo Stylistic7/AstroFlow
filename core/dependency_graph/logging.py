@@ -1,12 +1,75 @@
+import socket
+import time
+import traceback
 import structlog
 import functools
 from collections.abc import Callable
 from typing import Any, Optional
-from beartype import beartype
 
 
-class LogContainer(list):
-    pass
+# Captured structlog event dicts can carry arbitrarily large objects (a
+# logged Graph, Stack or MetadataDict), which made single entries 100+ MB.
+# Everything is turned into bounded text before it reaches the cache: the
+# record is only ever shown as text.
+_LOG_FIELD_MAX = 4000
+_LOG_MAX_ENTRIES = 1000
+
+
+def stringify(v: Any) -> str:
+    if isinstance(v, str):
+        return v
+    try:
+        return repr(v)
+    except Exception:
+        return f"<unreprable {type(v).__name__}>"
+
+
+def truncate(s: str) -> str:
+    if len(s) <= _LOG_FIELD_MAX:
+        return s
+    return s[:_LOG_FIELD_MAX] + f"…[+{len(s) - _LOG_FIELD_MAX} chars]"
+
+
+def _bounded_logs(logs: list) -> list:
+    out: list = []
+    if len(logs) > _LOG_MAX_ENTRIES:
+        out.append({"event": f"[{len(logs) - _LOG_MAX_ENTRIES} earlier entries elided]"})
+    for e in logs[-_LOG_MAX_ENTRIES:]:
+        if isinstance(e, dict):
+            out.append({k: truncate(stringify(v)) for k, v in e.items()})
+        else:
+            out.append({"event": truncate(stringify(e))})
+    return out
+
+
+def run_key(name: str, call_hash: str) -> tuple:
+    """Where the record of a step's run is kept: beside its cached result,
+    under the same name and call hash. A step whose result is found in the
+    cache is not run, so its record stays the one of the run that made it."""
+    return ("node_run", name, call_hash)
+
+
+def node_report(cache, node_id: str, run: Optional[str] = None) -> Optional[dict]:
+    """What is known of one step, for the dialog a click on it opens: how it
+    ended in the last pass that reached it (`workflow_graph_adapter.
+    store_node_status`), and the record of the run that made its result
+    (when, where, how long, its logs), whenever that was. Read from `cache`.
+
+    `node_id` is a skeleton id; `run` is the node's `options.run`,
+    `<op>/<call hash>`. A step inside a subgraph that was skipped whole has
+    only the second: no pass of this session reached it."""
+    report = dict(cache.get(("node_status", node_id.partition("@")[0])) or {})
+    if run:
+        name, _, call_hash = run.partition("/")
+        made = cache.get(run_key(name, call_hash)) or {}
+        for field in ("at", "elapsed_s", "host", "logs"):
+            if field in made:
+                report[field] = made[field]
+        # The worker's own traceback, when the run it describes is the one
+        # that failed this pass.
+        if "exception" in report and "stack_trace" in made:
+            report["stack_trace"] = made["stack_trace"]
+    return report or None
 
 
 def _print_first_line(fn_name: str, event_dict: dict) -> None:
@@ -72,27 +135,36 @@ def _concerns_keys_for(func: Callable, args: tuple, kwargs: dict) -> list[tuple]
 
 
 def make_capture_logs_decorator(cache):
-    """Create a @capture_logs decorator that stores logs in the given cache.
+    """Create a @capture_logs decorator that keeps a record of each run in
+    the given cache, at `run_key(function name, call hash)`:
 
-    Logs go to ("logs", function_name, call_hash). The first event of
-    each captured task echoes to stdout for real-time visibility.
-    Events tagged with a `_concern` field are also side-written to
-    per-object keys ("concerns", object_type, level, impl, object_key)
+        {"at": when it started (epoch seconds), "elapsed_s", "host",
+         "logs": its structlog events, bounded,
+         "exception", "stack_trace": only when it raised}
+
+    The first event of each captured task echoes to stdout for real-time
+    visibility. Events tagged with a `_concern` field are also side-written
+    to per-object keys ("concerns", object_type, level, impl, object_key)
     so the UI can look them up by the produced object's identity rather
     than by call hash.
 
-    `cache_key_narrow` (optional) narrows args before hashing, matching
-    the same hook on `@cached.remote` so the logs land under the same
-    key the cache uses.
+    `call_hash(*args, **kwargs)` is the hash the step's result is cached
+    under (`@node` passes its own), so the record and the result share a key.
     """
     def decorator(
         func: Callable = None,
         *,
-        cache_key_narrow: Optional[Callable[[tuple, dict], tuple[tuple, dict]]] = None,
+        call_hash: Optional[Callable[..., str]] = None,
     ):
-        # Support both @capture_logs and @capture_logs(cache_key_narrow=...)
+        # Support both @capture_logs and @capture_logs(call_hash=...)
         if func is None:
-            return lambda f: decorator(f, cache_key_narrow=cache_key_narrow)
+            return lambda f: decorator(f, call_hash=call_hash)
+
+        def key_of(args, kwargs) -> str:
+            if call_hash is not None:
+                return call_hash(*args, **kwargs)
+            from hashing import hash_call, hash_source_code
+            return hash_call(hash_source_code(func), *args, **kwargs)
 
         @functools.wraps(func)
         def wrapper(*args: Any, **kwargs: Any):
@@ -118,19 +190,21 @@ def make_capture_logs_decorator(cache):
                 wrapper_class=structlog.make_filtering_bound_logger(10),
             )
 
+            run = {"at": time.time(), "host": socket.gethostname().removesuffix(".local")}
             try:
                 result = func(*args, **kwargs)
+            except BaseException as e:
+                run["exception"] = truncate(stringify(e))
+                run["stack_trace"] = traceback.format_exc()
+                raise
             finally:
                 structlog.reset_defaults()
-                if captured_logs:
-                    from hashing import hash_call, hash_source_code
-                    fn_hash = hash_source_code(func)
-                    if cache_key_narrow is not None:
-                        hash_args, hash_kwargs = cache_key_narrow(args, kwargs)
-                    else:
-                        hash_args, hash_kwargs = args, kwargs
-                    call_hash = hash_call(fn_hash, *hash_args, **hash_kwargs)
-                    cache[("logs", func.__name__, call_hash)] = captured_logs
+                run["elapsed_s"] = time.time() - run["at"]
+                run["logs"] = _bounded_logs(captured_logs)
+                try:
+                    cache[run_key(func.__name__, key_of(args, kwargs))] = run
+                except Exception as e:      # a record never fails the step it describes
+                    print(f"### run record of {func.__name__} not kept: {e!r}")
 
                 # Always overwrite this op's slot in the per-object
                 # concerns dict (even with []) so a successful re-run

@@ -37,11 +37,12 @@ _TRACE: contextvars.ContextVar[Graph | None] = contextvars.ContextVar(
     "graph_trace", default=None
 )
 
-# `_GROUP_STACK` + `workflow_group` are pure UI metadata and live in
-# `dependency_graph/workflow_groups.py`. Re-exported here so existing
-# `from dependency_graph.tracing import workflow_group` imports in
-# pipeline files keep working.
-from dependency_graph.workflow_groups import _GROUP_STACK, workflow_group  # noqa: E402, F401
+# The boxes a step is being recorded inside, outermost first: one
+# `(name, id)` per `@subgraph(unit=False)` on the call stack. `record()`
+# tags every new node with it, and the Graph tab draws the boxes from the tags.
+_GROUP_STACK: contextvars.ContextVar[tuple] = contextvars.ContextVar(
+    "subgraph_stack", default=()
+)
 
 
 def tracing_active() -> bool:
@@ -108,9 +109,9 @@ def record(task: Callable, *args: Any, _after: tuple = ()) -> Node:
         canonical = next(k for k in g if k == node)
         canonical._group_path = ()
         return canonical
-    # `_group_path` tags the Node with the active `@workflow_group`
-    # scope. Plain instance attribute — Node has no __slots__ and
-    # __eq__/__hash__ ignore it.
+    # `_group_path` tags the Node with the boxes it was recorded inside
+    # (`subgraph(unit=False)`). Plain instance attribute — Node has no
+    # __slots__ and __eq__/__hash__ ignore it.
     node._group_path = _GROUP_STACK.get()
     g[node] = list(deps)
     return node
@@ -249,9 +250,10 @@ def present_terminal(handle, terminal_op, *, path) -> Any:
     return handle
 
 
-def subgraph(fn: Callable) -> Callable:
-    """Declare a subgraph: a piece of a pipeline that exists to make the
-    images it returns, its TERMINALS.
+def subgraph(fn: Callable | None = None, *, unit: bool = True) -> Callable:
+    """Declare a subgraph: a named piece of a pipeline. The Graph tab draws
+    each one as a box that opens onto its steps, whether or not they have
+    run in this session.
 
         @subgraph
         def merge_scope(mosaic, filter, viewbox, config, targets, *layers):
@@ -259,32 +261,76 @@ def subgraph(fn: Callable) -> Callable:
                       for t, layer in zip(targets, layers)]
             return merge_images_oss(mosaic, filter, *placed)
 
-    The body is written like any other piece of a pipeline and returns one
-    terminal or a tuple of them; calling it in a pipeline gives back the
-    same shape, to pass on like the result of any other step. What makes an
-    image a terminal is that it leaves the subgraph: one terminal may feed
-    another (a stars layer is computed from its starless one).
+    A subgraph is a UNIT OF WORK unless it says otherwise. It exists to make
+    the images it returns, its TERMINALS: the body returns one terminal or a
+    tuple of them, and calling it in a pipeline gives back the same shape,
+    to pass on like the result of any other step. What makes an image a
+    terminal is that it leaves the subgraph: one terminal may feed another
+    (a stars layer is computed from its starless one). Being a unit means:
 
-    What the declaration buys:
-    * the terminals are what it leaves behind; every other image the
-      subgraph makes is a working value, deleted when the subgraph
-      finishes, except one the user is shown (`display=`, `final=True`);
+    * the terminals are what it leaves behind; every other image it makes
+      is a working value, deleted when the subgraph finishes, except one
+      the user is shown (`display=`, `final=True`);
     * while every terminal is on disk the subgraph is skipped whole: none of
       its steps is even looked at;
-    * it is the unit of work one machine claims when several share an
-      output folder.
+    * it is what one machine claims when several share an output folder.
 
-    Arguments are positional. A step function passed as an argument goes as
-    `(module, name)`: a function has no stable identity to key on."""
+    Arguments of a unit are positional. A step function passed as an
+    argument goes as `(module, name)`: a function has no stable identity to
+    key on.
+
+    `@subgraph(unit=False)` is a box and nothing more: a helper whose steps
+    stay part of the pipeline's own graph, each kept, looked up and claimed
+    on its own. It may return anything and take keyword arguments."""
+    if fn is None:
+        return functools.partial(subgraph, unit=unit)
+    return _unit(fn) if unit else _box(fn)
+
+
+def _box(fn: Callable) -> Callable:
+    """`subgraph(unit=False)`: every step recorded during one call of `fn`
+    is tagged with the box, nested inside the boxes already open."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        if _TRACE.get() is None:
+            return fn(*args, **kwargs)
+        parent = _GROUP_STACK.get()
+        # Two calls of one helper are two boxes. The helpers take their
+        # stack, target or mosaic first, whose `stable_hash` tells the calls
+        # apart without hashing a whole ProcessingConfig.
+        if args and hasattr(args[0], "stable_hash"):
+            call = args[0].stable_hash
+        else:
+            call = hash_list_int([list(args), sorted(kwargs.items())])
+        box = (fn.__name__, str(hash_list_int([fn.__name__, parent, call])))
+        token = _GROUP_STACK.set(parent + (box,))
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _GROUP_STACK.reset(token)
+    return wrapper
+
+
+def _body(fn: Callable, args: tuple) -> tuple:
+    """`(graph, what it returned)` for a unit's body traced on its own: the
+    boxes inside it are counted from the unit, not from where it was called."""
+    token = _GROUP_STACK.set(())
+    try:
+        g, result = _traced(fn, args, {})
+    finally:
+        _GROUP_STACK.reset(token)
+    g.terminals = tuple(result) if isinstance(result, (tuple, list)) else result
+    return g, result
+
+
+def _unit(fn: Callable) -> Callable:
     def _entry(*args: Any, dry_run: bool = False):
         # Run where the arguments are real values: build the graph to execute.
         del dry_run
         print("### %s fold: %s" % (fn.__name__, " ".join(
             str(getattr(a, "content_hash", None) or getattr(a, "stable_hash", "") or "")[:16]
             for a in args if hasattr(a, "content_hash") or hasattr(a, "stable_hash"))))
-        g, result = _traced(fn, args, {})
-        g.terminals = tuple(result) if isinstance(result, (tuple, list)) else result
-        return g
+        return _body(fn, args)[0]
 
     _entry.__name__ = fn.__name__
     _entry.__qualname__ = fn.__qualname__
@@ -296,12 +342,14 @@ def subgraph(fn: Callable) -> Callable:
         if _TRACE.get() is None:
             raise RuntimeError(f"@subgraph {fn.__name__} called outside a pipeline")
         handle = record(wrapper, *args)
-        # The body is traced here once, into a graph that is thrown away, for
-        # what its terminals will be: each handle handed back is stamped with
-        # the identity its result will carry and the path of the image it will
-        # carry, so keys and paths downstream are the ones they would be with
-        # the body inline.
-        g, result = _traced(fn, args, {})
+        # The body is traced here once, for two things. What its terminals
+        # will be: each handle handed back is stamped with the identity its
+        # result will carry and the path of the image it will carry, so keys
+        # and paths downstream are the ones they would be with the body
+        # inline. And what the Graph tab draws inside the box while the unit
+        # has not been launched, or was skipped whole (`visual_graph.inside`).
+        g, result = _body(fn, args)
+        handle._body = g
         if not isinstance(result, (tuple, list)):
             present_terminal(handle, carrier_of(g, result).task, path=image_of(g, result))
             handle.content_hash = result.content_hash

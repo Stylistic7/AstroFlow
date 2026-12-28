@@ -137,7 +137,7 @@ def test_step4_full_graph_with_snapshots(test_context):
     _setup(test_context)
 
     snapshots = []
-    def on_node_done(node, result, logs):
+    def on_node_done(node, result):
         fn_name = node.task._function.__name__
         name = node.name
         key = f"{fn_name}({name})" if name else fn_name

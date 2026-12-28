@@ -131,7 +131,9 @@ def _overlay_durable_state(snapshot: dict) -> dict:
     consult the lean `("node_outcome", id)` record to split ran-then-
     reclaimed / failed / skipped / never-ran. The heavy `node_status`/logs
     are never read; `node_outcome` is read ONLY for file-missing nodes and
-    memoized per request. Groups re-aggregate from their children. The
+    memoized per request. Groups re-aggregate from their children, except a
+    unit subgraph no pass of this session launched: it is a step like any
+    other, and the steps drawn inside it follow from it (`planned`). The
     internal RECLAIMED state is translated here to the frontend-accepted
     SUCCEEDED + `deleted` modifier (the DAG component throws on unknown
     state strings), so no internal state leaks to the client."""
@@ -147,25 +149,12 @@ def _overlay_durable_state(snapshot: dict) -> dict:
             outcome_cache[cid] = context.get(("node_outcome", cid))
         return outcome_cache[cid]
 
-    def walk(nid, meta):
-        gm = meta.get("groupMeta")
-        if gm:
-            meta["state"] = aggregate_states([walk(c, m) for c, m in gm.items()])
-            return meta["state"]
-        path = (meta.get("options") or {}).get("expectedPath")
-        has_output = path is not None
-        present = has_output and os.path.exists(path)
-        oc = None if present else outcome(nid)
-        internal = derive_display_state(
-            has_output, present, oc, meta.get("state", "NO_STATE_RUNTIME"),
-        )
+    def show(meta, internal, deleted_because):
         if internal == _RECLAIMED:
             meta["state"] = "SUCCEEDED"
             meta["modifiers"] = ["deleted"]
             meta["callout"] = "reclaimed"
-            meta["stateTooltip"] = (
-                "ran successfully — output reclaimed by ephemeral cleanup"
-            )
+            meta["stateTooltip"] = deleted_because
         else:
             meta["state"] = internal
             # Clear any stale reclaimed decoration — defensive against a
@@ -174,6 +163,41 @@ def _overlay_durable_state(snapshot: dict) -> dict:
             # only ever set here, so dropping them is safe.
             for k in ("modifiers", "callout", "stateTooltip"):
                 meta.pop(k, None)
+        return internal
+
+    def planned(meta, done):
+        """A step inside a unit that has no runtime of its own (drawn from
+        its traced body, `visual_graph.Planned`): no pass of this session
+        reached it, so its state is what the disk says, and what follows
+        from the unit around it being done. A working image is deleted when
+        its unit finishes; a unit inside the unit is done with it."""
+        gm = meta.get("groupMeta")
+        if gm and not meta.get("subgraph"):
+            meta["state"] = aggregate_states([planned(m, done) for m in gm.values()])
+            return meta["state"]
+        path = (meta.get("options") or {}).get("expectedPath")
+        present = path is not None and os.path.exists(path)
+        done = done or present
+        for m in (gm or {}).values():
+            planned(m, done)
+        return show(meta, "SUCCEEDED" if present or (done and path is None)
+                    else _RECLAIMED if done else "NO_STATE_RUNTIME",
+                    "a working image, deleted when its subgraph finished")
+
+    def walk(nid, meta):
+        gm = meta.get("groupMeta")
+        if gm and meta.get("subgraph") != "planned":
+            meta["state"] = aggregate_states([walk(c, m) for c, m in gm.items()])
+            return meta["state"]
+        path = (meta.get("options") or {}).get("expectedPath")
+        has_output = path is not None
+        present = has_output and os.path.exists(path)
+        oc = None if present else outcome(nid)
+        internal = show(meta, derive_display_state(
+            has_output, present, oc, meta.get("state", "NO_STATE_RUNTIME"),
+        ), "ran successfully — output reclaimed by ephemeral cleanup")
+        for m in (gm or {}).values():
+            planned(m, internal in ("SUCCEEDED", _RECLAIMED))
         return internal
 
     for nid, meta in state.items():
@@ -204,7 +228,11 @@ def _slice_workflow_graph(snapshot: dict, tag: str, value: str, keep_untagged: b
     children, so a group that contained a FAILED descendant only
     reachable through a hidden filter shows the state of what's
     still visible (instead of the pre-computed cross-filter
-    aggregate the snapshot baked in)."""
+    aggregate the snapshot baked in).
+
+    A subgraph (`subgraph` in its meta) is kept or dropped as a whole: what is
+    inside it is its own work and nobody else's, and its steps are not
+    entries of the snapshot's `state` to be looked up by their tags."""
     state = snapshot.get("state", {})
 
     def visible(meta):
@@ -225,7 +253,7 @@ def _slice_workflow_graph(snapshot: dict, tag: str, value: str, keep_untagged: b
             return None
         out = dict(m)
         gm = m.get("groupMeta")
-        if gm:
+        if gm and not m.get("subgraph"):
             new_gm = {}
             for k, child in gm.items():
                 sliced = slice_meta(child)
@@ -279,7 +307,7 @@ def _slice_workflow_graph(snapshot: dict, tag: str, value: str, keep_untagged: b
             if nid is None or not visible_id(nid):
                 continue
             out.add(nid)
-            for key in ("next", "definition"):
+            for key in ("next",) if state.get(nid, {}).get("subgraph") else ("next", "definition"):
                 if isinstance(e.get(key), list):
                     ids_in(e[key], out)
         return out
@@ -307,7 +335,7 @@ def _slice_workflow_graph(snapshot: dict, tag: str, value: str, keep_untagged: b
             if defn is None and new_e.get("type") == "group" and nid in full_defs:
                 defn = full_defs[nid]
             if isinstance(defn, list):
-                new_e["definition"] = prune(defn)
+                new_e["definition"] = defn if state.get(nid, {}).get("subgraph") else prune(defn)
             out.append(new_e)
         return out
 
@@ -321,14 +349,14 @@ def _strip_server_internal_fields(snapshot: dict) -> dict:
     """Drop server-only fields from every meta entry before returning to
     the frontend — the DagNode constructor rejects unknown top-level keys.
     Removes the slice tags (`visual_graph.SLICE_TAGS`: filters, targets,
-    stacks) and the baked `options.expectedPath` (used by
+    stacks), a subgraph's `subgraph` mark and the baked `options.expectedPath` (used by
     `_overlay_durable_state`; an absolute on-disk path that must not leak).
     Recurses into `groupMeta`, which nests meta dicts for synthetic-group /
     subgraph entries."""
     from dependency_graph.visual_graph import SLICE_TAGS
 
     def strip(meta):
-        out = {k: v for k, v in meta.items() if k not in SLICE_TAGS}
+        out = {k: v for k, v in meta.items() if k not in SLICE_TAGS and k != "subgraph"}
         opts = out.get("options")
         if isinstance(opts, dict) and "expectedPath" in opts:
             out["options"] = {k: v for k, v in opts.items() if k != "expectedPath"}
@@ -364,13 +392,8 @@ def _json_default(obj):
 
 @compute_graphs_bp.route("/api/node_status/<node_id>")
 def node_status(node_id):
-    # Skeleton ids are mangled `<node_to_id>@<scope_suffix>` so the
-    # same underlying Node can render in multiple consumer groups
-    # (visual duplication). Status entries are keyed by the
-    # canonical `node_to_id` alone — one Node has one status — so
-    # strip the scope suffix before lookup.
-    node_id = node_id.partition("@")[0]
-    return json.dumps(context[("node_status", node_id)], default=_json_default)
+    from dependency_graph.logging import node_report
+    return json.dumps(node_report(context, node_id, request.args.get("run")), default=_json_default)
 
 
 @compute_graphs_bp.route("/api/open_node_result_path/<node_id>")

@@ -208,7 +208,7 @@ def test_scaled_star_flat_runs_into_stack_files_on_real_frames(test_context, tmp
     # CHILD of the one run_graph is given — the shape `run_pipeline` gives every
     # cart item's pipeline. The runtime reclaims a graph's ephemerals when that
     # graph concludes as a child (a top-level graph never does), sparing its
-    # terminal; `@workflow_group` is UI metadata only and creates no child.
+    # terminal; `@subgraph(unit=False)` is a box in the UI only and creates no child.
     import ray
     from dependency_graph.classes import Graph
     from dependency_graph.tracing import record

@@ -18,8 +18,6 @@ imports: `store_workflow_graph` (fires from the runtime's
 """
 from __future__ import annotations
 
-import os
-import traceback
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +27,7 @@ from cache.types import NeverRun
 from context import context
 from dependency_graph import GraphRuntime, Node
 from dependency_graph.graph_transforms import sanitize_for_display
+from dependency_graph.logging import stringify, truncate
 from dependency_graph.visual_graph import (
     VisualGraph,
     build_skeleton_from_visual,
@@ -81,76 +80,33 @@ def store_workflow_graph(key: Any, rt: GraphRuntime):
 # ---------------------------------------------------------------------------
 # node_status — keyed by canonical node_to_id (one Node = one status).
 # ---------------------------------------------------------------------------
-# The UI's NodeStatusDialog fetches `/api/node_status/<id>` where
-# `<id>` is a skeleton entry id (mangled `<node_to_id>@<suffix>`);
-# the endpoint strips the `@suffix` and looks up by canonical id.
-# So this stays a single dict entry per underlying Node, even when
-# the Node renders as multiple visual copies.
-
-# Captured structlog event dicts can carry arbitrarily large
-# objects (a logged Graph/Stack/MetadataDict), which made single
-# entries 100+ MB. Stringify and bound everything before it
-# reaches the cache — the UI only ever shows this as text anyway.
-_LOG_FIELD_MAX = 4000
-_LOG_MAX_ENTRIES = 1000
+# How a step ended in the pass that last reached it. The record of the run
+# that MADE its result, with its logs, is kept apart under the step's call
+# hash (`logging.run_key`), where a later pass that finds the result in the
+# cache leaves it alone; `logging.node_report` puts the two together for the
+# UI's NodeStatusDialog.
 
 
-def _stringify(v: Any) -> str:
-    if isinstance(v, str):
-        return v
-    try:
-        return repr(v)
-    except Exception:
-        return f"<unreprable {type(v).__name__}>"
-
-
-def _truncate(s: str) -> str:
-    if len(s) <= _LOG_FIELD_MAX:
-        return s
-    return s[:_LOG_FIELD_MAX] + f"…[+{len(s) - _LOG_FIELD_MAX} chars]"
-
-
-def _bounded_logs(logs: Any) -> list:
-    if not isinstance(logs, list):
-        return [{"event": _truncate(_stringify(logs))}]
-    out: list = []
-    if len(logs) > _LOG_MAX_ENTRIES:
-        out.append(
-            {"event": f"[{len(logs) - _LOG_MAX_ENTRIES} earlier entries elided]"}
-        )
-    for e in logs[-_LOG_MAX_ENTRIES:]:
-        if isinstance(e, dict):
-            out.append({k: _truncate(_stringify(v)) for k, v in e.items()})
-        else:
-            out.append({"event": _truncate(_stringify(e))})
-    return out
-
-
-def store_node_status(node: Node, result: Any, logs: list[Any]):
+def store_node_status(node: Node, result: Any):
     """`node_status_fn` callback: record one entry per canonical
     Node into `context[("node_status", <id>)]`."""
     if isinstance(result, ray.ObjectRef):
         result = ray.get(result)
 
-    status_dict = dict(
-        result_type=str(type(result).__name__), logs=_bounded_logs(logs)
-    )
+    status_dict = dict(result_type=str(type(result).__name__))
 
     if isinstance(result, Exception):
         # repr, not the raw exception: a pickled exception drags its
         # traceback frames/locals (more 100 MB blobs).
-        status_dict["exception"] = _truncate(_stringify(result))
-        status_dict["stack_trace"] = traceback.format_exc()
+        status_dict["exception"] = truncate(stringify(result))
     elif isinstance(result, (Path, WithSidecar)):
         status_dict["path"] = str(result)
 
     nid = node_to_id(node)
     context[("node_status", nid)] = status_dict
 
-    # Lean companion the workflow-graph serve overlay reads INSTEAD of the
-    # heavyweight status above: {result_type, failed} only, so deriving a
-    # node's display state never deserializes the (bounded but still large)
-    # `logs` blob. Same evictable cache — best-effort, like node_status.
+    # What the workflow-graph serve overlay reads to derive a node's display
+    # state. Same evictable cache: best-effort, like node_status.
     context[("node_outcome", nid)] = {
         "result_type": status_dict["result_type"],
         "failed": "exception" in status_dict,

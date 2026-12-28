@@ -320,7 +320,6 @@ class GraphRuntime:
 
         # Results and metadata
         self.results = ResultDict()
-        self.logs = ResultDict()
         self.filenames: dict[Node, Any] = {}
         self.final_result: Any = None
 
@@ -445,17 +444,12 @@ class GraphRuntime:
                 out.extend(child.drain_newly_ready())
         return out
 
-    def node_completed(
-        self, node: Node, result: Any, logs: list[Any] | None = None,
-    ) -> None:
+    def node_completed(self, node: Node, result: Any) -> None:
         """Report that a node has completed with the given result.
 
         If result is a Graph, creates a child runtime whose ready nodes
         will be visible on the next get_ready() call.
         """
-        if logs is None:
-            logs = []
-
         if isinstance(result, Graph):
             # SKIP THE WHOLE SUBGRAPH when its terminal is already a cache hit.
             # Only decidable here, at runtime: the Graph exists, so its terminal
@@ -476,7 +470,7 @@ class GraphRuntime:
                 hit, value = _terminals_cache_hit(result)
                 if hit:
                     self._skipped_whole[node] = (result, value)
-                    self._mark_done(node, value, logs, succeeded=True)
+                    self._mark_done(node, value, succeeded=True)
                     return
             # Not made yet, anywhere. In a sharing folder a declared
             # subgraph is one cluster's to run: find out whether it is ours.
@@ -516,13 +510,13 @@ class GraphRuntime:
                 # results are consumed only by no-output completion sentinels
                 # (main_processing_graph_done / run_pipeline_done) that ignore
                 # the value, so `None` is the correct result here.
-                self._mark_done(node, None, logs, succeeded=True)
+                self._mark_done(node, None, succeeded=True)
         else:
             # Skipped/NeverRun sentinels propagate through node_completed
             # but don't represent a real, file-producing success — gate
             # cleanup decisions accordingly.
             succeeded = result is not Skipped and result is not NeverRun
-            self._mark_done(node, result, logs, succeeded=succeeded)
+            self._mark_done(node, result, succeeded=succeeded)
 
     def in_subgraph(self) -> bool:
         """Whether this runtime runs a declared subgraph, or part of one."""
@@ -584,14 +578,12 @@ class GraphRuntime:
             root.not_before[(self, node)] = answer
             return False
         print(f"### shared: {unit} is being made by cluster {answer}; left for a later run")
-        self._mark_done(node, Skipped, [], succeeded=False)
+        self._mark_done(node, Skipped, succeeded=False)
         return False
 
-    def node_failed(self, node: Node, error: Exception, logs: list[Any] | None = None) -> None:
+    def node_failed(self, node: Node, error: Exception) -> None:
         """Report that a node raised an exception."""
-        if logs is None:
-            logs = []
-        self._mark_done(node, error, logs, succeeded=False)
+        self._mark_done(node, error, succeeded=False)
         self.final_result = error
 
     def ancestor_results(self, node: Node) -> list[Any]:
@@ -621,12 +613,8 @@ class GraphRuntime:
         dep_values = [self.results[d] for d in deps]
         return reconstruct_call_args(literals, dep_values, positions)
 
-    def _mark_done(
-        self, node: Node, result: Any, logs: list[Any],
-        succeeded: bool = True,
-    ) -> None:
+    def _mark_done(self, node: Node, result: Any, succeeded: bool = True) -> None:
         self.results[node] = result
-        self.logs[node] = logs
         self._done.add(node)
         held = self._root._units.pop(node, None)
         if held is not None:
@@ -679,7 +667,7 @@ class GraphRuntime:
             self.final_result = result
 
         if self.node_status_fn is not None:
-            self.node_status_fn(node, result, logs)
+            self.node_status_fn(node, result)
 
     def _propagate_completed_children(self) -> None:
         """Check children; if any are done, fold their results into this runtime."""
@@ -700,10 +688,7 @@ class GraphRuntime:
                 # sets for a failed parent's spot in the parent graph).
                 concluded = child.concluded_result()
                 parent_succeeded = not isinstance(concluded, Exception)
-                self._mark_done(
-                    node, concluded, child.logs,
-                    succeeded=parent_succeeded,
-                )
+                self._mark_done(node, concluded, succeeded=parent_succeeded)
                 if child.concluded_fn is not None:
                     try:
                         child.concluded_fn(child._graph, child.results)

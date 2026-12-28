@@ -26,19 +26,23 @@ def graph_status() -> dict:
 
 
 @tool()
-def node_status(node_id: str, max_logs: int = 50) -> dict:
-    """What one graph node recorded when it finished: result type, output
-    path, exception and stack trace if it failed, its last log entries — and
-    its placement if it is running now. Node ids are `<op>_<hash>`, as in
-    running_tasks and the workflow-graph UI.
+def node_status(node_id: str, run: str = "", max_logs: int = 50) -> dict:
+    """What is known of one graph node: how it ended in the last pass that
+    reached it (result type, output path, exception), the record of the run
+    that made its result (when, on which host, how long, its last log
+    entries) and its placement if it is running now. Node ids are
+    `<op>_<hash>`, as in running_tasks and the workflow-graph UI; `run` is
+    the node's `options.run` in the workflow graph, `<op>/<call hash>`,
+    without which there is no run record to find.
     """
+    from dependency_graph.logging import node_report
     nid = node_id.partition("@")[0]
-    status = context.get(("node_status", nid))
+    report = node_report(context, nid, run or None)
     running = (context.get("node_running") or {}).get(nid)
-    if status is None and running is None:
-        raise ValueError(f"no status recorded for node {nid!r}: it has not "
-                         "run this boot, or its record was evicted")
-    out = dict(status or {})
+    if report is None and running is None:
+        raise ValueError(f"nothing recorded for node {nid!r}: no pass of this "
+                         "boot reached it, or its record was evicted")
+    out = dict(report or {})
     logs = out.pop("logs", None) or []
     out["logs"] = logs[-max(0, max_logs):]
     out["n_logs"] = len(logs)

@@ -5,6 +5,7 @@ import structlog
 from context import context
 from dependency_graph import Graph, ResultDict, run_graph
 from decorators import capture_logs
+from dependency_graph.logging import run_key
 from hashing import hash_call, hash_source_code
 
 log = structlog.get_logger()
@@ -13,12 +14,12 @@ T = TypeVar("T")
 
 
 def _get_logs(func, *args):
-    """Read captured logs from context for a given function call."""
+    """The logs in the run record of a given function call."""
     # Unwrap Ray remote wrapper to get the original function
     raw = getattr(func, '_function', func)
     fn_hash = hash_source_code(raw)
     call_hash = hash_call(fn_hash, *args)
-    return context.get(("logs", raw.__name__, call_hash))
+    return context.get(run_key(raw.__name__, call_hash))["logs"]
 
 
 @ray.remote
@@ -57,7 +58,7 @@ def test_simple_graph(test_context) -> None:
     D = (second_remote_task, "D")
 
     captured = ResultDict()
-    def on_node_done(node, result, logs):
+    def on_node_done(node, result):
         captured[node] = result
 
     graph = Graph({D: {B, C}, C: {A}, B: {A}})

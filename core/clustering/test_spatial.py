@@ -30,7 +30,7 @@ def compute_graph_fragment() -> tuple[Graph, ResultDict]:
     graph = chain(scatter_compute_image_metadata, _run_cluster)
     captured = ResultDict()
 
-    def on_node_done(node, result, logs):
+    def on_node_done(node, result):
         captured[node] = result
 
     graph.node_status_fn = on_node_done

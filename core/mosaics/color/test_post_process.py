@@ -4,7 +4,7 @@ Traces `color_post_process` on synthetic per-filter channels and runs it
 through the executor (mock path — no rc-astro), asserting the LINEAR SCENE
 FORMATS are produced as valid images (no palette is baked — every look is
 assembled live in WGSL from these formats, finishes/stock.py) and that the
-workflow_group wires the expected per-channel ops.
+box wires the expected per-channel ops.
 """
 import datetime
 from pathlib import Path

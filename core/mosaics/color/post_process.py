@@ -1,5 +1,5 @@
 """OSS colour post-processing: @node ops + the `color_post_process`
-workflow_group that `for_mosaic`/`for_target` call.
+box (`subgraph(unit=False)`) that `for_mosaic`/`for_target` call.
 
 PixInsight-free. BXT/SXT run via the rc-astro CLI on LINEAR data. The group's
 colour OUTPUT is the linear scene formats only — the orthogonal ≤3-band basis
@@ -28,7 +28,7 @@ import structlog
 
 from decisions.settings import ProcessingConfig
 from decorators import node
-from dependency_graph.tracing import subgraph, workflow_group
+from dependency_graph.tracing import subgraph
 from file_io.generic import read_image
 from file_io.tiff_file_io import (write_tiff_image, _atomic_tiffsave,
                                   FAST_COMPRESSION)
@@ -303,11 +303,9 @@ def separation_scope(target, filter, config, bxt, channel) -> tuple:
     return starless, stars
 
 
-@workflow_group
 def native_star_separation(target, filter, config, channel, bxt=True):
-    """The per-(target, filter) native chain as one legible graph group,
-    returning the `(starless, stars)` layer pair the pipelines place and
-    merge. `bxt=False` (labs only) skips deconvolution — BXT is PSF
+    """The per-(target, filter) native chain, returning the `(starless,
+    stars)` layer pair the pipelines place and merge. `bxt=False` (labs only) skips deconvolution — BXT is PSF
     cosmetics, orthogonal to what the labs gate on, and its rc-astro
     launches were the largest lab compute lane (Stylistic7, 2026-09-02)."""
     return separation_scope(target, filter, config, bxt, channel)
@@ -654,7 +652,7 @@ def panel_source_manifest(targets_by_id: dict, filter: str, config,
     return out
 
 
-@workflow_group
+@subgraph(unit=False)
 def color_post_process(mosaic: Mosaic, starless: dict, stars: dict, config,
                        viewbox=None,
                        panel_sources: dict | None = None, denoise: bool = True) -> dict:

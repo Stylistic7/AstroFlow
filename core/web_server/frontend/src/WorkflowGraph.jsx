@@ -38,6 +38,7 @@ export default function WorkflowGraph({ theme, url }) {
   const [computeGraph, setComputeGraph] = useState();
   const [nodeId, setNodeId] = useState(null);
   const [nodeLabel, setNodeLabel] = useState(null);
+  const [nodeRun, setNodeRun] = useState(null);   // where the record of the clicked step's run is kept
   const [showLarge, setShowLarge] = useState(false);   // the user asked for a big graph anyway
   useEffect(() => setShowLarge(false), [url]);
 
@@ -1044,6 +1045,7 @@ export default function WorkflowGraph({ theme, url }) {
 
       setNodeId(id);
       setNodeLabel(node?.label ?? node?.name ?? null);
+      setNodeRun(node?.options?.run ?? null);
     }
 
     if (graphComponent) {
@@ -1109,6 +1111,7 @@ export default function WorkflowGraph({ theme, url }) {
       open={Boolean(nodeId)}
       nodeId={nodeId}
       nodeLabel={nodeLabel}
+      run={nodeRun}
       onClose={() => setNodeId(null)}
     />
   </>;

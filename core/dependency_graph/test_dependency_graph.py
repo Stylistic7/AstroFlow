@@ -24,7 +24,7 @@ def _capturing_graph(graph: Graph) -> tuple[Graph, ResultDict]:
     """Attach a node_status_fn that captures results into a ResultDict."""
     captured = ResultDict()
 
-    def on_node_done(node, result, logs):
+    def on_node_done(node, result):
         captured[node] = result
 
     graph.node_status_fn = on_node_done

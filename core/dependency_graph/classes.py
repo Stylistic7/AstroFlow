@@ -165,7 +165,7 @@ def reconstruct_call_args(literals, dep_values, dep_positions):
     return [next(dep_it) if i in pos else next(lit_it) for i in range(total)]
 
 
-NodeStatusFn = Callable[[Node, Any, Any], None]
+NodeStatusFn = Callable[[Node, Any], None]
 
 AnyTask: TypeAlias = GenericRemoteFunction | Callable
 

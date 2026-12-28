@@ -579,9 +579,12 @@ def make_cached_decorator(
                 # per-process nondeterministic and silently broke the
                 # eager-trace/lazy-trace bit-identity claim.
                 try:
+                    # The call hash itself is kept too: it is where the
+                    # record of the step's run is found (`logging.run_key`).
+                    handle._call_hash = canonical_call_hash(*args)
                     handle.content_hash = _declared_or_call_hash(
-                        wrapper, canonical_call_hash(*args), args
-                    ) if declares_identity else canonical_call_hash(*args)
+                        wrapper, handle._call_hash, args
+                    ) if declares_identity else handle._call_hash
                 except Exception as e:
                     # LOUD, deliberately: an unstamped handle silently
                     # degrades every downstream path prediction (the

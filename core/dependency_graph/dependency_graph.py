@@ -129,20 +129,6 @@ def _submit_node(
     return result
 
 
-def _retrieve_logs(rt: GraphRuntime, node: Node) -> list[Any]:
-    """Retrieve captured logs from context for a completed node."""
-    from context import context
-    from hashing import hash_source_code, hash_call
-    try:
-        fn_args = rt.make_fn_args(node)
-        raw_func = node.task._function
-        fn_hash = hash_source_code(raw_func)
-        call_hash = hash_call(fn_hash, *fn_args)
-        return context.get(("logs", raw_func.__name__, call_hash), [])
-    except Exception:
-        return []
-
-
 class GraphCancelled(Exception):
     """Raised when a graph run is drained via drain_event — in-flight
     tasks finished naturally, but waiting tasks were never submitted."""
@@ -925,16 +911,16 @@ def run_graph(
                 except ray.exceptions.RayTaskError as e:
                     print(f"Node {node_to_string(node)} raised exception {e}")
                     for rt, node in completions:
-                        rt.node_failed(node, e.cause, _retrieve_logs(rt, node))
+                        rt.node_failed(node, e.cause)
                 except ray.exceptions.RaySystemError as e:
                     # The task ran, but its result can't be read here (an
                     # unpicklable graph, say). That fails this node, not the pass.
                     print(f"Node {node_to_string(node)} result unreadable: {e}")
                     for rt, node in completions:
-                        rt.node_failed(node, e, _retrieve_logs(rt, node))
+                        rt.node_failed(node, e)
                 else:
                     for rt, node in completions:
-                        rt.node_completed(node, result, _retrieve_logs(rt, node))
+                        rt.node_completed(node, result)
 
             # Everything the completions just unblocked goes on top.
             _pull_ready()
