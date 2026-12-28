@@ -44,7 +44,11 @@ def main(base, sha):
          lambda: get(f"{base}/api/cluster-version")["cluster_version"] == sha, 900)
     print(f"ok  running {sha[:8]}")
 
-    tools = wait("the tools check", lambda: get(f"{base}/api/tools/check", "POST", 600).get("nodes"), 900)
+    def checked():   # a node that did not answer in time is asked again: a new install's first check is slow
+        nodes = get(f"{base}/api/tools/check", "POST", 600).get("nodes")
+        return nodes if nodes and all("tools" in node for node in nodes) else None
+
+    tools = wait("the tools check", checked, 900)
     for node in tools:
         for name in BUNDLED:
             t = node["tools"][name]
