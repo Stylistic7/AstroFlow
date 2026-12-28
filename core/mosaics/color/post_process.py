@@ -45,6 +45,7 @@ from mosaics.panels import (
 # re-key every op in this module (see mosaics/types.py).
 from mosaics.types import MosaicLike as Mosaic
 from pix.tasks.filters import normalize_filter
+from previews.linear_stats import WITH_STARS
 from targets.types import Target
 
 log = structlog.get_logger()
@@ -407,12 +408,25 @@ def plain_linear_sho(
     """Scene format: the three merged narrowband channels as they are, stars
     and noise included, in S,H,O order. What a pipeline without the RC Astro
     tools serves as "Linear SHO" in place of the denoised starless one."""
-    meta = {"PIPELINE": "AstroFlow-OSS", "COLORSPC": "linear-sho"}
+    meta = {"PIPELINE": "AstroFlow-OSS", "COLORSPC": "linear-sho", "LAYER": WITH_STARS}
     monos = [_open_mono_vips(m) for m in (sii, ha, oiii)]
     stacked = monos[0].bandjoin([monos[1], monos[2]]).copy()
     stacked.set_type(pyvips.GValue.gstr_type, "image-description", json.dumps(meta))
     _atomic_tiffsave(stacked, Path(out), tile=tile_size_for(stacked.width, stacked.height),
                      compression=FAST_COMPRESSION)
+    return Produced(out)
+
+
+@node(display="Linear Narrowband Starless", filter="RGB", final=True, auto_memory=True)  # 3-band linear
+def plain_linear_narrowband(
+    mosaic: Mosaic, filters: tuple, *channels: ImageMetadata, out: TiffFilePath,
+) -> Produced:
+    """Scene format: a partial narrowband set's merged channels as they are,
+    stars included, zero-filled to S,H,O. What a pipeline without the RC
+    Astro tools serves under the starless combination's name, and says so in
+    its LAYER tag."""
+    img = _nb_threeband(dict(zip(filters, channels)))
+    _save_color_vips(out, img, "Linear Narrowband", bands=filters, layer=WITH_STARS)
     return Produced(out)
 
 
@@ -708,7 +722,7 @@ def color_post_process(mosaic: Mosaic, starless: dict, stars: dict, config,
         # as the "Mosaic Stars" taps) — a scene format nothing reads is
         # disk spent on nothing. If a finish ever wants it, re-add the
         # combine over `st` and give that finish the input.
-        out["Linear Narrowband Starless"] = linear_narrowband_starless(
+        out["Linear Narrowband Starless"] = (linear_narrowband_starless if denoise else plain_linear_narrowband)(
             mosaic, nb_present, *[sl[f] for f in nb_present])
 
     if _BROADBAND <= set(sl):

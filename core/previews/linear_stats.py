@@ -6,6 +6,21 @@ _EMPTY = {"median": 0.0, "mad": 0.0, "sigma": 1.0, "min": 0.0, "max": 1.0,
           "p1": 0.0, "p95": 1.0, "p99": 1.0, "p999": 1.0, "high": 1.0}
 
 
+# The LAYER tag of an image that still has its stars in it: what a pipeline
+# without star separation serves in the starless layer's place.
+WITH_STARS = "with stars"
+
+
+def without_stars(image: np.ndarray) -> np.ndarray:
+    """`image` (H, W, bands) with everything narrower than five pixels
+    levelled to its surroundings: the stars, on the small page the display
+    statistics are measured on. A stretch pinned to "the brightest nebula"
+    measures that level here; measured on the stars it lands on a star and
+    the nebula renders black (Quick Look, 2026-12-27)."""
+    from scipy.ndimage import grey_opening
+    return np.stack([grey_opening(image[..., b], size=(5, 5)) for b in range(image.shape[-1])], axis=-1)
+
+
 def band_stats(sample: np.ndarray) -> list[dict]:
     """One dict per band of an (N, bands) sample: median, MAD, robust sigma,
     min/max, p1/p95/p99/p99.9, the sky subset's median and sigma, and the

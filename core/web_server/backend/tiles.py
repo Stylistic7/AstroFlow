@@ -189,6 +189,30 @@ def _star_sample_for(page_img, star_path, band: int, primary_bands: int):
     return None
 
 
+def _stats_without_stars(path):
+    """The per-band stats of a primary that has its stars in it, measured
+    with the stars levelled (`without_stars`) on the page the composite is
+    sampled on: what the pinned stretches anchor on in place of the
+    starless layer's stats. [] when no page is small enough to read."""
+    from previews.linear_stats import band_stats, without_stars
+    p = os.fspath(path)
+    key = ("without stars", p, os.path.getmtime(p))
+    with _stats_lock:
+        cached = _stats_cache.get(key)
+    if cached is None:
+        levels = _pyramid_levels(p)
+        img = next((i for i in (_get_vips_page(p, n) for n in range(levels))
+                    if i.width * i.height <= _STATS_MAX_PX), None)
+        cached = []
+        if img is not None:
+            page = np.frombuffer(img.write_to_memory(), dtype=np.float32).reshape(
+                img.height, img.width, img.bands)[..., :3]
+            cached = band_stats(without_stars(page).reshape(-1, page.shape[-1]))
+        with _stats_lock:
+            _stats_cache[key] = cached
+    return cached
+
+
 def _per_channel_linear_stats_uncached(path, star_paths=()):
     """Per-band (background median, bright-signal anchor) for the shader's
     (c-m)/(p-m) normalise.
@@ -295,7 +319,11 @@ def _input_metadata(bound, path, backend_port, star_paths=()) -> dict:
         # works on the starless channels must anchor on (Hubble's sky,
         # noise and bright level). With stars composited in, the bright
         # level in a crowded field is a star and the nebula renders dark.
-        meta["channelStatsStarless"] = (
+        # A primary with its stars in it (no star separation upstream) has no
+        # starless twin: its anchors are measured with the stars levelled.
+        from previews.linear_stats import WITH_STARS
+        levelled = _stats_without_stars(path) if tags.get("LAYER") == WITH_STARS else []
+        meta["channelStatsStarless"] = levelled or (
             _per_channel_linear_stats(path) if star_paths else meta["channelStats"])
     return meta
 

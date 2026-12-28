@@ -758,4 +758,5 @@ def test_quick_look_reaches_no_rc_astro_tool(test_context):
     ops = ops_of(g)
     assert not ops & paid, sorted(ops & paid)
     assert "integrate_with_siril" in ops and ops & {"polish_background", "merge_images_oss"}, sorted(ops)
-    assert ops & {"plain_linear_sho", "linear_rgb_starless", "linear_narrowband_starless"}, sorted(ops)
+    assert ops & {"plain_linear_sho", "linear_rgb_starless", "plain_linear_narrowband"}, sorted(ops)
+    assert "linear_narrowband_starless" not in ops

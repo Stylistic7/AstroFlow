@@ -84,3 +84,39 @@ def test_the_stock_finishes_read_their_seeds_off_the_table():
     assert "s_level" not in hub
     rgb = get_finish("RGB").seeds(t)
     assert rgb["tone_black"] == t["pooled"]["black"] and rgb["tone_white"] == min(1.0, t["pooled"]["white"])
+
+
+def test_an_image_with_its_stars_in_anchors_on_the_nebula_once_they_are_levelled():
+    """A pipeline without star separation serves the merged channels, stars
+    included. Measured as it is, the bright level is a star and a pinned
+    stretch renders the nebula black (Quick Look, 2026-12-27); with the
+    stars levelled it is the nebula's."""
+    from previews.linear_stats import without_stars
+    rng = np.random.default_rng(3)
+    h, w = 200, 240
+    a = (PED + rng.normal(0, 3e-6, (h, w, 3))).astype(np.float32)
+    a[60:140, 60:180, :] += 8e-5                  # faint nebulosity
+    for _ in range(400):                          # a crowded field: 3x3 stars
+        y, x = rng.integers(2, h - 2), rng.integers(2, w - 2)
+        a[y - 1:y + 2, x - 1:x + 2, :] += rng.uniform(0.01, 0.2)
+    as_it_is = seed_table(a, anchors_from=a)["bands"][0]["high"] - PED
+    levelled = seed_table(a, anchors_from=without_stars(a))["bands"][0]["high"] - PED
+    assert as_it_is > 100 * 8e-5                  # a star
+    assert 0.5 * 8e-5 < levelled < 1.5 * 8e-5     # the nebula
+
+
+def test_the_colour_image_of_a_pipeline_without_star_separation_says_it_has_stars(tmp_path):
+    import inspect
+    from types import SimpleNamespace
+    from file_io.tiff_file_io import read_tiff_header, write_tiff_image
+    from mosaics.color import post_process as pp
+    from previews.linear_stats import WITH_STARS
+    channels = []
+    for name in "SHO":
+        write_tiff_image(tmp_path / f"{name}.tiff", np.full((64, 64), PED, np.float32), {"FILTER": name})
+        channels.append(SimpleNamespace(filename=tmp_path / f"{name}.tiff"))
+    out = tmp_path / "sho.tiff"
+    inspect.unwrap(pp.plain_linear_sho._function)(None, *channels, out=out)   # past beartype
+    header = read_tiff_header(out)
+    assert header["LAYER"] == WITH_STARS and header["COLORSPC"] == "linear-sho"
+    assert WITH_STARS != "stars"                  # never taken for a stars layer (`catalog.stars_inputs`)

@@ -108,7 +108,13 @@ def render_finish_preview(object_type: str, object_id: str, pipeline: str,
         if st.shape[-1] >= 3 and composite.shape[-1] < 3:
             st = st[..., :3].mean(axis=-1, keepdims=True)
         composite += np.maximum(np.nan_to_num(st[..., :composite.shape[-1]]), 0.0)
-    seeded = b.finish.seeds(seed_table(composite, anchors_from=primary.astype(np.float32, copy=False)))
+    # The pinned stretches anchor on the starless picture; a primary with
+    # its stars still in it is measured with them levelled.
+    from previews.linear_stats import WITH_STARS, without_stars
+    anchors = primary.astype(np.float32, copy=False)
+    if payload_tags(_get_vips_page(primary_path, 0)).get("LAYER") == WITH_STARS:
+        anchors = without_stars(anchors)
+    seeded = b.finish.seeds(seed_table(composite, anchors_from=anchors))
 
     out = b.finish.bake(sources, {**seeded, **(values or {})})
     ok, buf = cv2.imencode(".png", cv2.cvtColor(
