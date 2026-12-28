@@ -429,15 +429,20 @@ def _resolved_filename(rt, node: Node, output_dir) -> str | None:
     return None
 
 
+def _said(value) -> str | None:
+    """A filter worth showing: calibration frames carry the word "none"."""
+    return str(value) if value and str(value).lower() != "none" else None
+
+
 def _node_description(node) -> str | None:
     """A graph node's subtitle: what tells it apart from the other nodes of
     its op. For a per-panel op the **panel number**, the identifier the user
     recognizes (it labels the mosaic-viewer polygons and is the "Panel N"
     prefix of the Telescopius/text export, via `Mosaic.panel_numbers`). Then
     the frames a stack's op works on ("light H 300 s", "dark 300 s"), or else
-    the filter the node carries. Blank beats the opaque node id. Best-effort,
-    never raises; duck-typed so it stays a local read of `node.args`, not a
-    type dependency."""
+    the filter the node is handed. Blank beats the opaque node id.
+    Best-effort, never raises; duck-typed so it stays a local read of
+    `node.args`, not a type dependency."""
     try:
         args = getattr(node, "args", ()) or ()
         parts = []
@@ -446,18 +451,23 @@ def _node_description(node) -> str | None:
         )
         if mosaic is not None:
             panels = mosaic.panel_numbers()
-            target = next((a for a in args if getattr(a, "id", None) in panels), None)
+            # Not the mosaic itself: it is named after its oldest panel, so
+            # its id is that panel's, and a mosaic-wide step is no panel's.
+            target = next((a for a in args if a is not mosaic and getattr(a, "id", None) in panels), None)
             if target is not None:
                 parts.append(f"Panel {panels[target.id]}")
         stack = next((a for a in args if hasattr(a, "contents") and getattr(a, "image_type", None)), None)
         if stack is not None:
             exposure = getattr(stack, "exposure", None)
-            parts.append(" ".join(str(x) for x in (
-                stack.image_type, getattr(stack, "filter", None),
-                f"{exposure:g} s" if exposure and exposure >= 0.01 else None,   # a bias has none to speak of
+            parts.append(" ".join(x for x in (
+                str(stack.image_type), _said(getattr(stack, "filter", None)),
+                f"{exposure:.3g} s" if exposure and exposure >= 0.01 else None,   # a bias has none to speak of
             ) if x))
-        else:
-            filter = _filter_of(node)
+        elif not getattr(getattr(node.task, "_function", node.task), "_tap_filter", None) \
+                and not getattr(node.task, "_tap_filter", None):
+            # A filter the op was handed, not one it declares to route its tap
+            # by (`@node(filter="RGB")` on a colour image made of S, H and O).
+            filter = _said(_filter_of(node))
             if filter:
                 parts.append(filter)
         return " · ".join(parts) or None
