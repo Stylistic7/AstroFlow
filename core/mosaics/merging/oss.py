@@ -268,9 +268,62 @@ def _equalize_sky(crops, masks, pedestal) -> "float | None":
     return target
 
 
+def _without_background(crop: np.ndarray, mask: np.ndarray) -> None:
+    """Subtract, in place, the smooth surface under one preview panel: a
+    quadratic through a grid of cell medians, refitted three times to the
+    half of the cells lying lowest against it, which is sky wherever half
+    the panel is. An uncalibrated subframe carries its night's gradient and
+    its vignetting, and no two panels carry the same."""
+    h, w = crop.shape
+    cell = max(4, min(h, w) // 24)
+    ys, xs, levels = [], [], []
+    for y in range(0, h - cell + 1, cell):
+        for x in range(0, w - cell + 1, cell):
+            inside = mask[y:y + cell, x:x + cell]
+            if inside.mean() > 0.9:
+                ys.append(y + cell / 2); xs.append(x + cell / 2)
+                levels.append(np.median(crop[y:y + cell, x:x + cell][inside]))
+    if len(levels) < 12:      # too little of the panel to tell a surface from the scene
+        crop[mask] -= np.float32(np.median(crop[mask]))
+        return
+    ys, xs, levels = np.array(ys), np.array(xs), np.array(levels)
+
+    def terms(y, x):
+        u, v = x / w - 0.5, y / h - 0.5
+        return np.stack([np.ones_like(u), u, v, u * u, v * v, u * v], axis=-1)
+
+    design = terms(ys, xs)
+    sky = np.ones(len(levels), bool)
+    for _ in range(4):
+        surface, *_ = np.linalg.lstsq(design[sky], levels[sky], rcond=None)
+        above = levels - design @ surface
+        sky = above <= np.median(above)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    np.subtract(crop, (terms(yy, xx) @ surface).astype(np.float32), out=crop, where=mask)
+
+
+def _level_previews(crops, masks, gains, pedestal: float) -> None:
+    """Bring raw subframe panels to one level and one brightness, in place:
+    each loses its own background (`_without_background`), is divided by its
+    `gains` entry relative to the panels' median (None: taken as the median),
+    and gets the shared `pedestal`."""
+    known = [g for g in gains if g]
+    middle = float(np.median(known)) if known else 1.0
+    tiny = np.finfo(np.float32).tiny
+    for crop, mask, gain in zip(crops, masks, gains):
+        if crop is None:
+            continue
+        _without_background(crop, mask)
+        np.multiply(crop, np.float32(middle / (gain or middle)), out=crop, where=mask)
+        np.add(crop, np.float32(pedestal), out=crop, where=mask)
+        # Hold the mask: a pixel pushed to <= 0 would read as no-data.
+        np.maximum(crop, tiny, out=crop, where=mask)
+
+
 def _blend_many(paths: list[Path], level_solve: "str | None" = None,
                 pedestal: float = _UNSET_PEDESTAL,
-                depth_weighted: bool = False) -> np.ndarray:
+                depth_weighted: bool = False,
+                gains: "list[float | None] | None" = None) -> np.ndarray:
     """Variadic distance-weighted blend (gains arrive pre-calibrated).
 
     `depth_weighted` multiplies each panel's distance weight by its inverse
@@ -321,8 +374,10 @@ def _blend_many(paths: list[Path], level_solve: "str | None" = None,
         the tilt is fit to scene, not sky (A/B 2026-08-26, 8-15x worse
         block-sky-spread).
       * "quantile" — the absolute lower-quantile sky equalization
-        (`_equalize_sky`); scene-biased in fields with no empty sky, kept
-        for the Subframe previews.
+        (`_equalize_sky`); scene-biased in fields with no empty sky.
+      * "preview"  — raw subframes (`_level_previews`, with one entry of
+        `gains` per panel): each panel's own background surface out, then
+        one brightness. A single panel is levelled too.
       * None       — no matching at all. For the STARS layer: additive
         offsets cancel exactly in `stars = channel − starless`, and star
         flux is multiplicatively calibrated upstream (SPFC), so panels
@@ -330,7 +385,7 @@ def _blend_many(paths: list[Path], level_solve: "str | None" = None,
         into a zero-background image (its "sky" estimator would read star
         wings, not sky).
     """
-    if len(paths) == 1:
+    if len(paths) == 1 and level_solve != "preview":
         # No equalization: with one panel there is nothing to agree WITH,
         # and single-panel passthrough is a contract (test_oss_blend).
         arr, (x0, y0), (cw, ch) = read_placed_panel(paths[0])
@@ -370,6 +425,8 @@ def _blend_many(paths: list[Path], level_solve: "str | None" = None,
         _apply_level_offsets(crops, masks, offsets, pedestal)
     elif level_solve == "quantile":
         _equalize_sky(crops, masks, pedestal)
+    elif level_solve == "preview":
+        _level_previews(crops, masks, gains, pedestal)
     else:
         assert level_solve is None, f"unknown level_solve mode {level_solve!r}"
 
@@ -496,6 +553,20 @@ def merge_stars_scope(mosaic, filter, viewbox, config, targets, *stars):
     return merge_images_stars(mosaic, filter, *placed)
 
 
+def preview_gain(frame) -> "float | None":
+    """How bright one raw frame renders a given surface brightness, in ADU
+    per pixel: what its stars measured against Gaia (the median `scale` of its
+    `star_photometry` sidecar section: sky transparency, exposure, aperture)
+    times the sky one of its pixels covers. None when the frame has no star
+    photometry. The section is written with the frame's plate solution, which
+    a placed frame has."""
+    from metadata.star_photometry import COLUMNS, read_star_photometry
+    stars = read_star_photometry(frame.filename)
+    if stars is None or not len(stars):
+        return None
+    return float(np.median(stars[:, COLUMNS.index("scale")])) * frame.plate_solution.image_scale ** 2
+
+
 @node(
     display="Mosaic",
     private=True,
@@ -504,25 +575,30 @@ def merge_stars_scope(mosaic, filter, viewbox, config, targets, *stars):
 def merge_images_subframe(
     mosaic: Mosaic, filter: str, *inputs, out: TiffFilePath,
 ) -> Produced:
-    """The Subframe preview pipeline's mosaic merge — the SAME distance-weighted
-    blend as `merge_images_oss` (`_blend_many`), emitting the preview
-    pipeline's per-filter mosaic (`display="Mosaic"`: the linear image the
-    channel finishes read, the same name the PI pipeline's post-processed
-    channel carries) instead of the final Mosaic Starless deliverable.
+    """The Subframe preview pipeline's mosaic merge: the placed panels, then
+    the raw frame each was placed from, in the same order.
 
-    Subframe panels are tiny (downscaled), so this variadic single-call blend
-    over every placed panel is near-instant. One call per (mosaic, filter) →
-    one output file in `merge_images_subframe/`."""
-    assert len(inputs) >= 1
+    The frames are uncalibrated and each is one exposure of its own night, so
+    before the distance-weighted blend (`_blend_many`) every panel loses its
+    own smooth background and is brought to one brightness by what its stars
+    measured against Gaia (`preview_gain`). What a flat would remove (the Hα
+    filter's fringes, dust) stays: a preview shows the frames as they are.
+
+    Emits the preview pipeline's per-filter mosaic (`display="Mosaic"`: the
+    linear image the channel finishes read). Panels are tiny, so one call
+    blends them all: one output file per (mosaic, filter)."""
+    assert len(inputs) >= 2 and len(inputs) % 2 == 0
+    inputs, frames = inputs[:len(inputs) // 2], inputs[len(inputs) // 2:]
     # `*inputs` MUST flow into the call_hash so distinct panel sets get distinct
     # filenames (no writer races / half-written TIFFs).
     paths = [i.filename.resolve(strict=True) for i in inputs]
     # The panels are raw 16-bit lights (ADU), but the finishes read the 0-1
     # linear gauge (sky at the house pedestal, saturation at 1.0) and clamp
     # their stretch to it — in ADU every pixel sat above white (2026-10-07).
-    # Equalise the sky to the pedestal in ADU, then scale onto the gauge.
+    # Level to the pedestal in ADU, then scale onto the gauge.
     from stacks.post_processing.background_pedestal import DEFAULT_PEDESTAL
-    acc = _blend_many(paths, level_solve="quantile", pedestal=float(DEFAULT_PEDESTAL) * _ADU_FULL_SCALE)
+    acc = _blend_many(paths, level_solve="preview", pedestal=float(DEFAULT_PEDESTAL) * _ADU_FULL_SCALE,
+                      gains=[preview_gain(frame) for frame in frames])
     acc /= _ADU_FULL_SCALE
     assert not np.isnan(np.min(acc))
 

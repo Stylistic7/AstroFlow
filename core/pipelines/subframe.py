@@ -39,8 +39,8 @@ from targets.types import Target
 
 
 # How `place_image` puts a subframe on the preview canvas (`mosaics.placement.
-# astroflow._averaged`): a term of `subframe_channel`'s key.
-PLACEMENT = "averaged in blocks"
+# astroflow._averaged`, `_place_coarsely`): a term of `subframe_channel`'s key.
+PLACEMENT = "averaged in blocks, positions solved every 16th pixel"
 
 
 @node(resources={"diskcache": 0.001})
@@ -65,9 +65,9 @@ def subframe_channel(stack: Stack) -> ImageMetadata:
     inner ops run via `._function`: pure lookups (frames sorted by star
     count; sidecar-restored metadata), no nested dispatch."""
     import dataclasses
-    # In the body so that it is in this op's key: every preview placed before
-    # `place_image` averaged a subframe onto the coarse canvas is re-made.
-    assert PLACEMENT == "averaged in blocks"
+    # In the body so that it is in this op's key: a change to how a subframe
+    # is placed re-makes every preview.
+    assert PLACEMENT == "averaged in blocks, positions solved every 16th pixel"
     path = get_stack_subframe_image._function(stack)
     meta = compute_image_metadata._function(path)
     return dataclasses.replace(meta, content_hash="")
@@ -149,7 +149,9 @@ def for_mosaic(mosaic, config):
 @subgraph
 def subframe_scope(mosaic, filter, viewbox, config, targets, *channels):
     """One filter's preview mosaic: each panel's representative subframe
-    placed, then merged. The Subframe twin of `mosaics.merging.oss.merge_scope`."""
+    placed, then merged with the frames themselves beside them (the merge
+    reads each frame's star measurements to match the panels' brightness).
+    The Subframe twin of `mosaics.merging.oss.merge_scope`."""
     placed = [place_image(mosaic, target, filter, viewbox, config, channel)
               for target, channel in zip(targets, channels)]
-    return merge_images_subframe(mosaic, filter, *placed)
+    return merge_images_subframe(mosaic, filter, *placed, *channels)

@@ -198,7 +198,9 @@ def test_averaging_keeps_every_feature_where_it_was():
     expected = full[: h * 8 : 8, : w * 8 : 8]
     both = (coarse[5:-5, 5:-5] != 0) & (expected[5:-5, 5:-5] != 0)
     assert both.sum() > 5000
-    assert np.abs(coarse[5:-5, 5:-5] - expected[5:-5, 5:-5])[both].max() < 0.5
+    # one coarse pixel spans 8 source pixels, 40 units of this ramp; positions are
+    # filled in between every 16th pixel, here a sixth of the field apart
+    assert np.abs(coarse[5:-5, 5:-5] - expected[5:-5, 5:-5])[both].max() < 1.0
 
 
 def test_a_canvas_at_the_source_scale_is_not_averaged():
@@ -208,3 +210,40 @@ def test_a_canvas_at_the_source_scale_is_not_averaged():
     plain, _, _ = _project_in_tiles(vb, interp, wcs)
     from mosaics.placement.astroflow import place_tile
     assert np.array_equal(plain[:_TILE, :_TILE], place_tile(vb, 0, 0, wcs, interp, False)[2][:plain.shape[0], :plain.shape[1]][:_TILE, :_TILE])
+
+
+def test_positions_solved_every_sixteenth_pixel_are_the_positions_solved_at_each():
+    """On a coarse canvas the plate solution is evaluated on a grid and filled
+    in between (`_place_coarsely`). Filled in, the source positions are the
+    ones evaluated pixel by pixel to a twentieth of a canvas pixel, here with
+    the grid's points a sixth of a 10 degree field apart at declination 60:
+    far coarser than a preview's, whose points are a tenth of a degree apart."""
+    from mosaics.placement import astroflow
+    nx = ny = 800
+    wcs = _make_tan_wcs(100.0, 60.0, 10.0, nx, ny)
+    vb = _coarse_viewbox(_make_viewbox_for_wcs(wcs, nx, ny), 8)
+    size = astroflow._TILE_SIZE
+    points = int(np.ceil(size / astroflow._COARSE_STEP)) + 1
+
+    def solved(steps, stride):
+        span = np.arange(steps) * stride * vb.resolution
+        xx, yy = np.meshgrid(vb.x_min + span, vb.y_min + span, indexing="xy")
+        ras, decs = vb.projection.unproject(xx, yy)
+        return wcs.all_world2pix(np.degrees(ras), np.degrees(decs), 0, quiet=True)
+
+    exact_x, exact_y = solved(size, 1)
+    grid_x, grid_y = solved(points, astroflow._COARSE_STEP)
+    assert np.abs(astroflow._between(grid_x, size) - exact_x).max() < 8 / 20     # 8 source pixels to a canvas pixel
+    assert np.abs(astroflow._between(grid_y, size) - exact_y).max() < 8 / 20
+
+
+def test_a_coarse_canvas_holds_no_data_outside_the_source():
+    """Beyond the source's outermost pixels the coarse placement writes the
+    no-data zero, never a value faded towards it."""
+    nx = ny = 800
+    image = np.full((ny, nx), 1000.0)
+    wcs = _make_tan_wcs(100.0, 0.0, 10.0, nx, ny)
+    vb = _coarse_viewbox(_enlarge_viewbox(_make_viewbox_for_wcs(wcs, nx, ny), 1), 8)
+    placed, _, _ = _project_in_tiles(vb, _make_interpolator(image), wcs)
+    assert (placed == 0).sum() > 1000 and (placed != 0).sum() > 5000
+    assert np.abs(placed[placed != 0] - 1000.0).max() < 0.01

@@ -65,13 +65,20 @@ def selected_counts_by_run(
 def get_light_frames_sorted_by_stars(
     stack: Stack,
 ) -> list[ImageMetadata]:
+    """Most stars first; among frames with as many, the quietest sky first.
+
+    The solver stops counting at 5,000 stars, which every frame of a rich
+    field reaches: by count alone the best frame was whichever came first,
+    and a frame taken through cloud represented two panels of a 24-panel
+    preview (2026-12-27). A clear sky is a dark one, and a dark one is quiet."""
     metadata = stack.all_metadata()
     assert all(f in metadata for f in stack.all_frames())
-    return sorted(
-        metadata,
-        key=lambda i: metadata[i].plate_solution.num_stars,
-        reverse=True,
-    )
+
+    def sky_noise(frame):
+        statistics = metadata[frame].statistics
+        return statistics.sky_rms if statistics is not None else float("inf")
+
+    return sorted(metadata, key=lambda i: (-metadata[i].plate_solution.num_stars, sky_noise(i)))
 
 
 def _compute_threshold_stars(metadata, all_frames, threshold: float) -> int:
