@@ -3,10 +3,13 @@
 
 The masters of the objects carted into a sharing folder are copied into it
 like every other product of theirs. What makes one of them a panel in
-somebody else's mosaic is this cluster's LIST: at the end of every full
-pass, `<folder>/_shared/masters/<cluster>.json` is rewritten to name exactly
+somebody else's mosaic is this cluster's LIST:
+`<folder>/_shared/masters/<cluster>.json` is rewritten to name exactly
 the post-stack-calibrated masters, made under the folder's recipe, that this
-cluster currently has and would lend.
+cluster currently has and would lend. That happens at the end of every full
+pass and, for the masters already in the folder, every few seconds while a
+pass runs: a panel is somebody else's to use as soon as it is stacked and
+solved, not when its maker has finished everything else it was doing.
 A master that is no longer named (stacked again under a new call hash, its
 stack quarantined, its frames deleted) stops being read by the others
 (`metadata.shared_masters`), and their mosaics form again without it. The
@@ -159,17 +162,19 @@ def stacks_carted(carted: list, ui_mosaics: dict, ui_targets: dict) -> set[str]:
             | {sid for tid in targets for sid in ui_targets.get(tid, {}).get("stack_ids", ())})
 
 
-def list_masters(ctx) -> None:
+def list_masters(ctx, send: bool = True) -> None:
     """Bring this cluster's list in each of its sharing folders up to date
     with its masters (see the module docstring), and the folder's copy of
     each listed master's sidecar up to date with what this cluster says of
-    it."""
+    it. `send=False`, while a pass runs: only the masters the run has
+    already copied into the folder are listed, and none is copied here, so
+    this never writes a file the run's own copy is writing."""
     from file_io.sidecar import sidecar_path_for
     from metadata.shared_masters import lists_dir
     from shared_output import session
     from shared_output.folder import read_json, write_json
     from products.done_record import sign
-    from shared_output.mirror import carry
+    from shared_output.mirror import _here, carry
 
     folders = session.folders()
     if not folders:
@@ -194,7 +199,7 @@ def list_masters(ctx) -> None:
         for rel in lendable(output_dir, masters, ui_stacks,
                             anyway=wanted if str(root) in folders_anyway else stacks_anyway):
             sign(output_dir / rel, shared.cluster)
-            if not carry(output_dir / rel, output_dir, root):
+            if not (carry(output_dir / rel, output_dir, root) if send else _here(root / rel, output_dir / rel)):
                 continue
             ours, theirs = sidecar_path_for(output_dir / rel), sidecar_path_for(root / rel)
             if theirs.read_bytes() != ours.read_bytes():

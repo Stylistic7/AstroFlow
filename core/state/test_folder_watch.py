@@ -114,3 +114,29 @@ def test_a_run_that_left_work_to_others_runs_again_after_a_while_whatever_arrive
     assert not watch.due()
     now[0] = LOOK_AGAIN_S
     assert watch.due()
+
+
+def test_a_busy_cluster_is_drained_for_other_peoples_masters_once_they_stop_arriving(monkeypatch, tmp_path):
+    from state.folder_watch import SHARING_QUIET_S
+    now, found = [0.0], {"waiting": frozenset()}
+    monkeypatch.setattr("shared_output.session.folders", lambda: {})
+    monkeypatch.setattr("shared_output.mirror.masters_waiting", lambda folders, out: found["waiting"])
+    ctx = SimpleNamespace(output_dir=tmp_path, sharing_folders=["/share"])
+    sharing = SharingWatch(clock=lambda: now[0])
+
+    def look(*waiting) -> bool:
+        found["waiting"] = frozenset(waiting)
+        return sharing.due(ctx, busy=True)
+
+    assert not look(("b.json", "1.fits"))                       # the first of a panel's masters
+    now[0] += 15
+    assert not look(("b.json", "1.fits"), ("b.json", "2.fits")) # the next: the wait starts again
+    now[0] += SHARING_QUIET_S - 1
+    assert not look(("b.json", "1.fits"), ("b.json", "2.fits"))
+    now[0] += 1
+    assert look(("b.json", "1.fits"), ("b.json", "2.fits"))     # nothing more for the quiet time
+    assert not look(("b.json", "1.fits"), ("b.json", "2.fits"))
+    # An idle cluster does not wait.
+    assert sharing.due(SimpleNamespace(output_dir=tmp_path, sharing_folders=["/share"]), busy=False) is False
+    found["waiting"] = frozenset({("b.json", "3.fits")})
+    assert sharing.due(ctx, busy=False)

@@ -40,6 +40,10 @@ RAW_QUIET_S = 120.0
 #: How often the sharing folders are looked at for other people's masters.
 SHARING_LOOK_S = 15.0
 
+#: How long what waits in them must stay as it is before a pass that is
+#: running is drained for it: a panel's masters arrive one by one.
+SHARING_QUIET_S = 30.0
+
 #: Names that never mean new data: sidecars, partial downloads, Finder litter.
 _IGNORED_SUFFIXES = (".json", ".part", ".tmp", ".lock")
 
@@ -80,13 +84,18 @@ class SharingWatch:
     cluster's master has arrived that this one has not brought in, or one
     it brought in is listed no longer (`mirror.masters_waiting`). Due once
     for each such state: the pass it starts brings the masters in, and
-    until that has happened the same answer is not given twice."""
+    until that has happened the same answer is not given twice. A cluster
+    that is `busy` is asked only when the state has stood for
+    `SHARING_QUIET_S`, so the masters of one panel, which its maker lists
+    one by one, drain a running pass once and not six times."""
 
-    def __init__(self):
+    def __init__(self, clock=time.monotonic):
         self._asked: frozenset = frozenset()
+        self._seen: tuple = (frozenset(), 0.0)      # what waits, and since when
+        self._clock = clock
         self._error = None
 
-    def due(self, ctx) -> bool:
+    def due(self, ctx, busy: bool = False) -> bool:
         from shared_output import session
         from shared_output.mirror import masters_waiting
         if ctx.output_dir is None or not (ctx.sharing_folders or []):
@@ -99,9 +108,16 @@ class SharingWatch:
                 self._error = repr(e)
                 log.warning("could not look at the sharing folders", error=repr(e))
             return False
-        due = bool(waiting) and waiting != self._asked
+        now = self._clock()
+        if waiting != self._seen[0]:
+            self._seen = (waiting, now)
+        if not waiting:
+            self._asked = waiting
+            return False
+        if waiting == self._asked or (busy and now - self._seen[1] < SHARING_QUIET_S):
+            return False
         self._asked = waiting
-        return due
+        return True
 
 
 class OthersWork:

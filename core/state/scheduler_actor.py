@@ -371,10 +371,10 @@ def _look_at_sharing_folders_and_maybe_restart(sharing) -> None:
     the pass that brings them in."""
     from context import context
 
-    if not sharing.due(context):
+    state = ray.get_actor("state", namespace=_get_namespace())
+    if not sharing.due(context, busy=ray.get(state.is_busy.remote())):
         return
     print("### other people's masters changed in a sharing folder: draining graph")
-    state = ray.get_actor("state", namespace=_get_namespace())
     ray.get(state.drain_and_restart.remote())
 
 

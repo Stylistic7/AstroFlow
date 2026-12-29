@@ -159,6 +159,8 @@ class StateActor:
 
             from web_server.backend.announcer import announce
             announce("compute_graph_status")
+            if completeness:
+                self._list_masters_so_far()
 
         from dependency_graph.workflow_graph_adapter import store_node_status
         graph.node_status_fn = store_node_status
@@ -232,6 +234,21 @@ class StateActor:
         # ephemerals by the in-run GC, foreign debris by the janitor. Nothing
         # else in the output folder is ever deleted for the user.
         return state, [Action(type="announce", message="reload_data")]
+
+    def _list_masters_so_far(self) -> None:
+        """While a pass runs: the masters it has finished and copied into a
+        sharing folder are listed there for the others, every few seconds
+        (`stacks.publish_shared`). Never lets a folder problem fail the pass."""
+        import time
+        from state.folder_watch import SHARING_LOOK_S
+        if not context.sharing_folders or time.monotonic() - getattr(self, "_listed_at", 0.0) < SHARING_LOOK_S:
+            return
+        self._listed_at = time.monotonic()
+        try:
+            from stacks.publish_shared import list_masters
+            list_masters(context, send=False)
+        except Exception as e:
+            print(f"### listing this cluster's masters failed: {e!r}")
 
     def _look_again(self) -> None:
         """Other clusters sharing the output folder are making part of what
