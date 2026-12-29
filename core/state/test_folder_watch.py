@@ -5,7 +5,7 @@ import time
 
 from types import SimpleNamespace
 
-from state.folder_watch import FolderWatcher, SharingWatch, meaningful
+from state.folder_watch import FolderWatcher, OthersWork, SharingWatch, meaningful
 
 
 def test_sidecars_partials_and_hidden_files_are_not_data():
@@ -92,3 +92,25 @@ def test_a_sharing_folder_that_cannot_be_read_asks_for_nothing(monkeypatch, tmp_
         raise OSError("the volume is gone")
     monkeypatch.setattr("shared_output.session.folders", unreadable)
     assert not SharingWatch().due(SimpleNamespace(output_dir=tmp_path, sharing_folders=["/share"]))
+
+
+def test_a_run_that_left_work_to_others_runs_again_when_what_they_finished_has_arrived(monkeypatch):
+    now, there = [0.0], {"a/1.fits"}
+    monkeypatch.setattr("shared_output.mirror.finished_products", lambda folders, known: set(there))
+    watch = OthersWork(["/share"], clock=lambda: now[0])
+    assert not watch.due()                                      # nothing new since the run
+    there.add("merge/2.fits")
+    assert not watch.due()                                      # something arrived: more may follow
+    there.add("merge/3.fits")
+    assert not watch.due()
+    assert watch.due()                                          # a look with nothing more
+
+
+def test_a_run_that_left_work_to_others_runs_again_after_a_while_whatever_arrived(monkeypatch):
+    from shared_output.session import LOOK_AGAIN_S
+    now = [0.0]
+    monkeypatch.setattr("shared_output.mirror.finished_products", lambda folders, known: set())
+    watch = OthersWork(["/share"], clock=lambda: now[0])
+    assert not watch.due()
+    now[0] = LOOK_AGAIN_S
+    assert watch.due()

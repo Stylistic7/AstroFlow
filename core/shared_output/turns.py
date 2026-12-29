@@ -19,13 +19,21 @@ The executor asks once per unit that is not already in the folder
   (`products.done_record`) or, if that cluster has stopped, takes the unit
   over.
 
+The units of one object SPREAD over the clusters working on it. Every
+cluster ranks the clusters that are up the same way for a unit
+(`claims.rank`), and one that is not first leaves the unit unclaimed for
+the folder's delay, so that the first can claim it. Without that, whoever
+asks a moment earlier holds every unit there is, and the others wait. A
+unit the first does not want (it is not making that object) is claimed
+when the delay has passed.
+
 Nothing here can stop two clusters doing the same unit now and then: a
 claim that has not arrived yet is not seen. That costs time and nothing
 else, since both write the same product under the same name.
 """
 from __future__ import annotations
 
-from shared_output.claims import Claims
+from shared_output.claims import Claims, rank
 from shared_output.folder import read_json
 
 
@@ -33,6 +41,7 @@ class Turns:
     def __init__(self, claims: Claims, beat_s: float = 30.0):
         self.claims, self.folder, self.beat_s = claims, claims.folder, beat_s
         self._claimed: dict[str, float] = {}        # unit -> when this cluster claimed it
+        self._left_until: dict[str, float] = {}     # unit -> until when it is left to a cluster placed before this one
         self._running: set[str] = set()
         self._others: list[str] = []
         self._last_beat = float("-inf")
@@ -49,6 +58,10 @@ class Turns:
             if holder not in (None, me):
                 self.elsewhere[unit] = holder
                 return holder
+            if min([me, *self._others], key=lambda cluster: rank(unit, cluster)) != me:
+                until = self._left_until.setdefault(unit, now + self.claims.settle_s)
+                if now < until:
+                    return until
             self.claims.claim(unit, 1)
             self._claimed[unit] = now
         settled = self._claimed[unit] + (self.claims.settle_s if self._others else 0.0)
@@ -68,6 +81,7 @@ class Turns:
         if self._claimed.pop(unit, None) is not None:
             self.claims.release(unit)
         self._running.discard(unit)
+        self._left_until.pop(unit, None)
 
     def close(self) -> None:
         for unit in list(self._claimed):

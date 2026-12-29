@@ -4,7 +4,7 @@ from file_io.sidecar import set_section
 from metadata.shared_masters import lists_dir
 from products.done_record import SECTION, record_of
 from shared_output.folder import Install, SharedFolder, write_json
-from shared_output.mirror import bring_in_masters, masters_waiting
+from shared_output.mirror import bring_in_masters, finished_products, masters_waiting
 from shared_output.session import ROOT
 
 ANA = Install("ana@example.org", "0.5")
@@ -62,3 +62,15 @@ def test_a_master_listed_no_longer_and_a_list_that_is_gone_wait_too(tmp_path):
     assert masters_waiting(folders, out) == {(name, "")}
     bring_in_masters(folders, out)
     assert masters_waiting(folders, out) == frozenset()
+
+
+def test_the_finished_products_in_a_folder_are_the_ones_that_have_arrived(tmp_path):
+    share = tmp_path / "share"
+    first, second = share / master(share, "abc"), share / master(share, "def")
+    all_of_it = second.read_bytes()
+    second.write_bytes(all_of_it[:100])                         # still arriving
+    (share / ROOT / "claims").mkdir(parents=True)
+    (share / "integrate" / "abc_tiles.tiff").write_bytes(b"a pyramid has no record of its own")
+    assert finished_products([share]) == {str(first)}
+    second.write_bytes(all_of_it)
+    assert finished_products([share], frozenset({str(first)})) == {str(first), str(second)}

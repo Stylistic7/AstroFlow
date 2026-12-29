@@ -185,3 +185,20 @@ def masters_waiting(folders: dict, output_dir: Path) -> frozenset:
         if stale.name not in named:
             waiting.add((stale.name, ""))
     return frozenset(waiting)
+
+
+def finished_products(folders, known: frozenset = frozenset()) -> set[str]:
+    """The finished images in `folders`, whoever made them: each one that
+    has arrived (`done_record.arrived`), as its path. `known`: the ones
+    found before, which are not read again."""
+    from metadata.shared_masters import _IMAGE_SUFFIXES
+    from products.done_record import arrived
+    from shared_output.session import ROOT
+    found = set()
+    for root in folders:
+        for path in Path(root).rglob("*"):
+            if (path.suffix.lower() in _IMAGE_SUFFIXES and not path.name.startswith(".")
+                    and path.relative_to(root).parts[0] != ROOT
+                    and (str(path) in known or arrived(path))):
+                found.add(str(path))
+    return found

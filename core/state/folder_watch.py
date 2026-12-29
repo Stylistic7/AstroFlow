@@ -104,6 +104,38 @@ class SharingWatch:
         return due
 
 
+class OthersWork:
+    """After a run that left units of work to other clusters
+    (`shared_output.turns`): whether to run again now. It is time when a
+    product somebody finished has arrived in a sharing folder since that
+    run and the look after it found no more arriving, and in any case
+    after `LOOK_AGAIN_S`, to take over what the others dropped."""
+
+    def __init__(self, folders, clock=time.monotonic):
+        from shared_output.session import LOOK_AGAIN_S
+        self._folders, self._clock = list(folders), clock
+        self._known = frozenset(self._finished())
+        self._arriving = False
+        self._latest = clock() + LOOK_AGAIN_S
+
+    def _finished(self) -> set:
+        from shared_output.mirror import finished_products
+        try:
+            return finished_products(self._folders, getattr(self, "_known", frozenset()))
+        except OSError:
+            return set(getattr(self, "_known", ()))    # a folder that cannot be read has nothing new
+
+    def due(self) -> bool:
+        if self._clock() >= self._latest:
+            return True
+        new = self._finished() - self._known
+        self._known |= new
+        if new:
+            self._arriving = True       # more of the same unit may be on its way: one quiet look first
+            return False
+        return self._arriving
+
+
 class FolderWatcher:
     """Recursive OS watches on `folders` ({path: quiet_s}); `on_settled()`
     runs (on the watcher's own thread) once every folder that saw a

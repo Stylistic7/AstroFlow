@@ -235,21 +235,26 @@ class StateActor:
 
     def _look_again(self) -> None:
         """Other clusters sharing the output folder are making part of what
-        this run wanted: run again in a while, to use what they finished and
-        to take over what they dropped. One timer however many runs ask."""
-        from threading import Timer
-        from shared_output.session import LOOK_AGAIN_S
+        this run wanted: run again when something they finished has arrived,
+        to use it, and in a while whatever happens, to take over what they
+        dropped (`folder_watch.OthersWork`). One watch however many runs ask."""
+        import time
+        from threading import Thread
+        from shared_output import session
+        from state.folder_watch import SHARING_LOOK_S, OthersWork
         if getattr(self, "_again", None) is not None and self._again.is_alive():
             return
+        watch = OthersWork(session.folders())
 
         def go():
+            while not watch.due():
+                time.sleep(SHARING_LOOK_S)
             with self._cv:
                 queued = any(a.get("type") == "run_entire_graph" for a in self._q)
             if not queued:
                 self.enqueue(Action(type="run_entire_graph"))
 
-        self._again = Timer(LOOK_AGAIN_S, go)
-        self._again.daemon = True
+        self._again = Thread(target=go, name="others-work", daemon=True)
         self._again.start()
 
     # TODO: Complete this. The goal is to iterate over the graph's dry run result,
