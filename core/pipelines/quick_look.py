@@ -14,7 +14,7 @@ the full pipeline's; a finish's stars slider has nothing to work on.
 from pipelines.framework import register
 from pipelines.hybrid_siril_graxpert_oss_mosaic import channel, post_processed_master
 
-PIPELINE = "Quick Look (free tools only)"
+PIPELINE = "Quick Look"
 
 for_stack, for_target, for_mosaic, for_sky = register(PIPELINE, post_processed_master,
                                                       channel=channel, rc_astro=False)

@@ -1,4 +1,4 @@
-"""`Quick Look (free tools only)`: the Siril pipeline without the steps
+"""`Quick Look`: the Siril pipeline without the steps
 that need the RC Astro tools."""
 from types import SimpleNamespace
 
@@ -7,7 +7,7 @@ from pipelines.registry import registered_pipeline_names
 
 
 def test_quick_look_is_offered():
-    assert "Quick Look (free tools only)" in registered_pipeline_names()
+    assert "Quick Look" in registered_pipeline_names()
 
 
 def test_without_separation_the_channels_are_merged_as_they_are(monkeypatch):
