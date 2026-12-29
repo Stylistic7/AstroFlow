@@ -6,12 +6,9 @@ import { useParams } from "react-router-dom";
 
 import {
 	Box,
-	Divider,
 	IconButton,
 	Paper,
 	Snackbar,
-	Tab,
-	Tabs,
 	Tooltip,
 	Typography,
 } from "@mui/material";
@@ -32,6 +29,7 @@ import ConcernsBadge from "./ConcernsBadge.jsx";
 import darkTheme from "./theme.js";
 import { useFinishes, useValidFinish } from "./useVersions.js";
 import { buildApiUrl } from "./urls.js";
+import { PageTools, usePageView } from "./pageView.js";
 
 
 export default function MosaicViewer() {
@@ -40,12 +38,16 @@ export default function MosaicViewer() {
     // does, and every API here is keyed by (objectType, objectId). The
     // mosaic-only chrome (outline, panel numbers, depth, Telescopius) is
     // hidden on target pages.
+    //
+    // The page is the image or the workflow graph, as the breadcrumb bar's
+    // view pill says; its tools are drawn in that bar too (`PageTools`),
+    // the image's only while the image is shown.
     const { mosaic_id, target_id, pipeline, finish } = useParams();
     const objectType = target_id ? "target" : "mosaic";
     const objectId = target_id ?? mosaic_id;
     const { stacks, targets, mosaics, computeGraphStatus } = useContext(AstroFlowContext);
 
-	const [tabIndex, setTabIndex] = useState(0);
+	const [view] = usePageView(["image", "graph"]);
 	const [showOutline, setShowOutline] = useState(true);
 	const [showPanelNumbers, setShowPanelNumbers] = useState(false);
 	const [showDepth, setShowDepth] = useState(false);
@@ -112,41 +114,52 @@ export default function MosaicViewer() {
 				mosaic={mosaic}
 			/>}
 
-			{/* Pipeline / finish switching is handled by the pill crumbs in
-			    AstroFlowBreadcrumbs. */}
-
-			{/* Control bar */}
-			<Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 2, py: 1 }}>
-				{mosaic && <>
-					<ToggleIconButton
-						name="outline"
-						icon={<FullscreenIcon />}
-						checked={showOutline}
-						handleChange={() => setShowOutline((v) => !v)}
+			{/* Pipeline, view and finish switching is handled by the pill
+			    crumbs in AstroFlowBreadcrumbs. */}
+			<PageTools>
+				{view === "image" && <>
+					{mosaic && <>
+						<ToggleIconButton
+							name="outline"
+							icon={<FullscreenIcon />}
+							checked={showOutline}
+							handleChange={() => setShowOutline((v) => !v)}
+						/>
+						<ToggleIconButton
+							name="panel numbers"
+							icon={<PinIcon />}
+							checked={showPanelNumbers}
+							handleChange={() => setShowPanelNumbers((v) => !v)}
+						/>
+						<ToggleIconButton
+							name="depth: hours to uniform"
+							icon={<MoreTimeIcon />}
+							checked={showDepth}
+							handleChange={() => setShowDepth((v) => !v)}
+						/>
+					</>}
+					{/* Peak brightness is the ONE global uniform: the finish shader
+					    ends in `rgb * globals.peakBrightness`, whatever the finish.
+					    `HdrControls` self-gates on real display capability. */}
+					<HdrControls
+						hdrCapable={hdrCapable}
+						hdrEnabled={hdrEnabled}
+						setHdrEnabled={setHdrEnabled}
+						peakBrightness={peakBrightness}
+						setPeakBrightness={setPeakBrightness}
 					/>
-					<ToggleIconButton
-						name="panel numbers"
-						icon={<PinIcon />}
-						checked={showPanelNumbers}
-						handleChange={() => setShowPanelNumbers((v) => !v)}
-					/>
-					<ToggleIconButton
-						name="depth: hours to uniform"
-						icon={<MoreTimeIcon />}
-						checked={showDepth}
-						handleChange={() => setShowDepth((v) => !v)}
-					/>
+					<Tooltip title="Open this finish's inputs in PixInsight">
+						<span>
+							<IconButton
+								size="small"
+								onClick={openInPixInsight}
+								sx={{ color: 'text.secondary' }}
+							>
+								<LaunchIcon fontSize="small" />
+							</IconButton>
+						</span>
+					</Tooltip>
 				</>}
-				{/* Peak brightness is the ONE global uniform: the finish shader
-				    ends in `rgb * globals.peakBrightness`, whatever the finish.
-				    `HdrControls` self-gates on real display capability. */}
-				<HdrControls
-					hdrCapable={hdrCapable}
-					hdrEnabled={hdrEnabled}
-					setHdrEnabled={setHdrEnabled}
-					peakBrightness={peakBrightness}
-					setPeakBrightness={setPeakBrightness}
-				/>
 				{mosaic && <Tooltip title="Export to Telescopius">
 					<IconButton
 						size="small"
@@ -156,40 +169,13 @@ export default function MosaicViewer() {
 						<ShareIcon fontSize="small" />
 					</IconButton>
 				</Tooltip>}
-				<Tooltip title="Open this finish's inputs in PixInsight">
-					<span>
-						<IconButton
-							size="small"
-							onClick={openInPixInsight}
-							sx={{ color: 'text.secondary' }}
-						>
-							<LaunchIcon fontSize="small" />
-						</IconButton>
-					</span>
-				</Tooltip>
 				<ConcernsBadge
 					objectType={objectType}
 					objectId={objectId}
 					pipeline={pipeline}
 					filter={role}
 				/>
-			</Box>
-
-			{/* Tabs */}
-			<Box sx={{ backgroundColor: "rgba(255,255,255,0.05)", px: 2 }}>
-				<Tabs
-					value={tabIndex}
-					onChange={(_e, newIndex) => setTabIndex(newIndex)}
-					indicatorColor="primary"
-					textColor="primary"
-					variant="scrollable"
-					scrollButtons="auto"
-				>
-					<Tab label="Merged" />
-					<Tab label="Graph" />
-				</Tabs>
-			</Box>
-			<Divider />
+			</PageTools>
 			<Snackbar
 				open={openNote !== null}
 				autoHideDuration={8000}
@@ -198,10 +184,9 @@ export default function MosaicViewer() {
 				anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
 			/>
 
-			{/* Tab content */}
 			<Box sx={{ flex: 1, p: 3, minHeight: 0, position: "relative" }}>
 				<Box
-					hidden={tabIndex !== 0}
+					hidden={view !== "image"}
 					sx={{
 						height: "100%",
 						overflow: "hidden",
@@ -224,7 +209,7 @@ export default function MosaicViewer() {
 				</Box>
 
 				<Box
-					hidden={tabIndex !== 1}
+					hidden={view !== "graph"}
 					sx={{
 						height: "100%",
 						overflow: "auto",

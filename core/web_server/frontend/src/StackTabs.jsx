@@ -2,9 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Box,
-  Tabs,
-  Tab,
-  Divider,
   Paper,
   ToggleButton,
   ToggleButtonGroup,
@@ -15,6 +12,7 @@ import RunsTab from './RunsTab.jsx';
 import WorkflowGraph from './WorkflowGraph.jsx';
 import darkTheme from './theme.js';
 import { buildApiUrl } from './urls.js';
+import { usePageView } from './pageView.js';
 
 function QualityFilterInfo({ stack_id }) {
   const [decision, setDecision] = useState(null);
@@ -92,7 +90,8 @@ const StackTabs = ({ stack_type, stack, stack_id, pipeline, finish }) => {
   const graphUrl = stack_type === 'stack' && hierarchy.length > 1 && pipeline
     ? `${buildApiUrl('/api/workflow_graph', hierarchy, null)}/${encodeURIComponent(pipeline)}`
     : null;
-  const [tabIndex, setTabIndex] = useState(0);
+  // Which of the three the page shows is the breadcrumb bar's view pill.
+  const [view] = usePageView(['image', 'runs', 'graph']);
 
   return (
     <Paper
@@ -107,28 +106,12 @@ const StackTabs = ({ stack_type, stack, stack_id, pipeline, finish }) => {
         minHeight: 0,
       }}
     >
-      <Box sx={{ backgroundColor: 'rgba(255,255,255,0.05)', px: 2 }}>
-        <Tabs
-          value={tabIndex}
-          onChange={(_e, newIndex) => setTabIndex(newIndex)}
-          indicatorColor="primary"
-          textColor="primary"
-          variant="scrollable"
-          scrollButtons="auto"
-        >
-          <Tab label="Stacked" />
-          {(stack_type === 'stack') && <Tab label="Runs" />}
-          {graphUrl && <Tab label="Graph" />}
-        </Tabs>
-      </Box>
-      <Divider />
-
       <Box sx={{ flex: 1, p: 3, minHeight: 0, position: 'relative' }}>
-        <Box hidden={tabIndex !== 0} sx={{ height: '100%', overflow: 'hidden', position: 'absolute', inset: 0, p: 3 }}>
+        <Box hidden={view !== 'image'} sx={{ height: '100%', overflow: 'hidden', position: 'absolute', inset: 0, p: 3 }}>
           {/* Nested flex: `display: flex`
               on the outer Box would override `hidden`'s `display: none`
-              (sx wins specificity), leaving this tab rendered under the
-              Runs tab. */}
+              (sx wins specificity), leaving the image rendered under the
+              runs. */}
           <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
             {stack_type === 'stack' && <QualityFilterInfo stack_id={stack_id} />}
             <Box sx={{ flex: 1, minHeight: 0 }}>
@@ -142,11 +125,11 @@ const StackTabs = ({ stack_type, stack, stack_id, pipeline, finish }) => {
           </Box>
         </Box>
 
-        <Box hidden={tabIndex !== 1} sx={{ height: '100%', overflow: 'auto', position: 'absolute', inset: 0, p: 3 }}>
+        <Box hidden={view !== 'runs'} sx={{ height: '100%', overflow: 'auto', position: 'absolute', inset: 0, p: 3 }}>
           <RunsTab stack={stack} />
         </Box>
 
-        {graphUrl && <Box hidden={tabIndex !== 2} sx={{ height: '100%', overflow: 'auto', position: 'absolute', inset: 0, p: 3 }}>
+        {graphUrl && <Box hidden={view !== 'graph'} sx={{ height: '100%', overflow: 'auto', position: 'absolute', inset: 0, p: 3 }}>
           <WorkflowGraph theme={darkTheme} url={graphUrl} />
         </Box>}
       </Box>

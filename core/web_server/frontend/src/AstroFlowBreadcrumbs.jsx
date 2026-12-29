@@ -12,6 +12,8 @@ import AutoAwesomeMosaicIcon from '@mui/icons-material/AutoAwesomeMosaic';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import ColorLensIcon from '@mui/icons-material/ColorLens';
+import FilterAltIcon from '@mui/icons-material/FilterAlt';
+import PreviewIcon from '@mui/icons-material/Preview';
 import Link from '@mui/material/Link';
 import PanoramaHorizontalIcon from '@mui/icons-material/PanoramaHorizontal';
 import PublicIcon from '@mui/icons-material/Public';
@@ -27,6 +29,9 @@ import { useFinishes, useSkies } from './useVersions.js';
 import { skyPath } from './sky/AllSkyPage.jsx';
 import { filterLabel } from './filters.js';
 import { PipelineLabel, useVariants } from './variants.js';
+import { PAGE_TOOLS, VIEW_LABELS, usePageView } from './pageView.js';
+
+const ALL_FILTERS = 'All filters';
 
 function capitalizeFirst(str) {
     return str.charAt(0).toUpperCase() + str.slice(1);
@@ -217,9 +222,26 @@ export default function AstroFlowBreadcrumbs() {
         .map((p) => p.name);
     const skyPipelineExists = (name) => skyFiltersOf(name).some((f) => f.published);
 
+    // The view pill: what the page shows of the object. A mosaic or a
+    // target under a pipeline has its image and its workflow graph; a stack
+    // has its runs too, and a graph only as part of a target's or a
+    // mosaic's (a bare stack names no cart entry).
+    const views = onSky ? ['image']
+        : (viewerObjectType === 'mosaic' || viewerObjectType === 'target') && pipeline ? ['image', 'graph']
+        : viewerObjectType === 'stack' ? ['image', 'runs', ...(pipeline && params.target_id ? ['graph'] : [])]
+        : ['image'];
+    const [view, setView] = usePageView(views);
+    // A graph is cut by filter, not by finish: a single-channel finish is
+    // named by its filter, so in the graph view the last pill offers those
+    // and the whole graph.
+    const role = currentFinishes.find((f) => f.name === finish)?.role ?? null;
+    const filterFinishes = currentFinishes.filter((f) => f.role).map((f) => f.name);
+    const wholeGraphFinish = currentFinishes.find((f) => !f.role)?.name;
+    const graphFilters = wholeGraphFinish ? [ALL_FILTERS, ...filterFinishes] : [];
+
     // Keep the current finish IF the new pipeline lists it; else land on
     // that pipeline's first (preferred) finish, so a pipeline switch never
-    // names a finish the target pipeline never built.
+    // names a finish the target pipeline never built. The view rides along.
     const goToPipeline = (nextPipeline) => {
         if (onSky) {
             const published = skyFiltersOf(nextPipeline).filter((f) => f.published).map((f) => f.filter);
@@ -230,7 +252,7 @@ export default function AstroFlowBreadcrumbs() {
         const names = (next?.finishes || []).map((f) => f.name);
         const f = names.includes(finish) ? finish : names[0];
         if (!f) return;
-        navigate(`${viewerPathPrefix}/${encodeURIComponent(nextPipeline)}/${encodeURIComponent(f)}`);
+        navigate(`${viewerPathPrefix}/${encodeURIComponent(nextPipeline)}/${encodeURIComponent(f)}${location.search}`);
     };
     const goToFinish = (f) => {
         if (onSky) {
@@ -238,7 +260,7 @@ export default function AstroFlowBreadcrumbs() {
             return;
         }
         if (finishNames.includes(f)) {
-            navigate(`${viewerPathPrefix}/${encodeURIComponent(pipeline)}/${encodeURIComponent(f)}`);
+            navigate(`${viewerPathPrefix}/${encodeURIComponent(pipeline)}/${encodeURIComponent(f)}${location.search}`);
             return;
         }
         const siblingId = target?.stack_ids?.find((sid) => stacks[sid]?.role === f);
@@ -246,7 +268,7 @@ export default function AstroFlowBreadcrumbs() {
         const prefix = params.mosaic_id
             ? `/mosaic/${params.mosaic_id}/target/${params.target_id}/stack/${siblingId}`
             : `/target/${params.target_id}/stack/${siblingId}`;
-        navigate(`${prefix}/${encodeURIComponent(pipeline)}/${encodeURIComponent(f)}`);
+        navigate(`${prefix}/${encodeURIComponent(pipeline)}/${encodeURIComponent(f)}${location.search}`);
     };
 
     // Determine the deepest (most specific) object for the quarantine toggle.
@@ -409,10 +431,37 @@ export default function AstroFlowBreadcrumbs() {
                         formatOption={(name) => <PipelineLabel name={name} variants={variants} inline />}
                     />
                 )}
+                {/* View pill: the object's image, its workflow graph, or a
+                    stack's runs. One option is no choice, so no pill. */}
+                {views.length > 1 && (
+                    <PillCrumb
+                        icon={<PreviewIcon sx={{ marginRight: '0.5em' }} />}
+                        options={views}
+                        active={view}
+                        exists={() => true}
+                        onPick={setView}
+                        fontColor={fontColor}
+                        activeColor={theme.palette.text.primary}
+                        formatOption={(v) => VIEW_LABELS[v]}
+                    />
+                )}
+                {/* In the graph view, the filter the graph is cut to. */}
+                {finish && view === 'graph' && graphFilters.length > 1 && (
+                    <PillCrumb
+                        icon={<FilterAltIcon sx={{ marginRight: '0.5em' }} />}
+                        options={graphFilters}
+                        active={role ? finish : ALL_FILTERS}
+                        exists={() => true}
+                        onPick={(f) => goToFinish(f === ALL_FILTERS ? wholeGraphFinish : f)}
+                        fontColor={fontColor}
+                        activeColor={theme.palette.text.primary}
+                        formatOption={(f) => (f === ALL_FILTERS ? f : filterLabel(f))}
+                    />
+                )}
                 {/* Finish pill — the display recipe the viewer composes
                     live. Single-channel finishes are named by filter role
                     and labelled like filters; composites show as-is. */}
-                {finish && (
+                {finish && view === 'image' && (
                     <PillCrumb
                         icon={<ColorLensIcon sx={{ marginRight: '0.5em' }} />}
                         options={finishOptions}
@@ -428,6 +477,9 @@ export default function AstroFlowBreadcrumbs() {
             {/* The page's object's actions, once, on this row: every page
                 about a stack, target or mosaic gets the same set, and no
                 page body repeats them. */}
+            {/* The page's own tools (`pageView.PageTools`): an image's
+                overlays, HDR and exports, while the image is what is shown. */}
+            <Box id={PAGE_TOOLS} sx={{ display: 'flex', alignItems: 'center', gap: 1, mr: 1 }} />
             {pageObjectType && (<>
                 <ShoppingCartMenu objectType={pageObjectType} objectId={pageObjectId} />
                 {pageObjectType !== "sky" && (<>

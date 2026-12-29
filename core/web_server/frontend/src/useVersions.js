@@ -65,8 +65,8 @@ export function useValidFinish(finishes, hierarchy, pipeline, finish) {
     const replacement = current && !current.finishes.some((f) => f.name === finish)
         ? current.finishes[0]?.name
         : null;
-    const to = replacement
-        ? buildUrl({ hierarchy, view: { pipeline, finish: replacement } })
+    const to = replacement   // the page's view (`?view=graph`) rides along
+        ? buildUrl({ hierarchy, view: { pipeline, finish: replacement } }) + window.location.search
         : null;
     useEffect(() => {
         if (to) navigate(to, { replace: true });

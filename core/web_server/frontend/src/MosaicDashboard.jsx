@@ -12,6 +12,7 @@
 import React, { useContext, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { Box, Paper, Typography, Divider, Button, Collapse, IconButton } from "@mui/material";
+import AccountTreeIcon from "@mui/icons-material/AccountTree";
 import DeleteSweepIcon from "@mui/icons-material/DeleteSweep";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 
@@ -161,6 +162,15 @@ export function PipelineSection({ objectType, objectId, pipeline, hierarchy, mas
                     <Typography variant="body2" sx={{ color: 'text.secondary', ml: 2 }}>{summary}</Typography>
                 )}
                 <Box sx={{ flexGrow: 1 }} />
+                {madeHere && (
+                    <Button
+                        size="small"
+                        startIcon={<AccountTreeIcon />}
+                        href={`${buildUrl({ hierarchy: pageHierarchy, view: { pipeline: pipeline.name, finish: pipeline.finishes[0].name } })}?view=graph`}
+                    >
+                        Graph
+                    </Button>
+                )}
                 {madeHere && (
                     <Button
                         size="small"
