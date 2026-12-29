@@ -15,6 +15,10 @@ moment, so the folder has to settle who makes what.
 
 With TWO_MACS_HANDS set, nothing is driven once each Mac has read its own
 frames: the rest is done by hand, in two browser windows, for a recording.
+
+With TWO_MACS_LEND_ANYWAY set, each Mac lends what is carted into the folder
+whatever the share check says of it, as its person would on the Folders page:
+frames with no flats make masters the check holds back.
 """
 import json
 import os
@@ -26,7 +30,7 @@ from pathlib import Path
 
 RECIPE = os.environ.get("TWO_MACS_RECIPE", "Two Macs (test)")   # the default is app/two_macs_pipeline.py
 LIMIT = int(os.environ.get("TWO_MACS_LIMIT_S", 3600))   # how long one step of the story may take
-HOME = "/Users/admin/two-macs"            # each Mac's own folders, made by two_macs.sh
+HOME = os.environ.get("TWO_MACS_HOME", "/Users/admin/two-macs")   # each Mac's own folders, made by two_macs.sh
 FOLDER = "/Volumes/My Shared Files/sharing"   # the sharing folder, as each Mac sees its copy
 IMAGES = (".fits", ".xisf", ".tiff")
 MERGED = ("merge_images_oss/", "polish_background/")   # the merged mosaic, as a recipe without or with the polish leaves it
@@ -93,6 +97,11 @@ class Mac:
         read = self.get("/api/sharing/recipe?path=" + urllib.parse.quote(FOLDER))
         call(self.url + "/api/sharing", "POST", {"path": FOLDER, "email": self.email, "accept": read["digest"]})
 
+    def lend_anyway(self):
+        if os.environ.get("TWO_MACS_LEND_ANYWAY"):
+            call(self.url + "/api/sharing/lend_anyway", "POST", {"path": FOLDER, "lend": True})
+            self.settled("everything carted into the folder lent, whatever the share check says")
+
     def look_again(self):
         self.join()
         self.settled("the folder read again")
@@ -153,6 +162,7 @@ def main(sha, ana_url, ben_url, ana_share, ben_share):
     if os.environ.get("TWO_MACS_TOGETHER"):
         return together(ana, ben)
     ana.carted("target", ana.target[0])
+    ana.lend_anyway()
     try:
         wait("Ana's master listed in the folder", ana.listed, 600)
     except SystemExit:
@@ -171,6 +181,7 @@ def main(sha, ana_url, ben_url, ana_share, ben_share):
     if recipe.get("pipeline") != RECIPE:
         sys.exit(f"FAIL: Ben did not read the folder's recipe: {recipe}")
     ben.settled("the folder joined")
+    ben.lend_anyway()
     mosaics = wait("Ben's mosaic of the two panels", lambda: list(ben.get("/api/mosaics")), 900)
     if len(mosaics) != 1 or len(ben.get("/api/targets")) != 2:
         sys.exit(f"FAIL: Ben should see two panels and one mosaic: {list(ben.get('/api/targets'))}, {mosaics}")
@@ -233,6 +244,8 @@ def together(ana, ben):
     time.sleep(30)
     ben.join()
     ben.settled("the folder joined")
+    for mac in (ana, ben):
+        mac.lend_anyway()
 
     # Each carts its own panel, at the same moment.
     for mac in (ana, ben):
