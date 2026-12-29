@@ -118,3 +118,32 @@ test('a folder this install cannot use says why, can be brought to its versions,
     await waitFor(() => expect(sent().length).toBe(2));
     expect(sent()).toEqual([['/api/sharing/recipe', 'POST', { path: FOLDER.path }], ['/api/sharing', 'DELETE', { path: FOLDER.path }]]);
 });
+
+test.each([
+    ['Lend it anyway', { stack: 's1', lend: true }],
+    ['Hold it back', { stack: 's2', lend: false }],
+    ['Lend them all anyway', { path: FOLDER.path, lend: true }],
+])('a folder says which carted masters the share check holds back, and "%s" is one click', async (button, body) => {
+    const held = [
+        { stack: 's1', name: 'Rosette', filter: 'H', reasons: ['Stacked without a flat'], lent_anyway: false },
+        { stack: 's2', name: 'Rosette', filter: 'O', reasons: ['Stacked without a flat'], lent_anyway: true },
+    ];
+    serve({ email: 'ana@example.org', folders: [{ ...FOLDER, lend_anyway: false, held_back: held }] });
+    render(<SharingFolders enabled />);
+    const alert = within(await screen.findByTestId('held-back'));
+    expect(alert.getByText('The share check holds back 1 master carted into this folder, so nobody else in it sees it.')).toBeTruthy();
+    expect(alert.getByText('Rosette, H: Stacked without a flat')).toBeTruthy();
+    expect(alert.getByText('Rosette, O: Stacked without a flat (lent anyway)')).toBeTruthy();
+    fireEvent.click(alert.getByText(button));
+    await waitFor(() => expect(sent()).toEqual([['/api/sharing/lend_anyway', 'POST', body]]));
+});
+
+test('a folder whose person lends everything says so and offers the share check back', async () => {
+    const held = [{ stack: 's1', name: 'Rosette', filter: 'H', reasons: ['Stacked without a flat'], lent_anyway: false }];
+    serve({ email: 'ana@example.org', folders: [{ ...FOLDER, lend_anyway: true, held_back: held }] });
+    render(<SharingFolders enabled />);
+    const alert = within(await screen.findByTestId('held-back'));
+    expect(alert.getByText(/Everything carted into this folder is lent, whatever the share check says\s+\(1 master it would hold back\)\./)).toBeTruthy();
+    fireEvent.click(alert.getByText('Apply the share check again'));
+    await waitFor(() => expect(sent()).toEqual([['/api/sharing/lend_anyway', 'POST', { path: FOLDER.path, lend: false }]]));
+});

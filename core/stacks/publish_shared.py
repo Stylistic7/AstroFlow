@@ -17,14 +17,16 @@ every pass, and nothing is remembered between passes.
 WHICH MASTERS. Those of every local stack of the objects carted into the
 folder, except a quarantined stack's and one
 kept out of mosaics (`withheld_stacks`), and one the share gate holds back
-(`metadata.share_gate`). Only local stacks are listed (another cluster's
+(`metadata.share_gate`) unless its person lends it all the same
+(`shared_output.session.lent_anyway`). Only local stacks are listed (another cluster's
 master is theirs to list), and only masters that carry a pipeline stamp, a
 plate solution and their identities (what a receiver needs to admit them).
 
 WHAT IS WRITTEN. The list, and into each listed master's own sidecar a
 `shared` section with what the master cannot say itself: the stack's first
 and last night, its effective integration, the subframe count, the
-pipeline's name, and OBSERVER for credit.
+pipeline's name, OBSERVER for credit, and under `despite` the share gate's
+reasons it was lent in spite of.
 """
 from __future__ import annotations
 
@@ -114,11 +116,13 @@ def _concerns_from_the_cache(stack_id: str) -> list[dict]:
     return concerns_from_cache(get_cache(), stack_id)
 
 
-def lendable(output_dir: Path, masters: list, ui_stacks: dict, concerns_of=_concerns_from_the_cache) -> list[str]:
+def lendable(output_dir: Path, masters: list, ui_stacks: dict, concerns_of=_concerns_from_the_cache,
+             anyway=frozenset()) -> list[str]:
     """The paths inside `output_dir` of the `masters` (`(stack_id, pipeline,
     path)`) a receiver can admit and the share gate lets go, each described
     in its sidecar. `concerns_of(stack_id)` feeds the gate: the cache by
-    default, a test's own answer otherwise."""
+    default, a test's own answer otherwise. The stacks in `anyway` are lent
+    whatever the gate says, and their sidecars say what it said."""
     from file_io.sidecar import get_section, set_section
     from metadata.sidecar_io import read_image_metadata
     from metadata.share_gate import stacks_readiness
@@ -131,11 +135,14 @@ def lendable(output_dir: Path, masters: list, ui_stacks: dict, concerns_of=_conc
         if not path.is_relative_to(output_dir) or not _publishable(path):
             continue
         verdict = verdicts.get(stack_id)
-        if verdict and not verdict["ready"]:
-            log.info("master held back by the share gate", file=path.name,
-                     stack=stack_id[:8], reasons=[r["code"] for r in verdict["blocking"]])
+        despite = [r["code"] for r in verdict["blocking"]] if verdict and not verdict["ready"] else []
+        if despite and stack_id not in anyway:
+            log.info("master held back by the share gate", file=path.name, stack=stack_id[:8], reasons=despite)
             continue
         section = _shared_section(stack_id, pipeline, ui_stacks.get(stack_id, {}), read_image_metadata(path).header)
+        if despite:
+            log.info("master lent in spite of the share gate", file=path.name, stack=stack_id[:8], reasons=despite)
+            section["despite"] = despite
         if get_section(path, SHARED_SECTION) != section:
             set_section(path, SHARED_SECTION, section)
         out.add(path.relative_to(output_dir).as_posix())
@@ -174,6 +181,7 @@ def list_masters(ctx) -> None:
     withheld = withheld_stacks(ui_mosaics, ui_targets, ctx.settings.decision_overrides,
                                lambda sid: stacks[sid].get() if sid in stacks else None)
     local = {sid for sid, stack in ui_stacks.items() if not stack.get("foreign")} - withheld
+    folders_anyway, stacks_anyway = session.lent_anyway()
     for root, shared in folders.items():
         found = session.recipe(root)
         if found is None:
@@ -182,7 +190,8 @@ def list_masters(ctx) -> None:
         masters = [(sid, pipeline, path.resolve()) for sid, pipeline, path in current_masters(wanted)
                    if pipeline == found[0]]
         listed = []
-        for rel in lendable(output_dir, masters, ui_stacks):
+        for rel in lendable(output_dir, masters, ui_stacks,
+                            anyway=wanted if str(root) in folders_anyway else stacks_anyway):
             if not carry(output_dir / rel, output_dir, root):
                 continue
             ours, theirs = sidecar_path_for(output_dir / rel), sidecar_path_for(root / rel)

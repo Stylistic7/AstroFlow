@@ -74,9 +74,10 @@ NO_MASTER = {"ready": False, "warnings": [], "blocking": [{
     "detail": "This stack has no post-processed master to share; one is made at the end of a pass."}]}
 
 
-def _share_readiness(stack_id: str) -> dict:
-    """`metadata.share_gate` over every current master, cached briefly: the
-    verdict needs the train's typical PSF, which is a median over its peers."""
+def share_verdicts() -> dict:
+    """`metadata.share_gate` over every current master, by stack, cached
+    briefly: a verdict needs the train's typical PSF, which is a median over
+    its peers."""
     import time
     from context import get_cache
     from metadata.share_gate import concerns_from_cache, stacks_readiness
@@ -88,7 +89,11 @@ def _share_readiness(stack_id: str) -> dict:
         _readiness_cache["value"] = stacks_readiness(
             ui_stacks, current_masters(set(ui_stacks)), lambda sid: concerns_from_cache(cache, sid))
         _readiness_cache["at"] = now
-    return _readiness_cache["value"].get(stack_id, NO_MASTER)
+    return _readiness_cache["value"]
+
+
+def _share_readiness(stack_id: str) -> dict:
+    return share_verdicts().get(stack_id, NO_MASTER)
 
 
 @settings_bp.route("/api/share_readiness/stack/<stack_id>", methods=["GET"])

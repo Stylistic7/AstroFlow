@@ -384,10 +384,34 @@ def leave(root: Path | str) -> None:
     for object_type, object_id in carted(root):
         uncart(root, object_type, object_id)
     context.sharing_folders = [str(r) for r in roots() if r != root]
+    lend_anyway(False, folder=root)
     context.sharing_accepted = {folder: record for folder, record in _accepted().items() if folder != str(root)}
 
 
 # ── what is carted into which folder ─────────────────────────────────────
+
+def lent_anyway() -> tuple[set[str], set[str]]:
+    """What this person lends whatever the share check says
+    (`metadata.share_gate`), as `(folders, stacks)`: everything carted into
+    one of those folders, and those stacks' masters wherever they are
+    carted. The check is a verdict with its reasons, shown on the Folders
+    page; whether a master it holds back goes out all the same is the
+    person's to decide."""
+    from context import local_context as context
+    chosen = context.sharing_lent_anyway or {}
+    return set(chosen.get("folders") or ()), set(chosen.get("stacks") or ())
+
+
+def lend_anyway(lend: bool, *, folder: Path | str | None = None, stack: str | None = None) -> None:
+    """Start or stop lending, whatever the share check says, everything
+    carted into `folder` or the master of `stack`."""
+    from context import local_context as context
+    folders, stacks = lent_anyway()
+    for chosen, name in ((folders, str(folder) if folder is not None else None), (stacks, stack)):
+        if name is not None:
+            (chosen.add if lend else chosen.discard)(name)
+    context.sharing_lent_anyway = {"folders": sorted(folders), "stacks": sorted(stacks)}
+
 
 def carted(root: Path | str) -> list[tuple[str, str]]:
     from context import local_context as context

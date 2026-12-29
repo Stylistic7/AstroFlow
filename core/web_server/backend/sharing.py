@@ -13,7 +13,13 @@ the folder at `path` with `"accept"` (the digest that was read), or with
 (`"keep"`: one of two standing recipes), and `POST /api/sharing/accept
 {"path", "digest"}` takes up one somebody else set. `DELETE /api/sharing
 {"path"}` leaves a folder. `POST` and `DELETE /api/sharing/cart {"path",
-"type", "id"}` cart an object into a folder and take it out."""
+"type", "id"}` cart an object into a folder and take it out.
+
+Each folder also says which masters carted into it the share check holds
+back (`metadata.share_gate`), with the reasons, so that nobody wonders why a
+panel never reaches the others. `POST /api/sharing/lend_anyway {"path" or
+"stack", "lend"}` lends them all the same, a folder's or one stack's, or
+stops doing so."""
 from pathlib import Path
 
 from flask import Blueprint, abort, jsonify, request
@@ -32,19 +38,59 @@ def _folder(body: dict) -> Path:
     return Path(given).expanduser()
 
 
+def _status() -> dict:
+    """`session.status()`, and for each folder: `lend_anyway`, whether its
+    person lends everything carted into it whatever the share check says;
+    and `held_back`, the masters carted into it that the check holds back
+    (`{"stack", "name", "filter", "reasons", "lent_anyway"}`, the last for a
+    stack lent on its own)."""
+    from context import local_context as context
+    from shared_output import session
+    from stacks.publish_shared import stacks_carted
+    status = session.status()
+    if not status["folders"]:
+        return status
+    from web_server.backend.settings import share_verdicts
+    verdicts = share_verdicts()
+    folders_anyway, stacks_anyway = session.lent_anyway()
+    ui_stacks = context.ui_stacks or {}
+    for row in status["folders"]:
+        carted = stacks_carted([tuple(e) for e in row["cart"]], context.ui_mosaics or {}, context.ui_targets or {})
+        row["lend_anyway"] = row["path"] in folders_anyway
+        row["held_back"] = [
+            {"stack": sid, "name": ui_stacks[sid].get("name"), "filter": ui_stacks[sid].get("filter"),
+             "reasons": [r["title"] for r in verdicts[sid]["blocking"]], "lent_anyway": sid in stacks_anyway}
+            for sid in sorted(carted)
+            if sid in ui_stacks and not ui_stacks[sid].get("foreign") and sid in verdicts and not verdicts[sid]["ready"]]
+    return status
+
+
 def _changed():
-    from shared_output.session import status
     from state.actor import state
     from web_server.backend.announcer import announce
     state.drain_and_restart()
     announce("reload_data")
-    return jsonify(status())
+    return jsonify(_status())
 
 
 @sharing_bp.route("/api/sharing", methods=["GET"])
 def get_sharing():
-    from shared_output.session import status
-    return jsonify(status())
+    return jsonify(_status())
+
+
+@sharing_bp.route("/api/sharing/lend_anyway", methods=["POST"])
+def post_lend_anyway():
+    """Lend, whatever the share check says, everything carted into the
+    folder at `path`, or the master of `stack`; `"lend": false` goes back to
+    the check. The next pass rewrites this AstroFlow's list in each folder."""
+    from shared_output import session
+    body = _body()
+    stack = str(body.get("stack") or "").strip() or None
+    root = None if stack else _folder(body)
+    if root is not None and root not in session.roots():
+        abort(400, description="Name one of your sharing folders, or a stack")
+    session.lend_anyway(bool(body.get("lend")), folder=root, stack=stack)
+    return _changed()
 
 
 @sharing_bp.route("/api/sharing", methods=["POST"])

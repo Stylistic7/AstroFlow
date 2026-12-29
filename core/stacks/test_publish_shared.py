@@ -75,3 +75,25 @@ def test_the_stacks_of_what_is_carted_into_a_folder():
     assert stacks_carted([("mosaic", "m1")], ui_mosaics, ui_targets) == {"s1", "s2", "s3"}
     assert stacks_carted([("target", "t3"), ("stack", "s9")], ui_mosaics, ui_targets) == {"s4", "s9"}
     assert stacks_carted([], ui_mosaics, ui_targets) == set()
+
+
+def test_a_master_the_share_gate_holds_back_is_lent_when_its_person_says_so(tmp_path):
+    """The gate is a verdict, not a wall: lent anyway, the master's sidecar
+    says which of the gate's reasons it was lent in spite of."""
+    out = tmp_path / "out"
+    name = "post_stack_calibrate/" + "1" * 16 + ".fits"
+    m1 = write_shared_master(out / name, call_hash="1" * 16, stable_hash="s" * 16)
+    describe_for_coadd(Path(m1.filename))
+    declare_identity(Path(m1.filename))
+    ui_stacks = {"s" * 16: {"filenames": ["a", "b", "c", "d", "e", "f"]}}
+    masters = [("s" * 16, "Siril", Path(m1.filename))]
+    no_flat = (lambda sid: [{"event": "Stacking with no flat master", "missing": {"flat": 1}}])
+
+    assert lendable(out, masters, ui_stacks, no_flat) == []
+    assert get_section(Path(m1.filename), "shared") is None
+    assert lendable(out, masters, ui_stacks, no_flat, anyway={"t" * 16}) == [], "another stack's choice"
+    assert lendable(out, masters, ui_stacks, no_flat, anyway={"s" * 16}) == [name]
+    assert get_section(Path(m1.filename), "shared")["despite"] == ["flat"]
+    # A master the gate lets go carries no such note, lent anyway or not.
+    assert lendable(out, masters, ui_stacks, NO_CONCERNS, anyway={"s" * 16}) == [name]
+    assert "despite" not in get_section(Path(m1.filename), "shared")

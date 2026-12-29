@@ -222,6 +222,51 @@ function RecipeChoice({ recipes, finishes, pipeline, onPipeline, chosen, onChose
   );
 }
 
+// The masters carted into a folder that the share check holds back
+// (`metadata/share_gate.py`), each with the check's reasons, so that nobody
+// wonders why a panel never reaches the others. The check is a verdict: one
+// master, or everything carted into the folder, is lent all the same if its
+// person says so (`POST /api/sharing/lend_anyway`).
+function HeldBack({ folder, busy, send }) {
+  const masters = folder.held_back || [];
+  if (masters.length === 0) return null;
+  const lend = (body) => send('/api/sharing/lend_anyway', 'POST', body);
+  if (folder.lend_anyway) {
+    return (
+      <Alert severity="info" sx={{ mt: 0.5 }} data-testid="held-back"
+        action={<Button color="inherit" size="small" disabled={busy} onClick={() => lend({ path: folder.path, lend: false })}>Apply the share check again</Button>}>
+        Everything carted into this folder is lent, whatever the share check says
+        ({masters.length === 1 ? '1 master' : `${masters.length} masters`} it would hold back).
+      </Alert>
+    );
+  }
+  const held = masters.filter((m) => !m.lent_anyway).length;
+  return (
+    <Alert severity={held ? 'warning' : 'info'} sx={{ mt: 0.5, '& .MuiAlert-message': { flex: 1 } }} data-testid="held-back">
+      <Box sx={{ display: 'flex', gap: 1, alignItems: 'baseline' }}>
+        <Typography variant="body2" sx={{ flex: 1 }}>
+          {held
+            ? `The share check holds back ${held === 1 ? '1 master' : `${held} masters`} carted into this folder, so nobody else in it sees ${held === 1 ? 'it' : 'them'}.`
+            : 'Every master the share check would hold back is lent anyway.'}
+        </Typography>
+        {held > 0 && (
+          <Button color="inherit" size="small" disabled={busy} onClick={() => lend({ path: folder.path, lend: true })}>Lend them all anyway</Button>
+        )}
+      </Box>
+      {masters.map((m) => (
+        <Box key={m.stack} sx={{ display: 'flex', gap: 1, alignItems: 'baseline' }}>
+          <Typography variant="body2" sx={{ flex: 1 }}>
+            {m.name}{m.filter ? `, ${m.filter}` : ''}: {m.reasons.join(' · ')}{m.lent_anyway ? ' (lent anyway)' : ''}
+          </Typography>
+          <Button color="inherit" size="small" disabled={busy} onClick={() => lend({ stack: m.stack, lend: !m.lent_anyway })}>
+            {m.lent_anyway ? 'Hold it back' : 'Lend it anyway'}
+          </Button>
+        </Box>
+      ))}
+    </Alert>
+  );
+}
+
 // Sharing folders (`/api/sharing`): folders kept in step with other people's
 // through a sync tool, each made with one recipe. Whoever makes a folder
 // sets its first recipe and anyone in it may set the next; a recipe whose
@@ -320,6 +365,7 @@ export function SharingFolders({ enabled }) {
                 This folder is not used while this holds: {reason}.
               </Alert>
             ))}
+            <HeldBack folder={f} busy={busy} send={send} />
             {changing === f.path && (
               <Box sx={{ mt: 1 }}>
                 <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>

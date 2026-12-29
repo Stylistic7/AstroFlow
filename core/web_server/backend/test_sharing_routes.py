@@ -15,7 +15,10 @@ RECIPE = "Siril + GraXpert + OSS Mosaic"
 def client(monkeypatch, tmp_path):
     import context as context_module
     ctx = SimpleNamespace(output_dir=tmp_path / "out", sharing_email=None, sharing_folders=None, shared_cart=None,
-                          sharing_accepted=None, shopping_cart=None, pipeline_presets=None)
+                          sharing_accepted=None, sharing_lent_anyway=None, shopping_cart=None, pipeline_presets=None,
+                          ui_stacks=None, ui_targets=None, ui_mosaics=None)
+    import web_server.backend.settings as settings
+    monkeypatch.setattr(settings, "share_verdicts", lambda: {})
     monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "home")
     ctx.get = lambda key: getattr(ctx, key, None)
     monkeypatch.setattr(context_module, "local_context", ctx)
@@ -62,7 +65,7 @@ def test_whoever_makes_a_folder_sets_its_first_recipe(client, tmp_path):
     (manifest,) = _manifests(tmp_path)
     assert folder.pop("made") > 0 and manifest.name == "manifest.json"
     assert folder == {"path": client.share, "by": "ana@example.org", "digest": session.look(client.share)["digest"], "accepted": True,
-                      "choices": 0, "refusal": [], "clusters": [], "cart": [],
+                      "choices": 0, "refusal": [], "clusters": [], "cart": [], "lend_anyway": False, "held_back": [],
                       "recipe": {"pipeline": RECIPE, "parameters": {}, "finishes": ["Hubble"]}, "carted_as": RECIPE}
     assert client.restarts == [1]
     assert _made(client, pipeline="No such pipeline", path=str(tmp_path / "other")).status_code == 400
@@ -239,3 +242,36 @@ def test_leaving_a_folder_takes_its_objects_out_of_the_cart_and_keeps_the_folder
     got = client.delete("/api/sharing", json={"path": client.share}).get_json()
     assert got["folders"] == [] and client.ctx.shopping_cart == [] and not client.ctx.shared_cart
     assert len(_manifests(tmp_path)) == 1
+
+
+NO_FLAT = {"ready": False, "warnings": [], "blocking": [{"code": "flat", "title": "Stacked without a flat", "detail": ""}]}
+
+
+def test_a_folder_says_which_carted_masters_the_share_check_holds_back_and_lends_them_on_request(client, monkeypatch):
+    """The check is a verdict with its reasons, never a wall: one master, or
+    everything carted into the folder, is lent all the same."""
+    import web_server.backend.settings as settings
+    _made(client)
+    client.ctx.ui_targets = {"t1": {"stack_ids": ["s1", "s2", "s3"]}}
+    client.ctx.ui_stacks = {"s1": {"name": "Rosette", "filter": "H"}, "s2": {"name": "Rosette", "filter": "O"},
+                            "s3": {"name": "Rosette", "filter": "S", "foreign": True}}
+    monkeypatch.setattr(settings, "share_verdicts", lambda: {
+        "s1": NO_FLAT, "s2": {"ready": True, "warnings": [], "blocking": []}, "s3": NO_FLAT})
+    assert client.post("/api/sharing/cart", json={"path": client.share, "type": "target", "id": "t1"}).status_code == 200
+
+    (folder,) = client.get("/api/sharing").get_json()["folders"]
+    assert folder["lend_anyway"] is False
+    assert folder["held_back"] == [{"stack": "s1", "name": "Rosette", "filter": "H",
+                                    "reasons": ["Stacked without a flat"], "lent_anyway": False}], "its own, not another's"
+
+    before = len(client.restarts)
+    (folder,) = client.post("/api/sharing/lend_anyway", json={"stack": "s1", "lend": True}).get_json()["folders"]
+    assert folder["held_back"][0]["lent_anyway"] is True and folder["lend_anyway"] is False
+    assert session.lent_anyway() == (set(), {"s1"}) and len(client.restarts) == before + 1, "a pass rewrites the list"
+    client.post("/api/sharing/lend_anyway", json={"stack": "s1", "lend": False})
+    (folder,) = client.post("/api/sharing/lend_anyway", json={"path": client.share, "lend": True}).get_json()["folders"]
+    assert folder["lend_anyway"] is True and session.lent_anyway() == ({client.share}, set())
+
+    assert client.post("/api/sharing/lend_anyway", json={"path": client.share + "-other", "lend": True}).status_code == 400
+    client.delete("/api/sharing", json={"path": client.share})
+    assert session.lent_anyway() == (set(), set()), "leaving a folder forgets what was decided for it"
