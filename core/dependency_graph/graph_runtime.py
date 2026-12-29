@@ -273,6 +273,7 @@ class GraphRuntime:
         self.turns: dict = {}
         self.not_before: dict[tuple, float] = {}
         self._units: dict[Node, tuple] = {}
+        self.left_to: dict[Node, str] = {}      # a unit another cluster is making -> that cluster
         self.outbox: list[tuple] = []
         self._outboxed: set[str] = set()   # one image can be the result of several steps
         self._shared_into: list | None = None
@@ -554,6 +555,9 @@ class GraphRuntime:
                     continue
                 lacking = wanted(folders, output_dir, Path(path))
                 if lacking:
+                    from products.done_record import sign
+                    from state.network_settings import cluster_id
+                    sign(Path(path), cluster_id())      # whoever takes it knows whose work it is
                     self._root._outboxed.add(str(path))
                     self._root.outbox.append((lacking, str(output_dir), str(path)))
         except Exception as e:
@@ -578,6 +582,7 @@ class GraphRuntime:
             root.not_before[(self, node)] = answer
             return False
         print(f"### shared: {unit} is being made by cluster {answer}; left for a later run")
+        root.left_to[node] = answer
         self._mark_done(node, Skipped, succeeded=False)
         return False
 

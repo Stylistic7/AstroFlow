@@ -168,6 +168,7 @@ def list_masters(ctx) -> None:
     from metadata.shared_masters import lists_dir
     from shared_output import session
     from shared_output.folder import read_json, write_json
+    from products.done_record import sign
     from shared_output.mirror import carry
 
     folders = session.folders()
@@ -192,6 +193,7 @@ def list_masters(ctx) -> None:
         listed = []
         for rel in lendable(output_dir, masters, ui_stacks,
                             anyway=wanted if str(root) in folders_anyway else stacks_anyway):
+            sign(output_dir / rel, shared.cluster)
             if not carry(output_dir / rel, output_dir, root):
                 continue
             ours, theirs = sidecar_path_for(output_dir / rel), sidecar_path_for(root / rel)

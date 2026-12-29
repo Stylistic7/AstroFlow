@@ -78,6 +78,31 @@ def whole(path: Path) -> bool:
         return False
 
 
+def sign(path: Path, cluster: str) -> None:
+    """Note in the record of the product at `path` that `cluster` made it,
+    unless it says who did. Done by the head as the product leaves for a
+    sharing folder: the step that published it ran on some computer of the
+    cluster and does not know the cluster's name."""
+    from file_io.sidecar import update_sidecar
+
+    def note(root):
+        record = root["astroflow"].get(SECTION)
+        if isinstance(record, dict):
+            record.setdefault("by", cluster)
+    if made_by(path) is None:
+        update_sidecar(Path(path), note)
+
+
+def made_by(path: Path) -> str | None:
+    """The cluster that made the product at `path`, when its record says."""
+    from file_io.sidecar import get_section
+    try:
+        record = get_section(Path(path), SECTION)
+    except (OSError, ValueError, KeyError):
+        return None
+    return record.get("by") if isinstance(record, dict) else None
+
+
 def adopt_image(final: Path):
     """The result of the step that makes `final`, if the folder already
     holds it whole; None otherwise."""

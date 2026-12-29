@@ -65,7 +65,8 @@ class Claims:
         work out who should take what."""
         self.folder._writable()
         self._beat += 1
-        write_json(self.folder.root / "clusters" / f"{self.folder.cluster}.json", {"beat": self._beat})
+        write_json(self.folder.root / "clusters" / f"{self.folder.cluster}.json",
+                   {"beat": self._beat, "email": self.folder.install.email})
 
     def alive(self) -> list[str]:
         """The clusters whose presence was seen to change lately, this one included."""

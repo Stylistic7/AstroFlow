@@ -516,6 +516,9 @@ def gather_state_from_visual(
         call_hash = getattr(node, "_call_hash", None)
         if call_hash:   # where the record of its run is kept (`logging.run_key`)
             entry["options"]["run"] = f"{node.task._function.__name__}/{call_hash}"
+        left_to = getattr(getattr(rt, "_root", None), "left_to", {}).get(node)
+        if left_to:     # another cluster is making it (`shared_output.turns`); the serve layer says who
+            entry["options"]["elsewhere"] = left_to
         sub_rt = inside(node, subgraphs_by_parent)
         if sub_rt is not None:
             entry["hasControlNode"] = True

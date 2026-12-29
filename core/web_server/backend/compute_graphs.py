@@ -44,13 +44,29 @@ def _workflow_graph(hierarchy: list[tuple[str, str]], pipeline_name, filter=None
         snapshot = _resolve_ref(wf.get((root_type, root_id, pipeline_name)))
     if snapshot is None:
         return _EMPTY_WORKFLOW_GRAPH
-    snapshot = _overlay_durable_state(snapshot)
+    snapshot = _overlay_durable_state(snapshot, _others_at_work(root_type, root_id, pipeline_name))
     leaf_type, leaf_id = hierarchy[-1]
     if len(hierarchy) > 1 and leaf_type in _OBJECT_TAG:
         snapshot = _slice_workflow_graph_by_object(snapshot, _OBJECT_TAG[leaf_type], leaf_id)
     if filter:
         snapshot = _slice_workflow_graph_by_filter(snapshot, filter)
     return _strip_server_internal_fields(snapshot)
+
+
+def _others_at_work(object_type: str, object_id: str, pipeline_name: str) -> tuple | None:
+    """`(this cluster, {cluster: its person's email address})` for a cart
+    entry carted into a sharing folder, where part of the work may be other
+    people's; None for every other entry."""
+    if not context.sharing_folders:
+        return None
+    from shared_output import session
+    from state.network_settings import cluster_id
+    try:
+        if (object_type, object_id, pipeline_name) not in session.membership():
+            return None
+        return cluster_id(), session.people()
+    except Exception:
+        return None     # a folder that cannot be read: the graph is drawn without it
 
 
 def _parse_graph_path(rest: str):
@@ -121,7 +137,11 @@ def _build_raw_workflow_graph(mosaic_id: str, pipeline_name: str) -> dict | None
     return to_workflow_graph(rt, raw=True)
 
 
-def _overlay_durable_state(snapshot: dict) -> dict:
+#: The tag on a step that another cluster made, or is making.
+_OTHERS_TAG = {"bg": "#8e24aa", "color": "white"}
+
+
+def _overlay_durable_state(snapshot: dict, others: tuple | None = None) -> dict:
     """Rewrite each node's `state` from DURABLE signals so the graph shows
     the most progress EVER made, not just this session. Mutates & returns
     `snapshot` (a fresh, deserialized dict).
@@ -136,7 +156,12 @@ def _overlay_durable_state(snapshot: dict) -> dict:
     other, and the steps drawn inside it follow from it (`planned`). The
     internal RECLAIMED state is translated here to the frontend-accepted
     SUCCEEDED + `deleted` modifier (the DAG component throws on unknown
-    state strings), so no internal state leaks to the client."""
+    state strings), so no internal state leaks to the client.
+
+    `others` (`_others_at_work`), for an entry in a sharing folder: a step
+    whose product another cluster made carries that person's address as a
+    tag, and a unit another cluster is making now is drawn running with the
+    same tag, so the work of this cluster is what is left untagged."""
     from dependency_graph.visual_graph import (
         _RECLAIMED, aggregate_states, derive_display_state,
     )
@@ -163,6 +188,25 @@ def _overlay_durable_state(snapshot: dict) -> dict:
             # only ever set here, so dropping them is safe.
             for k in ("modifiers", "callout", "stateTooltip"):
                 meta.pop(k, None)
+        return internal
+
+    def tag_others(meta, path, internal):
+        """`internal`, or RUNNING for a unit another cluster is making."""
+        if others is None:
+            return internal
+        from products.done_record import made_by
+        me, people = others
+        by = made_by(path) if path is not None else None
+        making = (meta.get("options") or {}).get("elsewhere") if internal == "SKIPPED" else None
+        if by and by != me:
+            who = people.get(by) or "someone else"
+            meta["callout"] = {"text": who, **_OTHERS_TAG}
+            meta["stateTooltip"] = f"made by {who}, taken from the sharing folder"
+        elif making:
+            who = people.get(making) or "someone else"
+            meta["state"] = internal = "RUNNING"
+            meta["callout"] = {"text": who, **_OTHERS_TAG}
+            meta["stateTooltip"] = f"{who} is making this"
         return internal
 
     def planned(meta, done):
@@ -196,6 +240,7 @@ def _overlay_durable_state(snapshot: dict) -> dict:
         internal = show(meta, derive_display_state(
             has_output, present, oc, meta.get("state", "NO_STATE_RUNTIME"),
         ), "ran successfully — output reclaimed by ephemeral cleanup")
+        internal = tag_others(meta, path if present else None, internal)
         for m in (gm or {}).values():
             planned(m, internal in ("SUCCEEDED", _RECLAIMED))
         return internal

@@ -11,6 +11,8 @@ from web_server.backend import compute_graphs
 
 class _FakeCtx:
     """Stand-in for `compute_graphs.context`; records which keys were read."""
+    sharing_folders = None      # an install in no sharing folder
+
     def __init__(self, outcomes):
         self.outcomes = outcomes
         self.reads = []
@@ -322,3 +324,46 @@ def test_an_objects_slice_keeps_a_subgraph_whole_and_the_client_never_sees_the_m
     served = compute_graphs._strip_server_internal_fields(sliced)["state"]["unit@root"]
     assert "subgraph" not in served and "targets" not in served
     assert served["groupMeta"]["work@root"]["options"] == {"run": "place_image/abc"}
+
+
+def test_other_peoples_work_is_tagged_with_who_made_it_or_is_making_it(tmp_path, monkeypatch):
+    from file_io.sidecar import set_section
+    from products.done_record import SECTION, record_of, sign
+
+    def product(call, by):
+        path = tmp_path / f"{call}.fits"
+        path.write_bytes(call.encode() * 100)
+        set_section(path, SECTION, record_of(path, call))
+        if by:
+            sign(path, by)
+        return str(path)
+
+    monkeypatch.setattr(compute_graphs, "context", _FakeCtx({
+        ("node_outcome", "theirsnow"): {"result_type": "SkippedType", "failed": False},
+        ("node_outcome", "skipped"): {"result_type": "SkippedType", "failed": False},
+    }))
+    missing = str(tmp_path / "missing.fits")
+    st = {
+        "mine@root": {"state": "NO_STATE_RUNTIME", "options": {"expectedPath": product("aaa", "me")}},
+        "unsigned@root": {"state": "NO_STATE_RUNTIME", "options": {"expectedPath": product("bbb", None)}},
+        "theirs@root": {"state": "NO_STATE_RUNTIME", "options": {"expectedPath": product("ccc", "ben")}},
+        "theirsnow@root": {"state": "SKIPPED", "options": {"expectedPath": missing, "elsewhere": "ben"}},
+        "skipped@root": {"state": "SKIPPED", "options": {"expectedPath": missing}},
+    }
+    st["grp"] = {"state": "NO_STATE_RUNTIME", "groupMeta": {k: st[k] for k in ("mine@root", "theirsnow@root")}}
+    snap = {"skeleton": [], "state": st}
+
+    compute_graphs._overlay_durable_state(snap, ("me", {"ben": "ben@example.org"}))
+    tag = {"text": "ben@example.org", **compute_graphs._OTHERS_TAG}
+    assert [st[k]["state"] for k in ("mine@root", "unsigned@root", "theirs@root")] == ["SUCCEEDED"] * 3
+    assert "callout" not in st["mine@root"] and "callout" not in st["unsigned@root"]
+    assert st["theirs@root"]["callout"] == tag and "made by ben@example.org" in st["theirs@root"]["stateTooltip"]
+    assert st["theirsnow@root"]["state"] == "RUNNING" and st["theirsnow@root"]["callout"] == tag
+    assert st["skipped@root"]["state"] == "SKIPPED" and "callout" not in st["skipped@root"]
+    assert st["grp"]["state"] == "RUNNING"                     # a unit somebody is making is work in progress
+
+    # An entry in no sharing folder is drawn as before, and no sidecar is read for it.
+    monkeypatch.setattr("products.done_record.made_by", lambda path: 1 / 0)
+    compute_graphs._overlay_durable_state(snap)
+    assert all("callout" not in st[k] for k in st)
+    assert st["theirsnow@root"]["state"] == "SKIPPED"

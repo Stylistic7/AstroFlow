@@ -493,6 +493,19 @@ def membership() -> dict[tuple, list[Path]]:
     return out
 
 
+def people() -> dict[str, str]:
+    """`{cluster: the email address of its person}` for the clusters that
+    have been at work in this cluster's sharing folders (`Claims.here`)."""
+    from shared_output.folder import read_json
+    out = {}
+    for root in roots():
+        for path in (root / ROOT / "clusters").glob("*.json"):
+            email = (read_json(path) or {}).get("email")
+            if email:
+                out[path.stem] = email
+    return out
+
+
 def status() -> dict:
     """What the Folders page and the cart show about the sharing folders."""
     from context import local_context as context

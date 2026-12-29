@@ -74,3 +74,24 @@ def test_the_finished_products_in_a_folder_are_the_ones_that_have_arrived(tmp_pa
     assert finished_products([share]) == {str(first)}
     second.write_bytes(all_of_it)
     assert finished_products([share], frozenset({str(first)})) == {str(first), str(second)}
+
+
+def test_a_product_says_who_made_it_once_it_is_signed(tmp_path):
+    from products.done_record import made_by, sign, whole
+    path = tmp_path / master(tmp_path, "abc")
+    assert made_by(path) is None
+    sign(path, "a")
+    sign(path, "b")                                             # whoever signed first made it
+    assert made_by(path) == "a" and whole(path)
+    assert made_by(tmp_path / "integrate" / "absent.fits") is None
+
+
+def test_a_cluster_at_work_in_a_folder_leaves_its_persons_address(tmp_path, monkeypatch):
+    from shared_output import session
+    from shared_output.claims import Claims
+    share = tmp_path / "share"
+    folder = SharedFolder(share / ROOT, "a", ANA)
+    folder.set_manifest({"pipeline": "P"})
+    Claims(folder, 60.0, 600.0, 3600.0).here()
+    monkeypatch.setattr(session, "roots", lambda: [share])
+    assert session.people() == {"a": "ana@example.org"}
