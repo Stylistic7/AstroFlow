@@ -12,9 +12,10 @@
 # pipeline would be, with ASTROFLOW_MOCK_TOOLS passing the star tools through;
 # stacking, solving, flux calibration, placing and merging are real.
 #
-# Each Mac has its own copy of the sharing folder, on this machine, and
-# app/two_macs_sync.py keeps the two alike every few seconds: a file-syncing
-# service that knows nothing of AstroFlow. app/two_macs_check.py drives both
+# Each Mac has its own copy of the sharing folder on its own disk, as a sync
+# client keeps one, and app/two_macs_sync.py keeps the two alike every few
+# seconds by way of two copies on this machine: a file-syncing service that
+# knows nothing of AstroFlow. app/two_macs_check.py drives both
 # installs over their APIs and says what it found.
 #
 # Needs the app on this machine stopped (two VMs take 64 GB), the fixtures in
@@ -26,7 +27,7 @@
 #
 # Each Mac gets one of the two folders in place of the suite's panel, this
 # machine's Siril, and no stand-in for any tool: the recipe is one both
-# installs carry, "Quick Look (free tools only)" unless TWO_MACS_RECIPE names
+# installs carry, "Quick Look" unless TWO_MACS_RECIPE names
 # another. TWO_MACS_MEMORY_MB sizes each VM (two of them must leave the host room).
 # TWO_MACS_LEND_ANYWAY=1 has each Mac lend what the share check holds back,
 # which it does every master stacked without a flat. TWO_MACS_HANDS=1 drives nothing past the point where each Mac has
@@ -42,14 +43,14 @@ gaia_src=${GAIA_CATALOG:-/Volumes/AstroProcessed/Catalogs/GaiaXP/gaia_xp}
 key=(-i "$HOME/.ssh/astroflow_vm" -o BatchMode=yes -o LogLevel=ERROR -o ServerAliveInterval=30
      -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
 panels=${TWO_MACS_PANELS:-}
-export TWO_MACS_RECIPE=${TWO_MACS_RECIPE:-$([ -n "$panels" ] && echo "Quick Look (free tools only)" || echo "Two Macs (test)")}
+export TWO_MACS_RECIPE=${TWO_MACS_RECIPE:-$([ -n "$panels" ] && echo "Quick Look" || echo "Two Macs (test)")}
 home=$([ -n "$panels" ] && echo /Volumes/Work/two-macs || echo /Users/admin/two-macs)   # each Mac's own folders
 export TWO_MACS_HOME=$home
 tmp=$(cd "$(mktemp -d "${TWO_MACS_TMP:-${TMPDIR:-/tmp}}/two-macs.XXXXXX")" && pwd -P)
 wt=$tmp/tree
-syncpid=
+syncpids=()
 cleanup() {
-    [ -z "$syncpid" ] || kill "$syncpid" 2>/dev/null || true
+    [ ${#syncpids[@]} = 0 ] || kill "${syncpids[@]}" 2>/dev/null || true
     for vm in astroflow-ana astroflow-ben; do
         "$tart" stop $vm >/dev/null 2>&1 || true
         "$tart" delete $vm >/dev/null 2>&1 || true
@@ -104,12 +105,13 @@ cp -cR "$tmp/ana/refdata" "$tmp/ben/refdata"
 
 echo "==> two Macs"
 urls=()
+hosts=()
 for who in ana ben; do
     "$tart" delete astroflow-$who >/dev/null 2>&1 || true
     "$tart" clone astroflow-clean astroflow-$who
     # Two VMs at the clean VM's 32 GB are all of a 64 GB host's memory.
     [ -z "${TWO_MACS_MEMORY_MB:-}" ] || "$tart" set astroflow-$who --memory "$TWO_MACS_MEMORY_MB"
-    "$tart" run --no-graphics --dir="share:$tmp/$who" --dir="sharing:$tmp/$who-sharing" astroflow-$who >/dev/null 2>&1 &
+    "$tart" run --no-graphics --dir="share:$tmp/$who" astroflow-$who >/dev/null 2>&1 &
     ip=$("$tart" ip astroflow-$who --wait 300)
     h=admin@$ip
     until ssh "${key[@]}" -o ConnectTimeout=5 "$h" true 2>/dev/null; do sleep 5; done
@@ -131,7 +133,7 @@ case \$w in /Volumes/Work/*)
         for i in \$(seq 1 30); do [ -d /Volumes/Work ] && break; diskutil mount Work >/dev/null 2>&1 || true; sleep 2; done
     fi;;
 esac
-d=\"\$HOME/Library/Application Support/AstroFlow\"; rm -rf \"\$w\"; mkdir -p \"\$d\" \"\$w\"/{output,private}
+d=\"\$HOME/Library/Application Support/AstroFlow\"; rm -rf \"\$w\"; mkdir -p \"\$d\" \"\$w\"/{output,private,sharing}
 cp -R '/Volumes/My Shared Files/share/refdata' \"\$d/refdata\"
 cp -R '/Volumes/My Shared Files/share/raw' \"\$w/raw\"
 rm -rf \"\$HOME/AstroFlow/pipelines\" /Applications/Siril.app; mkdir -p \"\$HOME/AstroFlow/pipelines\"
@@ -144,11 +146,21 @@ else
     open --env ASTROFLOW_MOCK_TOOLS=1 -a /Applications/AstroFlow.app
 fi"
     urls+=("http://$ip:8000")
+    hosts+=("$h")
 done
 
-# The file-syncing service between the two copies of the folder.
-/usr/bin/python3 "$repo/app/two_macs_sync.py" "$tmp/ana-sharing" "$tmp/ben-sharing" &
-syncpid=$!
+# The file-syncing service: each Mac's folder with its copy here, and the
+# two copies here with each other. The folder is on each Mac's own disk
+# because a folder of this machine mounted into a VM is no sync client's
+# folder: a file replaced here stays, in the VM, the file it was.
+export TWO_MACS_SSH="${key[*]}"
+kept_alike() {
+    /usr/bin/python3 "$repo/app/two_macs_sync.py" "$1" "$2" &
+    syncpids+=($!)
+}
+kept_alike "$tmp/ana-sharing" "$tmp/ben-sharing"
+kept_alike "$tmp/ana-sharing" "${hosts[0]}:$home/sharing"
+kept_alike "$tmp/ben-sharing" "${hosts[1]}:$home/sharing"
 
 echo "==> one mosaic"
 rc=0

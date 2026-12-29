@@ -31,7 +31,7 @@ from pathlib import Path
 RECIPE = os.environ.get("TWO_MACS_RECIPE", "Two Macs (test)")   # the default is app/two_macs_pipeline.py
 LIMIT = int(os.environ.get("TWO_MACS_LIMIT_S", 3600))   # how long one step of the story may take
 HOME = os.environ.get("TWO_MACS_HOME", "/Users/admin/two-macs")   # each Mac's own folders, made by two_macs.sh
-FOLDER = "/Volumes/My Shared Files/sharing"   # the sharing folder, as each Mac sees its copy
+FOLDER = f"{HOME}/sharing"   # the sharing folder: each Mac's copy, on its own disk
 IMAGES = (".fits", ".xisf", ".tiff")
 MERGED = ("merge_images_oss/", "polish_background/")   # the merged mosaic, as a recipe without or with the polish leaves it
 
@@ -220,13 +220,13 @@ def by_hand(ana, ben):
     print(f"""
 Both Macs have read their frames. From here it is yours:
 
-  Ana's AstroFlow   {ana.url}      her copy of the folder   {ana.share}
-  Ben's AstroFlow   {ben.url}      his copy of the folder   {ben.share}
+  Ana's AstroFlow   {ana.url}      a mirror of her copy of the folder   {ana.share}
+  Ben's AstroFlow   {ben.url}      a mirror of his copy of the folder   {ben.share}
 
 On each Mac the sharing folder is  {FOLDER}  (Folders page, "Folder to join,
 or a new one to make"), and the recipe both carry is "{RECIPE}".
-A Mac reads the folder again whenever a pass starts: carting does that, and
-so does adding the folder a second time (Accept and join).
+A Mac looks at the folder every few seconds for the other's masters, and
+reads all of it whenever a pass starts.
 """)
     input("Press Return here to take both Macs down. ")
 
