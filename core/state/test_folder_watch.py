@@ -3,7 +3,9 @@ one check, and only for files that can be data."""
 import threading
 import time
 
-from state.folder_watch import FolderWatcher, meaningful
+from types import SimpleNamespace
+
+from state.folder_watch import FolderWatcher, SharingWatch, meaningful
 
 
 def test_sidecars_partials_and_hidden_files_are_not_data():
@@ -61,3 +63,32 @@ def test_an_unwatched_folder_stops_counting_and_a_missing_one_is_skipped(tmp_pat
         assert not _wait(fired, 2.0)
     finally:
         watcher.stop()
+
+
+def test_a_sharing_folder_asks_for_one_pass_each_time_what_waits_in_it_changes(monkeypatch, tmp_path):
+    found = {"waiting": frozenset()}
+    monkeypatch.setattr("shared_output.session.folders", lambda: {})
+    monkeypatch.setattr("shared_output.mirror.masters_waiting", lambda folders, out: found["waiting"])
+    ctx = SimpleNamespace(output_dir=tmp_path, sharing_folders=["/share"])
+    sharing = SharingWatch()
+
+    def look(*waiting) -> bool:
+        found["waiting"] = frozenset(waiting)
+        return sharing.due(ctx)
+
+    assert not look()
+    assert look(("b.json", "integrate/abc.fits"))               # a master arrived
+    assert not look(("b.json", "integrate/abc.fits"))           # the pass it asked for has not brought it in yet
+    assert look(("b.json", "integrate/abc.fits"), ("b.json", "integrate/def.fits"))
+    assert not look()                                           # all brought in
+    assert look(("b.json", ""))                                 # the list went
+
+    assert not SharingWatch().due(SimpleNamespace(output_dir=tmp_path, sharing_folders=[]))
+    assert not SharingWatch().due(SimpleNamespace(output_dir=None, sharing_folders=["/share"]))
+
+
+def test_a_sharing_folder_that_cannot_be_read_asks_for_nothing(monkeypatch, tmp_path):
+    def unreadable():
+        raise OSError("the volume is gone")
+    monkeypatch.setattr("shared_output.session.folders", unreadable)
+    assert not SharingWatch().due(SimpleNamespace(output_dir=tmp_path, sharing_folders=["/share"]))

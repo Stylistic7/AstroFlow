@@ -300,6 +300,14 @@ export function SharingFolders({ enabled }) {
       .then((f) => setFinishes((f.finishes || []).filter((row) => row.loaded).map((row) => row.name)))
       .catch((e) => console.warn(e));
   }, [enabled]);
+  // The app says when its objects changed (a pass found something, another
+  // page changed a folder): the folders are read again, the forms left alone.
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const again = () => get('/api/sharing').then(show).catch(() => {});
+    window.addEventListener('astroflow:reload', again);
+    return () => window.removeEventListener('astroflow:reload', again);
+  }, [enabled]);
   if (!enabled || !state) return null;
 
   const send = async (url, method, body) => {

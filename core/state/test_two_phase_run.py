@@ -45,6 +45,26 @@ def test_preview_phase_runs_first(monkeypatch):
     assert order == [("PREVIEW-GRAPH", False), ("MAIN-GRAPH", True)]
 
 
+def test_what_the_preview_phase_found_is_announced_before_the_main_graph_starts(monkeypatch):
+    import compute_graph as cg
+    order = []
+    monkeypatch.setattr(cg, "build_preview_compute_graph", lambda: "PREVIEW-GRAPH")
+    monkeypatch.setattr(cg, "build_compute_graph", lambda: "MAIN-GRAPH")
+    monkeypatch.setattr("web_server.backend.announcer.announce", lambda message: order.append(message))
+
+    actor = object.__new__(_cls())
+    actor.state = None
+    actor._drain_event = _FakeEvent()
+
+    def fake_run(state, graph, completeness=True):
+        order.append(graph)
+        return state, [{"type": "announce", "message": "reload_data"}]
+    actor._run_graph = fake_run
+
+    _dispatch(actor)
+    assert order == ["PREVIEW-GRAPH", "reload_data", "MAIN-GRAPH", "reload_data"]
+
+
 def _dispatch(actor):
     _cls()._handle(actor, {"type": "run_entire_graph"})
 

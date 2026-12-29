@@ -17,6 +17,13 @@ Two rules keep it from starting passes nobody needs:
 
 Changes made by another machine on a network share raise no event here;
 the hourly check (`folders_changed` too) is the fallback for those.
+
+A sharing folder is not watched this way but looked at (`SharingWatch`):
+what arrives in it was written by another machine, through a sync tool, a
+network drive or a folder shared into a virtual machine, and several of
+those raise no event. The look reads a few small files, so it is made
+every few seconds, and other people's masters start a pass, and show on
+the pages, as soon as they have arrived.
 """
 from __future__ import annotations
 
@@ -29,6 +36,9 @@ import structlog
 log = structlog.get_logger()
 
 RAW_QUIET_S = 120.0
+
+#: How often the sharing folders are looked at for other people's masters.
+SHARING_LOOK_S = 15.0
 
 #: Names that never mean new data: sidecars, partial downloads, Finder litter.
 _IGNORED_SUFFIXES = (".json", ".part", ".tmp", ".lock")
@@ -63,6 +73,35 @@ def folders_changed(ctx) -> bool:
         except Exception as e:
             log.warning("could not read the sharing folders", error=repr(e))
     return bool(adopted) or raw_dirs_changed(ctx) or changed(ctx.output_dir)
+
+
+class SharingWatch:
+    """Whether a pass is due because of the sharing folders: another
+    cluster's master has arrived that this one has not brought in, or one
+    it brought in is listed no longer (`mirror.masters_waiting`). Due once
+    for each such state: the pass it starts brings the masters in, and
+    until that has happened the same answer is not given twice."""
+
+    def __init__(self):
+        self._asked: frozenset = frozenset()
+        self._error = None
+
+    def due(self, ctx) -> bool:
+        from shared_output import session
+        from shared_output.mirror import masters_waiting
+        if ctx.output_dir is None or not (ctx.sharing_folders or []):
+            return False
+        try:
+            waiting = masters_waiting(session.folders(), ctx.output_dir)
+            self._error = None
+        except Exception as e:
+            if repr(e) != self._error:     # said once, not every few seconds
+                self._error = repr(e)
+                log.warning("could not look at the sharing folders", error=repr(e))
+            return False
+        due = bool(waiting) and waiting != self._asked
+        self._asked = waiting
+        return due
 
 
 class FolderWatcher:

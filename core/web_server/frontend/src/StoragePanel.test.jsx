@@ -147,3 +147,13 @@ test('a folder whose person lends everything says so and offers the share check 
     fireEvent.click(alert.getByText('Apply the share check again'));
     await waitFor(() => expect(sent()).toEqual([['/api/sharing/lend_anyway', 'POST', { path: FOLDER.path, lend: false }]]));
 });
+
+test('the folders are read again when the app says its objects changed', async () => {
+    serve({ email: 'ana@example.org', folders: [] });
+    render(<SharingFolders enabled />);
+    await screen.findByText('Sharing folders');
+    expect(screen.queryByText(FOLDER.path)).toBeNull();
+    serve({ email: 'ana@example.org', folders: [FOLDER] });
+    window.dispatchEvent(new Event('astroflow:reload'));
+    expect(await screen.findByText(FOLDER.path)).toBeTruthy();
+});

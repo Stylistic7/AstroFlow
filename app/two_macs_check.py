@@ -195,14 +195,12 @@ def main(sha, ana_url, ben_url, ana_share, ben_share):
         sys.exit(f"FAIL: Ben's mosaic is not in the folder: {sorted(bens_work)}")
     print(f"ok  Ben built the mosaic {mosaic[:8]}: {len(of_the_mosaic)} images of it in the folder")
 
-    # Ana looks again. The same mosaic forms for her, and everything of it
-    # that Ben finished she takes from the folder.
+    # Ana's Mac finds Ben's master in the folder by itself
+    # (`state.folder_watch.SharingWatch`). The same mosaic forms for her, and
+    # everything of it that Ben finished she takes from the folder.
     wait("Ben's work reaching Ana's copy of the folder",
          lambda: all((ana.share / rel).is_file() and (ana.share / rel).stat().st_size == (ben.share / rel).stat().st_size
                      for rel in bens_work), 900)
-    time.sleep(30)
-    ana.join()
-    ana.settled("the folder read again")
     hers = wait("Ana's mosaic", lambda: list(ana.get("/api/mosaics")), 900)
     if hers != [mosaic]:
         sys.exit(f"FAIL: the mosaic is not the same object on both Macs: {hers} against {mosaic}")
@@ -255,9 +253,8 @@ def together(ana, ben):
     lists = lambda mac: {p.stem for p in (mac.share / "_shared" / "masters").glob("*.json")}
     wait("both masters listed in both copies of the folder",
          lambda: len(lists(ana)) == 2 and lists(ana) == lists(ben) and both_copies_alike(ana, ben), 900)
-    time.sleep(30)
-    for mac in (ana, ben):
-        mac.look_again()
+    # Nobody tells either Mac to look: each finds the other's masters in the
+    # folder by itself (`state.folder_watch.SharingWatch`).
     seen = [wait(f"{mac.name}'s mosaic", lambda: list(mac.get("/api/mosaics")), 900) for mac in (ana, ben)]
     if seen[0] != seen[1] or len(seen[0]) != 1:
         sys.exit(f"FAIL: the two should see one and the same mosaic: {seen}")

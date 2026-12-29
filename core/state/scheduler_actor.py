@@ -69,34 +69,46 @@ class SchedulerActor:
 
     async def start_folder_watch(
         self, interval_s: float, start_delay_s: float = 0.0, sync_s: float = 60.0,
+        sharing_s: float | None = None,
     ) -> None:
         """Watch the raw data folders and the imported masters (`state.folder_watch`):
         OS change notifications settle into a check within minutes, and every
         `interval_s` the same check runs anyway, for changes no notification
         reports (another machine writing to a network share). The watched
-        set follows the configured folders every `sync_s`."""
+        set follows the configured folders every `sync_s`. The sharing
+        folders are looked at every `sharing_s` for other people's masters."""
         if getattr(self, "_folder_watch_task", None) is not None:
             return
+        from state.folder_watch import SHARING_LOOK_S
         self._folder_watch_task = asyncio.get_event_loop().create_task(
-            self._folder_watch_loop(interval_s, start_delay_s, sync_s)
+            self._folder_watch_loop(interval_s, start_delay_s, sync_s, sharing_s or SHARING_LOOK_S)
         )
 
-    async def _folder_watch_loop(self, interval_s: float, start_delay_s: float, sync_s: float) -> None:
-        from state.folder_watch import FolderWatcher
+    async def _folder_watch_loop(
+        self, interval_s: float, start_delay_s: float, sync_s: float, sharing_s: float,
+    ) -> None:
+        from state.folder_watch import FolderWatcher, SharingWatch
         watcher = None
         try:
             await asyncio.sleep(start_delay_s)
             watcher = FolderWatcher(_check_folders_and_maybe_restart)
+            sharing = SharingWatch()
             next_check = time.monotonic() + interval_s
+            next_sync = 0.0
             while True:
                 try:
-                    await asyncio.to_thread(watcher.watch, _watched_folders())
-                    if time.monotonic() >= next_check:
-                        next_check = time.monotonic() + interval_s
+                    now = time.monotonic()
+                    if now >= next_sync:
+                        next_sync = now + sync_s
+                        await asyncio.to_thread(watcher.watch, _watched_folders())
+                    if now >= next_check:
+                        next_check = now + interval_s
                         await asyncio.to_thread(_check_folders_and_maybe_restart)
+                    else:
+                        await asyncio.to_thread(_look_at_sharing_folders_and_maybe_restart, sharing)
                 except Exception as e:
                     print(f"### folder watch raised, ignoring: {e}")
-                await asyncio.sleep(sync_s)
+                await asyncio.sleep(min(sync_s, sharing_s))
         except asyncio.CancelledError:
             pass
         finally:
@@ -327,7 +339,8 @@ def _drain_due(new_files: int) -> bool:
 def _watched_folders() -> dict[str, float]:
     """{folder: quiet seconds}: raw data folders settle quickly; the
     imported masters outwait the age at which a first-seen one is measured.
-    The masters other clusters list in a sharing folder are found by the periodic check."""
+    The masters other clusters list in a sharing folder are looked for
+    (`_look_at_sharing_folders_and_maybe_restart`), not watched."""
     from context import context
     from metadata.shared_masters import SETTLED_AFTER_S, imports_dir
     from state.folder_watch import RAW_QUIET_S
@@ -348,6 +361,19 @@ def _check_folders_and_maybe_restart() -> None:
     if not folders_changed(context):
         return
     print("### input folders or other people's masters changed: draining graph")
+    state = ray.get_actor("state", namespace=_get_namespace())
+    ray.get(state.drain_and_restart.remote())
+
+
+def _look_at_sharing_folders_and_maybe_restart(sharing) -> None:
+    """Other people's masters have arrived in a sharing folder, or one of
+    them is listed no longer (`folder_watch.SharingWatch`): drain and queue
+    the pass that brings them in."""
+    from context import context
+
+    if not sharing.due(context):
+        return
+    print("### other people's masters changed in a sharing folder: draining graph")
     state = ray.get_actor("state", namespace=_get_namespace())
     ray.get(state.drain_and_restart.remote())
 

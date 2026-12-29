@@ -113,6 +113,23 @@ def send_out(folders: list, output_dir: str, final: str) -> None:
             print(f"### shared: {final} was not copied into {folder}: {e!r}")
 
 
+def _others_lists(folders: dict):
+    """`(its name here, its folder, the masters it names)` for each list
+    another cluster keeps in `folders` (`{folder: this cluster's view of it}`)."""
+    import xxhash
+    from metadata.shared_masters import lists_dir
+    from shared_output.folder import read_json
+    for root, shared in folders.items():
+        root = Path(root)
+        tag = xxhash.xxh64(str(root)).hexdigest()[:8]
+        for path in sorted(lists_dir(root).glob("*.json")):
+            if path.name.startswith(".") or path.stem == shared.cluster:
+                continue
+            rels = [str(rel) for rel in (read_json(path) or {}).get("masters") or ()
+                    if (root / str(rel)).resolve().is_relative_to(root.resolve())]
+            yield f"{tag}-{path.stem}.json", root, rels
+
+
 def bring_in_masters(folders: dict, output_dir: Path) -> None:
     """Copy here the masters the other clusters stand behind in each of
     `folders` (`{folder: this cluster's view of it}`), and their lists
@@ -120,33 +137,25 @@ def bring_in_masters(folders: dict, output_dir: Path) -> None:
     masters from this cluster's own output folder, which every computer of
     the cluster sees. A list that is gone from its folder goes from here;
     the masters it named stay, unread."""
-    import xxhash
     from file_io.sidecar import sidecar_path_for
     from metadata.shared_masters import lists_dir
     from shared_output.folder import read_json, write_json
     output_dir = Path(output_dir)
     current: dict[str, dict] = {}
-    for root, shared in folders.items():
-        root = Path(root)
-        tag = xxhash.xxh64(str(root)).hexdigest()[:8]
-        for path in sorted(lists_dir(root).glob("*.json")):
-            if path.name.startswith(".") or path.stem == shared.cluster:
-                continue
-            here = []
-            for rel in (read_json(path) or {}).get("masters") or ():
-                master = root / str(rel)
-                if not master.resolve().is_relative_to(root.resolve()):
+    for name, root, rels in _others_lists(folders):
+        here = []
+        for rel in rels:
+            master = root / rel
+            try:
+                if not carry(master, root, output_dir):
                     continue
-                try:
-                    if not carry(master, root, output_dir):
-                        continue
-                    theirs, ours = sidecar_path_for(master), sidecar_path_for(output_dir / str(rel))
-                    if theirs.stat().st_mtime_ns > ours.stat().st_mtime_ns:
-                        _copy(theirs, ours)     # its maker said more about it since
-                except OSError:
-                    continue                    # still arriving: the next look finds it
-                here.append(str(rel))
-            current[f"{tag}-{path.stem}.json"] = {"masters": here}
+                theirs, ours = sidecar_path_for(master), sidecar_path_for(output_dir / rel)
+                if theirs.stat().st_mtime_ns > ours.stat().st_mtime_ns:
+                    _copy(theirs, ours)     # its maker said more about it since
+            except OSError:
+                continue                    # still arriving: the next look finds it
+            here.append(rel)
+        current[name] = {"masters": here}
     lists = lists_dir(output_dir)
     for name, listed in current.items():
         if read_json(lists / name) != listed:
@@ -154,3 +163,25 @@ def bring_in_masters(folders: dict, output_dir: Path) -> None:
     for stale in lists.glob("*.json") if lists.is_dir() else ():
         if stale.name not in current:
             stale.unlink(missing_ok=True)
+
+
+def masters_waiting(folders: dict, output_dir: Path) -> frozenset:
+    """What `bring_in_masters` would change here, without changing it: each
+    master another cluster lists that has arrived in its folder and was not
+    brought in, and each one brought in that its list names no longer
+    (`(list, master)`; a list that is gone, `(list, "")`). Reads the lists
+    and, for a master not here yet, its sidecar: nothing else."""
+    from metadata.shared_masters import lists_dir
+    from products.done_record import arrived
+    from shared_output.folder import read_json
+    lists = lists_dir(output_dir)
+    waiting, named = set(), set()
+    for name, root, rels in _others_lists(folders):
+        named.add(name)
+        here = set((read_json(lists / name) or {}).get("masters") or ())
+        waiting.update((name, rel) for rel in rels if rel not in here and arrived(root / rel))
+        waiting.update((name, rel) for rel in here - set(rels))
+    for stale in lists.glob("*.json") if lists.is_dir() else ():
+        if stale.name not in named:
+            waiting.add((stale.name, ""))
+    return frozenset(waiting)

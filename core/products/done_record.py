@@ -42,23 +42,40 @@ def record_of(payload: Path, call_hash: str, beside: Path | None = None) -> dict
     return record
 
 
-def whole(path: Path) -> bool:
-    """Whether `path` is a finished product: recorded, all here, and the
-    bytes its publisher wrote."""
+def _recorded(path: Path) -> dict | None:
+    """The record of the product at `path`, when the file and what was
+    published beside it are here at their recorded sizes."""
     from file_io.sidecar import get_section
-    path = Path(path)
     try:
         record = get_section(path, SECTION)
         if not isinstance(record, dict) or record.get("call") != path.name.split(".")[0]:
-            return False
+            return None
         if path.stat().st_size != record["size"]:
-            return False
+            return None
         beside = record.get("beside")
         if beside and (path.with_name(beside["name"]).stat().st_size != beside["size"]):
-            return False
-        return checksum(path) == record["checksum"]
+            return None
+        return record
     except (OSError, ValueError, KeyError):
-        return False        # absent, or still arriving
+        return None         # absent, or still arriving
+
+
+def arrived(path: Path) -> bool:
+    """Whether the product at `path` looks finished without reading it:
+    recorded, and all here by size. Cheap enough to ask every few seconds;
+    `whole` is what anything that uses the bytes asks."""
+    return _recorded(Path(path)) is not None
+
+
+def whole(path: Path) -> bool:
+    """Whether `path` is a finished product: recorded, all here, and the
+    bytes its publisher wrote."""
+    path = Path(path)
+    record = _recorded(path)
+    try:
+        return record is not None and checksum(path) == record["checksum"]
+    except (OSError, KeyError):
+        return False
 
 
 def adopt_image(final: Path):

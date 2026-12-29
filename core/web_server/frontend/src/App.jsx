@@ -167,8 +167,14 @@ function App() {
       // Any event (including heartbeat) resets the dead-man timer.
       const onAnyEvent = () => resetHeartbeatTimer();
 
-      sse.onmessage = e => { onAnyEvent(); loadObjectData(); loadDecisionOverrides(); };
-      sse.addEventListener("reload_data", e => { onAnyEvent(); loadObjectData(); loadDecisionOverrides(); });
+      // Pages that keep their own copy of something (the Folders page)
+      // hear of it through the window event.
+      const reload = () => {
+        onAnyEvent(); loadObjectData(); loadDecisionOverrides();
+        window.dispatchEvent(new Event('astroflow:reload'));
+      };
+      sse.onmessage = reload;
+      sse.addEventListener("reload_data", reload);
       sse.addEventListener("compute_graph_status", e => { onAnyEvent(); loadComputeGraphStatus(); });
       sse.addEventListener("ray_status", e => { onAnyEvent(); loadRayStatus(); });
       sse.addEventListener("asiair_devices", e => { onAnyEvent(); refreshAsiairDevices(); });

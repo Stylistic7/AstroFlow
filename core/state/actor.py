@@ -306,6 +306,11 @@ class StateActor:
                                  or any(a["type"] == "run_entire_graph"
                                         for a in new_actions))
                 if not skip_main:
+                    # What phase 1 identified (a panel that came through a
+                    # sharing folder, the mosaic it makes with ours) is on
+                    # every page now, not when the heavy work has ended.
+                    for told in new_actions:
+                        self._handle(told)
                     self.state, new_actions = self._run_graph(
                         self.state, _cg.build_compute_graph()
                     )
