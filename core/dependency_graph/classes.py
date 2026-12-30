@@ -165,6 +165,19 @@ def reconstruct_call_args(literals, dep_values, dep_positions):
     return [next(dep_it) if i in pos else next(lit_it) for i in range(total)]
 
 
+def traced_call_args(node: Node, deps) -> list:
+    """`node`'s positional call args as the trace recorded the call, with
+    `deps`, its dependencies as its graph lists them, standing in the slots
+    of its data deps. The deps go in as they are: the handles, which key or
+    name a result before anything has run. The ordering-only dependencies
+    come last in a graph's list and take no slot."""
+    positions = getattr(node, "_dep_positions", None)
+    deps = list(deps)
+    if positions is not None:
+        deps = deps[: len(positions)]
+    return reconstruct_call_args(list(node.args), deps, positions)
+
+
 NodeStatusFn = Callable[[Node, Any], None]
 
 AnyTask: TypeAlias = GenericRemoteFunction | Callable

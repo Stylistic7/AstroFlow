@@ -33,6 +33,7 @@ from dependency_graph.classes import (
     ResultDict,
     canonicalize_graph,
     canonicalize_node,
+    traced_call_args,
 )
 
 
@@ -79,13 +80,19 @@ def _last_nodes(graph) -> list:
     return [n for n in graph if n not in depended]
 
 
+def _as_list(declared) -> list:
+    """What a subgraph declares it ends in (`Graph.terminals`: one node, or
+    a tuple of them), as a list."""
+    return list(declared) if isinstance(declared, tuple) else [declared]
+
+
 def _declared_terminals(graph) -> "tuple | None":
     """The terminals a declared subgraph (`tracing.subgraph`) ends in, as a
     tuple; None for a graph nobody declared."""
     declared = getattr(graph, "terminals", None)
     if declared is None:
         return None
-    return tuple(canonicalize_node(t) for t in (declared if isinstance(declared, tuple) else (declared,)))
+    return tuple(canonicalize_node(t) for t in _as_list(declared))
 
 
 def _kept_in_scope(graph, terminals: tuple) -> set:
@@ -110,19 +117,13 @@ def _unit_of(graph: Graph, name: str) -> "str | None":
     folder, where no other cluster sees it (`file_io.private`)."""
     try:
         import xxhash
-        from dependency_graph.classes import reconstruct_call_args
-        declared = graph.terminals
         calls = []
-        for raw in (declared if isinstance(declared, tuple) else [declared]):
+        for raw in _as_list(graph.terminals):
             terminal = canonicalize_node(raw)
             if getattr(terminal.task, "_private", False):
                 return None
-            positions = getattr(raw, "_dep_positions", None)
-            deps = list(graph.get(raw, []) or [])
-            if positions is not None:
-                deps = deps[: len(positions)]
             calls.append("/".join(terminal.task.call_key(
-                *reconstruct_call_args(list(terminal.args), deps, positions))))
+                *traced_call_args(terminal, graph.get(raw, []) or []))))
         return f"{name}-{xxhash.xxh64('|'.join(sorted(calls))).hexdigest()}"
     except Exception:
         return None
@@ -134,19 +135,13 @@ def _bring_in_terminals(graph: Graph, folders: list) -> None:
     (`shared_output.mirror`). Never raises."""
     try:
         from context import local_context
-        from dependency_graph.classes import reconstruct_call_args
         from shared_output.mirror import bring_in
-        declared = graph.terminals
-        for raw in (declared if isinstance(declared, tuple) else [declared]):
+        for raw in _as_list(graph.terminals):
             terminal = canonicalize_node(raw)
             filename_fn = getattr(terminal.task, "filename_fn", None)
             if filename_fn is None or getattr(terminal.task, "_private", False):
                 continue
-            positions = getattr(raw, "_dep_positions", None)
-            deps = list(graph.get(raw, []) or [])
-            if positions is not None:
-                deps = deps[: len(positions)]
-            final = filename_fn(*reconstruct_call_args(list(terminal.args), deps, positions))
+            final = filename_fn(*traced_call_args(terminal, graph.get(raw, []) or []))
             bring_in(folders, Path(local_context.output_dir), Path(os.fspath(final)))
     except Exception as e:
         print(f"### shared: could not look for a subgraph's products: {e!r}")
@@ -163,8 +158,7 @@ def _reclaim_skipped(graph: Graph, value: Any) -> int:
     deleted = 0
     try:
         declared = getattr(graph, "terminals", None)
-        terminals = (_last_nodes(graph) if declared is None
-                     else list(declared) if isinstance(declared, tuple) else [declared])
+        terminals = _last_nodes(graph) if declared is None else _as_list(declared)
         for raw, image in zip(terminals, value if isinstance(declared, tuple) else (value,)):
             maker = canonicalize_node(carrier_of(graph, raw))
             if (getattr(maker.task, "_makes_image", False)
@@ -182,8 +176,8 @@ def _terminals_cache_hit(graph: Graph) -> "tuple[bool, Any]":
     (`GraphRuntime.concluded_result`).
 
     Each terminal's positional args are reconstructed the way the runtime
-    would bind them (`reconstruct_call_args` + `_dep_positions`), except the
-    dep slots hold the traced dep HANDLES instead of results. That yields the
+    would bind them, except the dep slots hold the traced dep HANDLES
+    instead of results (`traced_call_args`). That yields the
     same cache key: a key resolves any object carrying `content_hash` through
     `_maybe_use_content_hash`, and a handle is stamped at trace time with
     exactly the `content_hash` its result will have (the
@@ -193,12 +187,10 @@ def _terminals_cache_hit(graph: Graph) -> "tuple[bool, Any]":
     always correct and only slower.
     """
     try:
-        from dependency_graph.classes import reconstruct_call_args
         from dependency_graph.tracing import image_of
 
         declared = getattr(graph, "terminals", None)
-        terminals = (_last_nodes(graph) if declared is None
-                     else list(declared) if isinstance(declared, tuple) else [declared])
+        terminals = _last_nodes(graph) if declared is None else _as_list(declared)
         if declared is None and len(terminals) != 1:
             return (False, None)
         values = []
@@ -207,12 +199,8 @@ def _terminals_cache_hit(graph: Graph) -> "tuple[bool, Any]":
             cached_value = getattr(terminal.task, "cached_value", None)
             if cached_value is None:
                 return (False, None)   # not a cached op (sentinel, raw remote)
-            positions = getattr(raw, "_dep_positions", None)
-            deps = list(graph.get(raw, []) or [])
-            if positions is not None:
-                deps = deps[: len(positions)]
             carrier = image_of(graph, raw) if getattr(terminal.task, "_annotates", False) else None
-            hit, value = cached_value(*reconstruct_call_args(list(terminal.args), deps, positions),
+            hit, value = cached_value(*traced_call_args(terminal, graph.get(raw, []) or []),
                                       carrier=carrier)
             if not hit:
                 return (False, None)

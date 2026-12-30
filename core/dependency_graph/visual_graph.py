@@ -22,7 +22,7 @@ from typing import Any
 from collections.abc import Callable
 
 from cache.types import NeverRun
-from dependency_graph.classes import Graph, Node, Skipped
+from dependency_graph.classes import Graph, Node, Skipped, traced_call_args
 from file_io.types import WithSidecar
 from pathlib import Path
 
@@ -154,7 +154,6 @@ class Planned:
 def _planned_paths(body: Graph) -> dict[Node, str]:
     """Where each step of a traced body will put its image, from its handles
     (`tracing.image_of`); a terminal that is itself a unit carries its own."""
-    from dependency_graph.classes import reconstruct_call_args
     paths: dict[Node, str] = {}
     for node, deps in body.items():
         filename_fn = getattr(node.task, "filename_fn", None)
@@ -162,10 +161,8 @@ def _planned_paths(body: Graph) -> dict[Node, str]:
             if getattr(node, "_presents_path", None):
                 paths[node] = node._presents_path
             continue
-        positions = getattr(node, "_dep_positions", None)
-        deps = list(deps) if positions is None else list(deps)[: len(positions)]
         try:
-            paths[node] = str(filename_fn(*reconstruct_call_args(list(node.args), deps, positions)))
+            paths[node] = str(filename_fn(*traced_call_args(node, deps)))
         except Exception:
             pass    # drawn without a path: its state then follows the unit's
     return paths

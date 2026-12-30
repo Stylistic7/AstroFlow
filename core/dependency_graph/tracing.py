@@ -30,7 +30,7 @@ from typing import Any, Callable
 
 import ray
 
-from dependency_graph.classes import Graph, Node
+from dependency_graph.classes import Graph, Node, traced_call_args
 from hashing import hash_list_int
 
 _TRACE: contextvars.ContextVar[Graph | None] = contextvars.ContextVar(
@@ -186,13 +186,8 @@ def carrier_of(graph, node: Node) -> Node:
 def image_of(graph, node: Node):
     """The path of the image `node`'s result will carry, from its traced
     handles (see `carrier_of`)."""
-    from dependency_graph.classes import reconstruct_call_args
     maker = carrier_of(graph, node)
-    positions = getattr(maker, "_dep_positions", None)
-    deps = list(graph[maker])
-    if positions is not None:
-        deps = deps[: len(positions)]
-    return maker.task.filename_fn(*reconstruct_call_args(list(maker.args), deps, positions))
+    return maker.task.filename_fn(*traced_call_args(maker, graph[maker]))
 
 
 class IdentityRef:
