@@ -28,6 +28,7 @@ def test_the_head_starts_ray_without_a_shell(monkeypatch):
     assert resources["diskcache"] == 1 and "Siril" not in resources
     assert command[command.index("--memory") + 1] == "123"
     assert kwargs["env"]["RAY_num_workers_soft_limit"] == "7"
+    assert kwargs["env"]["RAY_idle_worker_killing_time_threshold_ms"] == "60000", "idle workers outlast a pause in a pass"
     assert kwargs["env"]["RAY_TMPDIR"] == rc.ray_temp_root()
 
 

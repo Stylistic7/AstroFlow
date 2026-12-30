@@ -32,9 +32,26 @@ def _workers_soft_limit() -> int:
     Exported as RAY_num_workers_soft_limit at `ray start`, this caps the warm
     pool low. num_cpus stays on auto, so Ray still scales the pool UP to full
     cores on demand for light-op bursts and reaps back down to this floor when
-    idle — no task-concurrency is surrendered. Per-machine, so nodes self-size.
+    it has been idle for `_IDLE_WORKER_KEPT_S` — no task-concurrency is
+    surrendered. Per-machine, so nodes self-size.
     """
     return max(1, (os.cpu_count() or 4) // 4)
+
+
+#: How long an idle worker above the soft limit is kept before Ray ends it.
+#: Ray's own second ended every worker between two bursts of small tasks:
+#: a pass that had nothing to compute still started 150 worker processes,
+#: each spending one to four seconds on imports. A minute carries the pool
+#: from one burst of a pass to the next, and an idle machine is back at the
+#: soft limit a minute after its last task. An idle worker holds about
+#: 250 MB (measured 2026-12-30).
+_IDLE_WORKER_KEPT_S = 60
+
+
+def _worker_pool_env() -> dict:
+    """The environment `ray start` reads the warm worker pool's size from."""
+    return {"RAY_num_workers_soft_limit": str(_workers_soft_limit()),
+            "RAY_idle_worker_killing_time_threshold_ms": str(_IDLE_WORKER_KEPT_S * 1000)}
 
 
 def _ray_memory_bytes() -> int:
@@ -150,7 +167,7 @@ def start_ray_head_node(node_ip_address: str | None = None, timeout=_START_TIMEO
     _fresh_temp_dir()
     process = _start_ray(
         ["--head", *bind, "--memory", str(_ray_memory_bytes()), "--resources", resources],
-        {"RAY_num_workers_soft_limit": str(_workers_soft_limit())})
+        _worker_pool_env())
 
     try:
         _wait_for_ray(process, timeout)
@@ -196,8 +213,7 @@ def start_ray_subordinate_node(head_node_address, node_ip_address: str | None = 
     process = _start_ray(
         ["--address", f"{head_node_address}:6379", "--node-ip-address", bind,
          "--memory", str(_ray_memory_bytes()), "--resources", resources],
-        {"RAY_ENABLE_WINDOWS_OR_OSX_CLUSTER": "1",
-         "RAY_num_workers_soft_limit": str(_workers_soft_limit())})
+        {"RAY_ENABLE_WINDOWS_OR_OSX_CLUSTER": "1", **_worker_pool_env()})
 
     try:
         _wait_for_ray(process, timeout)
