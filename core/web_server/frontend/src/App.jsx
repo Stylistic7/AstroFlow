@@ -31,6 +31,36 @@ import StoragePanel, { RequireFolders } from './StoragePanel.jsx';
 import ToolsPanel from './ToolsPanel.jsx';
 import SkyFlatsPanel from './SkyFlatsPanel.jsx';
 
+// Pieces of the object pages' addresses.
+const STACK = '/stack/:stack_id';
+const CALIBRATION = '/calibration_stack/:calibration_stack_id';
+const TARGET = '/target/:target_id';
+const MOSAIC = '/mosaic/:mosaic_id';
+const VIEW = '/:pipeline/:finish';
+
+// The object pages: [address, the page there, the page at address + VIEW,
+// which shows one finish of one pipeline]. A stack is reached on its own,
+// through its target, or through its target's mosaic. A target's view uses
+// the viewer mosaics use: the colour tail gives targets the same deliverables.
+const OBJECT_PAGES = [
+  [STACK, StackViewer, StackViewer],
+  [STACK + CALIBRATION, StackViewer, StackViewer],
+  [CALIBRATION, StackViewer, StackViewer],
+  [TARGET, TargetPanel, MosaicViewer],
+  [TARGET + STACK, StackViewer, StackViewer],
+  [TARGET + STACK + CALIBRATION, StackViewer, StackViewer],
+  [MOSAIC, MosaicDashboard, MosaicViewer],
+  [MOSAIC + TARGET, TargetPanel, MosaicViewer],
+  [MOSAIC + TARGET + STACK, StackViewer, StackViewer],
+  [MOSAIC + TARGET + STACK + CALIBRATION, StackViewer, StackViewer],
+];
+
+// The route of a page inside the app's frame. A page that shows the library
+// passes `ready`, and stays blank until the library has loaded.
+const page = (path, content, ready = true) => (
+  <Route key={path} path={path} element={ready && <AppLayout>{content}</AppLayout>} />
+);
+
 function App() {
   const [dataIsAvailable, setDataIsAvailable] = useState(false);
 
@@ -275,8 +305,6 @@ function App() {
 
   useEffect(() => { refreshObservingPlan(); }, [refreshObservingPlan]);
 
-  // TODO: It's a little awkward to have to put <Search /> in each of these
-  // routes.
   return (
     <ThemeProvider theme={darkTheme}>
       <StyledEngineProvider injectFirst>
@@ -314,211 +342,32 @@ function App() {
             <CssBaseline />
             <Router>
               <Routes>
-                <Route path="/" element={
-                  <AppLayout>
-                    <RequireFolders><Starmap /></RequireFolders>
-                  </AppLayout>
-                } />
-                <Route path="/stack/:stack_id" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <StackViewer />
-                  </AppLayout>
-                } />
-                <Route path="/stack/:stack_id/:pipeline/:finish" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <StackViewer />
-                  </AppLayout>
-                } />
-                <Route path="/stack/:stack_id/calibration_stack/:calibration_stack_id/:pipeline/:finish" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <StackViewer />
-                  </AppLayout>
-                } />
-                <Route path="/stack/:stack_id/calibration_stack/:calibration_stack_id" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <StackViewer />
-                  </AppLayout>
-                } />
-                <Route path="/calibration_stack/:calibration_stack_id/:pipeline/:finish" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <StackViewer />
-                  </AppLayout>
-                } />
-                <Route path="/calibration_stack/:calibration_stack_id" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <StackViewer />
-                  </AppLayout>
-                } />
-                <Route path="/target/:target_id" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <TargetPanel />
-                  </AppLayout>
-                } />
-                {/* A target's view route renders the same tap viewer mosaics
-                    use — the colour tail gives targets the same deliverables. */}
-                <Route path="/target/:target_id/:pipeline/:finish" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <MosaicViewer />
-                  </AppLayout>
-                } />
-                <Route path="/mosaic/:mosaic_id" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <MosaicDashboard />
-                  </AppLayout>
-                } />
-                <Route path="/mosaic/:mosaic_id/:pipeline/:finish" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <MosaicViewer />
-                  </AppLayout>
-                } />
-                <Route path="/target/:target_id/stack/:stack_id" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <StackViewer />
-                  </AppLayout>
-                } />
-                <Route path="/target/:target_id/stack/:stack_id/:pipeline/:finish" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <StackViewer />
-                  </AppLayout>
-                } />
-                <Route path="/target/:target_id/stack/:stack_id/calibration_stack/:calibration_stack_id/:pipeline/:finish" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <StackViewer />
-                  </AppLayout>
-                } />
-                <Route path="/target/:target_id/stack/:stack_id/calibration_stack/:calibration_stack_id" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <StackViewer />
-                  </AppLayout>
-                } />
-                <Route path="/mosaic/:mosaic_id/target/:target_id" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <TargetPanel />
-                  </AppLayout>}
-                />
-                <Route path="/mosaic/:mosaic_id/target/:target_id/:pipeline/:finish" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <MosaicViewer />
-                  </AppLayout>}
-                />
-                <Route path="/mosaic/:mosaic_id/target/:target_id/stack/:stack_id" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <StackViewer />
-                  </AppLayout>
-                } />
-                <Route path="/mosaic/:mosaic_id/target/:target_id/stack/:stack_id/:pipeline/:finish" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <StackViewer />
-                  </AppLayout>
-                } />
-                <Route path="/mosaic/:mosaic_id/target/:target_id/stack/:stack_id/calibration_stack/:calibration_stack_id/:pipeline/:finish" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <StackViewer />
-                  </AppLayout>
-                } />
-                <Route path="/mosaic/:mosaic_id/target/:target_id/stack/:stack_id/calibration_stack/:calibration_stack_id" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <StackViewer />
-                  </AppLayout>
-                } />
-                <Route path="/disambiguation/" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <DisambiguationPanel />
-                  </AppLayout>
-                } />
-                <Route path="/disambiguation/:items" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <DisambiguationPanel />
-                  </AppLayout>
-                } />
+                {page('/', <RequireFolders><Starmap /></RequireFolders>)}
+                {OBJECT_PAGES.flatMap(([path, Page, View]) => [
+                  page(path, <Page />, dataIsAvailable),
+                  page(path + VIEW, <View />, dataIsAvailable),
+                ])}
+                {page('/disambiguation/', <DisambiguationPanel />, dataIsAvailable)}
+                {page('/disambiguation/:items', <DisambiguationPanel />, dataIsAvailable)}
+                {page('/recent', <RecentPanel />, dataIsAvailable)}
                 <Route path="/tile_viewer/:objectType/:imageHash" element={
                   <Box sx={{ width: '100vw', height: '100vh' }}>
                     <TileViewerV2 />
                   </Box>
                 } />
-                <Route path="/sky" element={<AppLayout><SkyRedirect /></AppLayout>} />
-                <Route path="/sky/:pipeline/:finish" element={
-                  <AppLayout><AllSkyPage /></AppLayout>
-                } />
+                {page('/sky', <SkyRedirect />)}
+                {page('/sky/:pipeline/:finish', <AllSkyPage />)}
                 <Route path="/sky/:name" element={<HealpixViewer />} />
-<Route path="/pipelines" element={
-                  <AppLayout>
-                    <RegistryPanel key="pipelines" kind="pipelines" />
-                  </AppLayout>
-                } />
-                <Route path="/finishes" element={
-                  <AppLayout>
-                    <RegistryPanel key="finishes" kind="finishes" />
-                  </AppLayout>
-                } />
-                <Route path="/options" element={
-                  <AppLayout>
-                    <OptionsPanel />
-                  </AppLayout>
-                } />
-                <Route path="/planner" element={
-                  <AppLayout>
-                    <PlannerPanel />
-                  </AppLayout>
-                } />
-                <Route path="/dust-correction" element={
-                  <AppLayout>
-                    <DustCorrectionPanel />
-                  </AppLayout>
-                } />
-                <Route path="/sites" element={
-                  <AppLayout>
-                    <SitesPanel />
-                  </AppLayout>
-                } />
-                <Route path="/folders" element={
-                  <AppLayout>
-                    <StoragePanel />
-                  </AppLayout>
-                } />
-                <Route path="/tools" element={
-                  <AppLayout>
-                    <ToolsPanel />
-                  </AppLayout>
-                } />
-                <Route path="/sky-flats" element={
-                  <AppLayout>
-                    <SkyFlatsPanel />
-                  </AppLayout>
-                } />
-                <Route path="/recent" element={
-                  dataIsAvailable &&
-                  <AppLayout>
-                    <RecentPanel />
-                  </AppLayout>
-                } />
-                <Route path="/performance" element={
-                  <AppLayout>
-                    <PerformanceExplorer />
-                  </AppLayout>}
-                />
+                {page('/pipelines', <RegistryPanel key="pipelines" kind="pipelines" />)}
+                {page('/finishes', <RegistryPanel key="finishes" kind="finishes" />)}
+                {page('/options', <OptionsPanel />)}
+                {page('/planner', <PlannerPanel />)}
+                {page('/dust-correction', <DustCorrectionPanel />)}
+                {page('/sites', <SitesPanel />)}
+                {page('/folders', <StoragePanel />)}
+                {page('/tools', <ToolsPanel />)}
+                {page('/sky-flats', <SkyFlatsPanel />)}
+                {page('/performance', <PerformanceExplorer />)}
               </Routes>
             </Router>
           </FolderProvider>
