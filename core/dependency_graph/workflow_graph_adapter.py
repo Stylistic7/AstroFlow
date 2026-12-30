@@ -80,11 +80,13 @@ def store_workflow_graph(key: Any, rt: GraphRuntime):
 # ---------------------------------------------------------------------------
 # node_status — keyed by canonical node_to_id (one Node = one status).
 # ---------------------------------------------------------------------------
-# How a step ended in the pass that last reached it. The record of the run
-# that MADE its result, with its logs, is kept apart under the step's call
-# hash (`logging.run_key`), where a later pass that finds the result in the
-# cache leaves it alone; `logging.node_report` puts the two together for the
-# UI's NodeStatusDialog.
+# How a step ended in the pass that last reached it: a few short fields, which
+# the workflow-graph serve overlay reads per node to derive its display state
+# (`compute_graphs._overlay_durable_state`). The record of the run that MADE
+# its result, with its logs, is kept apart under the step's call hash
+# (`logging.run_key`), where a later pass that finds the result in the cache
+# leaves it alone; `logging.node_report` puts the two together for the UI's
+# NodeStatusDialog.
 
 
 def store_node_status(node: Node, result: Any):
@@ -102,12 +104,4 @@ def store_node_status(node: Node, result: Any):
     elif isinstance(result, (Path, WithSidecar)):
         status_dict["path"] = str(result)
 
-    nid = node_to_id(node)
-    context[("node_status", nid)] = status_dict
-
-    # What the workflow-graph serve overlay reads to derive a node's display
-    # state. Same evictable cache: best-effort, like node_status.
-    context[("node_outcome", nid)] = {
-        "result_type": status_dict["result_type"],
-        "failed": "exception" in status_dict,
-    }
+    context[("node_status", node_to_id(node))] = status_dict

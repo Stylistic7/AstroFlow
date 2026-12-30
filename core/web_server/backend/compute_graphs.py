@@ -149,10 +149,10 @@ def _overlay_durable_state(snapshot: dict, others: tuple | None = None) -> dict:
 
     Per leaf: its baked `options.expectedPath` on disk ⇒ SUCCEEDED (a file
     implies the node ran — fully durable, survives restart/eviction); else
-    consult the lean `("node_outcome", id)` record to split ran-then-
-    reclaimed / failed / skipped / never-ran. The heavy `node_status`/logs
-    are never read; `node_outcome` is read ONLY for file-missing nodes and
-    memoized per request. Groups re-aggregate from their children, except a
+    consult the `("node_status", id)` record of how it ended to split
+    ran-then-reclaimed / failed / skipped / never-ran. A run's logs are kept
+    apart and never read; `node_status` is read ONLY for file-missing nodes
+    and memoized per request. Groups re-aggregate from their children, except a
     unit subgraph no pass of this session launched: it is a step like any
     other, and the steps drawn inside it follow from it (`planned`). The
     internal RECLAIMED state is translated here to the frontend-accepted
@@ -168,13 +168,13 @@ def _overlay_durable_state(snapshot: dict, others: tuple | None = None) -> dict:
         _RECLAIMED, aggregate_states, derive_display_state,
     )
     state = snapshot.get("state", {})
-    outcome_cache: dict = {}
+    status_cache: dict = {}
 
-    def outcome(nid):
+    def status(nid):
         cid = nid.partition("@")[0]
-        if cid not in outcome_cache:
-            outcome_cache[cid] = context.get(("node_outcome", cid))
-        return outcome_cache[cid]
+        if cid not in status_cache:
+            status_cache[cid] = context.get(("node_status", cid))
+        return status_cache[cid]
 
     def show(meta, internal, deleted_because):
         if internal == _RECLAIMED:
@@ -241,9 +241,9 @@ def _overlay_durable_state(snapshot: dict, others: tuple | None = None) -> dict:
         path = (meta.get("options") or {}).get("expectedPath")
         has_output = path is not None
         present = has_output and os.path.exists(path)
-        oc = None if present else outcome(nid)
+        ended = None if present else status(nid)
         internal = show(meta, derive_display_state(
-            has_output, present, oc, meta.get("state", "NO_STATE_RUNTIME"),
+            has_output, present, ended, meta.get("state", "NO_STATE_RUNTIME"),
         ), "ran successfully — output reclaimed by ephemeral cleanup")
         internal = tag_others(meta, path if present else None, internal)
         for m in (gm or {}).values():

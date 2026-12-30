@@ -46,7 +46,6 @@ def node_status(node_id: str, run: str = "", max_logs: int = 50) -> dict:
     logs = out.pop("logs", None) or []
     out["logs"] = logs[-max(0, max_logs):]
     out["n_logs"] = len(logs)
-    out["outcome"] = context.get(("node_outcome", nid))
     out["running"] = running
     return to_json({"node_id": nid, **out})
 

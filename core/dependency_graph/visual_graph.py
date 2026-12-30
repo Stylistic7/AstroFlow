@@ -209,15 +209,16 @@ def _state_string(rt, node: Node) -> str:
 _RECLAIMED = "RECLAIMED"
 
 
-def derive_display_state(has_output, present, outcome, live_state) -> str:
+def derive_display_state(has_output, present, status, live_state) -> str:
     """Per-node display state from durable signals, computed at serve time.
 
     `present`    — the node's expected output file exists on disk. A file
                    can't exist unless the node ran, so this alone is a
-                   fully-durable "done" (independent of `outcome`).
-    `outcome`    — the lean `("node_outcome", id)` record `{result_type,
-                   failed}`, or None when the node never ran (or the entry
-                   was evicted).
+                   fully-durable "done" (independent of `status`).
+    `status`     — the `("node_status", id)` record of how the node ended
+                   (`workflow_graph_adapter.store_node_status`: its
+                   `result_type`, and an `exception` when it raised), or None
+                   when the node never ran (or the entry was evicted).
     `has_output` — the node is a file producer (has a baked expectedPath).
                    A file-less op that ran fine is SUCCEEDED, never RECLAIMED.
     `live_state` — the snapshot's baked in-session state; used only when no
@@ -225,11 +226,11 @@ def derive_display_state(has_output, present, outcome, live_state) -> str:
     """
     if present:
         return "SUCCEEDED"
-    if outcome is None:
+    if status is None:
         return live_state
-    if outcome.get("failed"):
+    if "exception" in status:
         return "FAILED"
-    rtype = outcome.get("result_type")
+    rtype = status.get("result_type")
     if rtype == "SkippedType":
         return "SKIPPED"
     if rtype == "NeverRunType":

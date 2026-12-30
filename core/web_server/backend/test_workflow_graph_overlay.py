@@ -1,5 +1,5 @@
 """`_overlay_durable_state` rewrites each node's state at serve time from
-durable signals (on-disk output + the lean `node_outcome` record), and
+durable signals (on-disk output + the `node_status` record), and
 `_strip_server_internal_fields` removes the server-only baked path.
 
 We replace the module-level `context` with a fake (you can't monkeypatch the
@@ -31,9 +31,9 @@ def _build(tmp_path, monkeypatch):
     missing = str(tmp_path / "missing.fits")
 
     ctx = _FakeCtx({
-        ("node_outcome", "reclaimed"): {"result_type": "ImageMetadata", "failed": False},
-        ("node_outcome", "failed"): {"result_type": "ValueError", "failed": True},
-        ("node_outcome", "skipped"): {"result_type": "SkippedType", "failed": False},
+        ("node_status", "reclaimed"): {"result_type": "ImageMetadata"},
+        ("node_status", "failed"): {"result_type": "ValueError", "exception": "ValueError('boom')"},
+        ("node_status", "skipped"): {"result_type": "SkippedType"},
         # "neverrun" intentionally absent -> get() returns None
     })
     monkeypatch.setattr(compute_graphs, "context", ctx)
@@ -76,13 +76,13 @@ def test_states_derived_from_disk_and_outcome(tmp_path, monkeypatch):
     assert st["grp"]["state"] == "RUNNING"
 
 
-def test_reads_only_node_outcome_and_skips_present_nodes(tmp_path, monkeypatch):
+def test_reads_only_node_status_and_skips_present_nodes(tmp_path, monkeypatch):
     snap, ctx = _build(tmp_path, monkeypatch)
     compute_graphs._overlay_durable_state(snap)
-    # never touches the heavy node_status (no logs loaded)
-    assert ctx.reads and all(k[0] == "node_outcome" for k in ctx.reads)
+    # never touches a run's record (no logs loaded)
+    assert ctx.reads and all(k[0] == "node_status" for k in ctx.reads)
     # the present-file node short-circuits before any lookup
-    assert ("node_outcome", "done") not in ctx.reads
+    assert ("node_status", "done") not in ctx.reads
     # each canonical id read at most once (per-request memo)
     assert len(ctx.reads) == len(set(ctx.reads))
 
@@ -339,8 +339,8 @@ def test_other_peoples_work_is_tagged_with_who_made_it_or_is_making_it(tmp_path,
         return str(path)
 
     monkeypatch.setattr(compute_graphs, "context", _FakeCtx({
-        ("node_outcome", "theirsnow"): {"result_type": "SkippedType", "failed": False},
-        ("node_outcome", "skipped"): {"result_type": "SkippedType", "failed": False},
+        ("node_status", "theirsnow"): {"result_type": "SkippedType"},
+        ("node_status", "skipped"): {"result_type": "SkippedType"},
     }))
     missing = str(tmp_path / "missing.fits")
     st = {

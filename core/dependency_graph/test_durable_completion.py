@@ -1,7 +1,7 @@
 """Pure helpers behind the workflow-graph's durable, cross-run completion.
 
 `derive_display_state` turns two orthogonal, persistent signals — output file
-on disk ("present") and the lean node_outcome record ("ran") — into a node's
+on disk ("present") and the node_status record ("ran") — into a node's
 display state; `aggregate_states` rolls a group up from its children. Neither
 touches the filesystem or context, so they're tested directly.
 """
@@ -11,13 +11,13 @@ from dependency_graph.visual_graph import (
 
 
 def _ok(rtype="ImageMetadata"):
-    return {"result_type": rtype, "failed": False}
+    return {"result_type": rtype}
 
 
 # --- derive_display_state -------------------------------------------------
 
 def test_present_is_succeeded_even_without_outcome():
-    # A file can't exist unless the node ran -> done, no node_outcome needed.
+    # A file can't exist unless the node ran -> done, no node_status needed.
     assert derive_display_state(True, True, None, "NO_STATE_RUNTIME") == "SUCCEEDED"
 
 
@@ -32,16 +32,16 @@ def test_missing_file_less_op_is_succeeded_not_reclaimed():
 
 def test_missing_with_exception_is_failed():
     assert derive_display_state(
-        True, False, {"result_type": "ValueError", "failed": True}, "x"
+        True, False, {"result_type": "ValueError", "exception": "ValueError('boom')"}, "x"
     ) == "FAILED"
 
 
 def test_missing_skipped_and_neverrun():
     assert derive_display_state(
-        True, False, {"result_type": "SkippedType", "failed": False}, "x"
+        True, False, {"result_type": "SkippedType"}, "x"
     ) == "SKIPPED"
     assert derive_display_state(
-        True, False, {"result_type": "NeverRunType", "failed": False}, "x"
+        True, False, {"result_type": "NeverRunType"}, "x"
     ) == "NO_STATE_RUNTIME"
 
 
