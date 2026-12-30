@@ -116,16 +116,16 @@ def _kept_in_scope(graph, terminals: tuple) -> set:
 #: same for as long as the process lives. A plan that differs under the same
 #: key was made from something the key does not hold, and could not be kept
 #: from one pass to the next.
-_PLANS: dict[tuple, int] = {}
+_PLANS: dict[str, int] = {}
 
 
 def _note_plan(rt: "GraphRuntime", node: Node, plan: Graph) -> None:
     if node.task._function.__name__ != "run_pipeline":
         return
     try:
+        from hashing import hash_call, hash_list_int
         entity, cfg, pipeline, type_tag = node.args[:4]
-        key = (pipeline, type_tag, entity.stable_hash, getattr(entity, "content_hash", ""), hash(cfg))
-        from hashing import hash_list_int
+        key = hash_call("plan", pipeline, type_tag, entity, cfg)    # as a step's key is made of its arguments
         digest = hash_list_int(sorted(hash(n) for n in plan))
     except Exception as e:
         print(f"### plans: {node} could not be compared: {e!r}")
