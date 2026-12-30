@@ -8,7 +8,7 @@ import pytest
 
 from context import context, get_cache
 from dependency_graph import run_graph
-from dependency_graph._subgraph_fixtures import build_plain, build_scope, carted, executions, top
+from dependency_graph._subgraph_fixtures import build_pair, build_plain, build_scope, carted, executions, top
 from shared_output import session
 from shared_output.claims import Claims
 from shared_output.folder import Install, SharedFolder
@@ -112,8 +112,11 @@ def test_steps_outside_a_subgraph_are_units_of_their_own(out, share, asked):
     assert _images(share) == {"_sc_source": 1, "_sc_middle": 1, "_sc_terminal": 1}
 
 
-@pytest.mark.parametrize("builder", [build_scope, build_plain])
+@pytest.mark.parametrize("builder", [build_scope, build_plain, build_pair])
 def test_what_another_cluster_finished_is_taken_from_the_folder_and_not_made_again(out, share, asked, builder):
+    """`build_pair` ends in a note on an image (a plate solution), as the
+    star separation of a panel does: the image is what the folder holds,
+    and the subgraph is nobody's turn either."""
     run_graph(carted(builder, 9, "a"))
     made = _counts(out)
     _forget(out)                        # as on a cluster that never made it
@@ -244,3 +247,50 @@ def test_a_folder_whose_manifest_cannot_be_read_while_a_run_goes_on_does_not_sto
     _, stats = run_graph(carted(build_plain, 12, "a"))
     assert _counts(out) == (1, 1, 1) and stats.elsewhere == {}
     assert len(asked) == 3 and _claims_left(share) == []
+
+
+def _as_b_made_it(image: Path, with_its_image: bool = True) -> None:
+    """The product at `image` in the folder as cluster `b` left it, having
+    made the same call with other bytes; or only b's sidecar, over the
+    image that is there."""
+    from file_io.sidecar import set_section
+    from products.done_record import SECTION, checksum, record_of
+    data = image.read_bytes()
+    theirs = data[:-1] + bytes([data[-1] ^ 1])
+    if with_its_image:
+        image.write_bytes(theirs)
+        set_section(image, SECTION, {**record_of(image, image.name.split(".")[0]), "by": "b"})
+    else:
+        import xxhash
+        record = {**record_of(image, image.name.split(".")[0]), "by": "b", "checksum": xxhash.xxh64(theirs).hexdigest()}
+        assert record["checksum"] != checksum(image)
+        set_section(image, SECTION, record)
+
+
+def test_a_product_another_cluster_also_made_is_taken_in_place_of_this_clusters_own(out, share):
+    """Two clusters made one product before either saw the other's claim,
+    and the folder kept the other's. This cluster's next run takes that one,
+    so that both have the same image."""
+    from products.done_record import made_by, whole
+    run_graph(carted(build_plain, 14, "a"))
+    (there,) = (share / "_sc_terminal").glob("*.fits")
+    here = out / "_sc_terminal" / there.name
+    _as_b_made_it(there)
+    assert here.read_bytes() != there.read_bytes()
+    run_graph(carted(build_plain, 14, "a"))
+    assert here.read_bytes() == there.read_bytes() and whole(here) and made_by(here) == "b"
+    assert _counts(out) == (1, 1, 1), "nothing was made again"
+
+
+def test_this_clusters_image_under_another_clusters_sidecar_gets_its_own_sidecar_back(out, share):
+    """A sync tool that met two clusters' copies of one product kept this
+    cluster's image and the other's sidecar: nobody's finished product. The
+    cluster whose image it is puts it right at its next run."""
+    from products.done_record import made_by, whole
+    run_graph(carted(build_plain, 15, "a"))
+    (there,) = (share / "_sc_terminal").glob("*.fits")
+    _as_b_made_it(there, with_its_image=False)
+    assert not whole(there)
+    run_graph(carted(build_plain, 15, "a"))
+    assert whole(there) and made_by(there) == "a"
+    assert there.read_bytes() == (out / "_sc_terminal" / there.name).read_bytes()

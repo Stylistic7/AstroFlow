@@ -87,7 +87,12 @@ class SharingWatch:
     until that has happened the same answer is not given twice. A cluster
     that is `busy` is asked only when the state has stood for
     `SHARING_QUIET_S`, so the masters of one panel, which its maker lists
-    one by one, drain a running pass once and not six times."""
+    one by one, drain a running pass once and not six times.
+
+    A master the pass could not bring in (its file was at its full size
+    before its bytes were there) still waits. It is asked for again when its
+    file has changed and then stood for `SHARING_QUIET_S`: once, when all of
+    it has arrived, and not at every look while it grows."""
 
     def __init__(self, clock=time.monotonic):
         self._asked: frozenset = frozenset()
@@ -114,7 +119,10 @@ class SharingWatch:
         if not waiting:
             self._asked = waiting
             return False
-        if waiting == self._asked or (busy and now - self._seen[1] < SHARING_QUIET_S):
+        if waiting == self._asked:
+            return False
+        again = {w[:2] for w in waiting} == {w[:2] for w in self._asked}    # asked for before; a file has changed
+        if (busy or again) and now - self._seen[1] < SHARING_QUIET_S:
             return False
         self._asked = waiting
         return True

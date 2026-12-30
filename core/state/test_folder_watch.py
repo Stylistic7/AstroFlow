@@ -142,3 +142,31 @@ def test_a_busy_cluster_is_drained_for_other_peoples_masters_once_they_stop_arri
     assert sharing.due(SimpleNamespace(output_dir=tmp_path, sharing_folders=["/share"]), busy=False) is False
     found["waiting"] = frozenset({("b.json", "3.fits")})
     assert sharing.due(ctx, busy=False)
+
+
+def test_a_master_a_run_could_not_bring_in_is_asked_for_again_when_its_file_has_changed_and_stood(monkeypatch, tmp_path):
+    """Some folders show a file at its full size before its bytes are
+    there. The run asked for it finds it unfinished; the next is asked for
+    when the file has stopped changing, not at every look while it fills."""
+    from state.folder_watch import SHARING_QUIET_S
+    now, found = [0.0], {"waiting": frozenset()}
+    monkeypatch.setattr("shared_output.session.folders", lambda: {})
+    monkeypatch.setattr("shared_output.mirror.masters_waiting", lambda folders, out: found["waiting"])
+    ctx = SimpleNamespace(output_dir=tmp_path, sharing_folders=["/share"])
+    sharing = SharingWatch(clock=lambda: now[0])
+
+    def look(changed: int) -> bool:
+        found["waiting"] = frozenset({("b.json", "integrate/abc.fits", (4096, changed))})
+        return sharing.due(ctx)
+
+    assert look(1)                                              # it shows: a run is asked for, and cannot take it
+    assert not look(1)
+    for filled in (2, 3, 4):                                    # its bytes arrive
+        now[0] += 15
+        assert not look(filled)
+    now[0] += SHARING_QUIET_S - 1
+    assert not look(4)
+    now[0] += 1
+    assert look(4)                                              # all there, and quiet: asked for once more
+    now[0] += 3600
+    assert not look(4)

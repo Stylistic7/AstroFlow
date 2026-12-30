@@ -227,16 +227,21 @@ def _send_out(root) -> list:
     """Start the copies of finished products into their sharing folders."""
     from shared_output.mirror import send_out
     refs = [send_out.remote(*item) for item in root.outbox]
+    root.sent.extend(root.outbox)
     del root.outbox[:]
     return refs
 
 
 def _close_sharing(root, copies: list) -> dict:
-    """The end of a run in sharing folders: the copies are waited for, the
-    claims withdrawn. `{unit: the cluster making it}` for what was left to
-    other clusters."""
+    """The end of a run in sharing folders: the copies are waited for, a
+    product another cluster also made is taken in place of this cluster's
+    own (`shared_output.mirror.take`), the claims withdrawn. `{unit: the
+    cluster making it}` for what was left to other clusters."""
     try:
-        ray.get(copies)
+        from shared_output.mirror import take
+        for (_, output_dir, final), folders in zip(root.sent, ray.get(copies)):
+            for folder in folders:
+                take(folder, output_dir, final)
     except Exception as e:
         print(f"### shared: a copy into a sharing folder failed: {e!r}")
     elsewhere = {}

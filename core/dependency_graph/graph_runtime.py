@@ -135,14 +135,15 @@ def _bring_in_terminals(graph: Graph, folders: list) -> None:
     (`shared_output.mirror`). Never raises."""
     try:
         from context import local_context
+        from dependency_graph.tracing import carrier_of, image_of
         from shared_output.mirror import bring_in
         for raw in _as_list(graph.terminals):
-            terminal = canonicalize_node(raw)
-            filename_fn = getattr(terminal.task, "filename_fn", None)
-            if filename_fn is None or getattr(terminal.task, "_private", False):
+            # A terminal that only notes something on an image (its plate
+            # solution) is in the folder as that image: the note is in the
+            # sidecar, which comes with it.
+            if getattr(carrier_of(graph, canonicalize_node(raw)).task, "_private", False):
                 continue
-            final = filename_fn(*traced_call_args(terminal, graph.get(raw, []) or []))
-            bring_in(folders, Path(local_context.output_dir), Path(os.fspath(final)))
+            bring_in(folders, Path(local_context.output_dir), Path(os.fspath(image_of(graph, raw))))
     except Exception as e:
         print(f"### shared: could not look for a subgraph's products: {e!r}")
 
@@ -263,6 +264,7 @@ class GraphRuntime:
         self._units: dict[Node, tuple] = {}
         self.left_to: dict[Node, str] = {}      # a unit another cluster is making -> that cluster
         self.outbox: list[tuple] = []
+        self.sent: list[tuple] = []         # what left the outbox, in the order its copies were started
         self._outboxed: set[str] = set()   # one image can be the result of several steps
         self._shared_into: list | None = None
         # (started_at, ray node id or None) per started node — what
@@ -531,6 +533,12 @@ class GraphRuntime:
         nor one in the private folder, which is not under the output folder."""
         folders = self.shared_into()
         if not folders or self.is_interior(node):
+            return
+        # The image a subgraph's terminal only notes something on (its plate
+        # solution) leaves when the terminal has finished, with the note in
+        # its sidecar: sent when it was made, it would reach the folder
+        # without, and no other cluster could take the subgraph as finished.
+        if self._declared_terminals is not None and node not in self._declared_terminals:
             return
         try:
             from context import local_context

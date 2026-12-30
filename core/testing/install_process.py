@@ -119,6 +119,7 @@ def main(name: str, pane: str, share: str, control: str, first: str = "") -> Non
     session.cart(share, "mosaic", mosaic)
     state.drain_and_restart()
     graph = wait("the mosaic finished", lambda: _complete("mosaic", mosaic, carted_as))
+    wait("its run over", idle)      # the last image is signed and sent as the run ends
     say("report", cluster=cluster_id(), mosaic=mosaic, products=_products(Path(context.output_dir)),
         panels=sorted({word for meta in graph["state"].values()
                        for word in (meta.get("description") or "").split(" · ") if word.startswith("Panel ")}),

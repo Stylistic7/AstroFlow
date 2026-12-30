@@ -18,8 +18,8 @@ from metadata.shared_masters import lists_dir
 from products.done_record import SECTION, arrived, made_by, record_of, sign, whole
 from shared_output import sweep
 from shared_output.folder import MANIFEST, Install, ManifestConflict, SharedFolder, read_json, write_json
-from shared_output.mirror import (bring_in, bring_in_masters, carry, finished_products, masters_waiting,
-                                  wanted)
+from shared_output.mirror import (bring_in, bring_in_masters, carry, finished_products, masters_waiting, settle,
+                                  take, wanted)
 from shared_output.session import ROOT
 from shared_output.test_turns import SETTLE, STALE, X, pass_time, two, units_of
 from shared_output.turns import Turns
@@ -94,22 +94,32 @@ def test_a_list_that_arrives_before_the_masters_it_names_waits_for_them(tmp_path
     assert not (out / rel).exists(), "listed, and its bytes are not all there"
     (brought,) = lists_dir(out).glob("*.json")
     assert read_json(brought) == {"masters": []}
+    early = masters_waiting(folders, out)
+    assert {w[1] for w in early} == {rel}, "at its full size it looks arrived"
     go(clock, sync, 60)
-    assert masters_waiting(folders, out)
+    assert masters_waiting(folders, out) != early, "and waits anew as its file changes: it is asked for again"
     bring_in_masters(folders, out)
     assert (out / rel).read_bytes() == (a / rel).read_bytes() and not masters_waiting(folders, out)
 
 
+def a_run(out: Path, folder: Path, rel: str) -> None:
+    """What a cluster's run does about a product it has, in a sharing folder."""
+    for lacking in wanted([folder], out, out / rel):
+        if settle(out / rel, out, lacking):
+            take(lacking, out, out / rel)
+
+
 @pytest.mark.parametrize("named", TOOLS)
-def test_a_product_two_clusters_both_made_is_one_of_the_two_on_every_computer(tmp_path, named):
+def test_a_product_two_clusters_both_made_ends_as_one_of_the_two_on_every_computer(tmp_path, named):
     """Both made the unit before either saw the other's claim, and their
     bytes differ (a star tool on another graphics card). The sync tool keeps
     one image and one sidecar under the product's name and the others
-    beside them; the second copies are nobody's product."""
+    beside them; the second copies are nobody's product. The cluster whose
+    product did not stay takes the one that did."""
     clock, sync, a, b, out_a, out_b = copies(tmp_path, delay=20.0, named=named)
     rel = product(out_a, "abc", "a")
     assert product(out_b, "abc", "b") == rel
-    assert carry(out_a / rel, out_a, a) and carry(out_b / rel, out_b, b)
+    a_run(out_a, a, rel), a_run(out_b, b, rel)
     go(clock, sync, 60)
     assert len(sync.conflicts) == 2
     for folder in (a, b):
@@ -117,22 +127,26 @@ def test_a_product_two_clusters_both_made_is_one_of_the_two_on_every_computer(tm
             ["abc.fits", "abc.fits.json", *(Path(c).name for c in sync.conflicts)])
         assert whole(folder / rel) and made_by(folder / rel) == "b", "the later change, image and sidecar alike"
         assert finished_products([folder]) == {str(folder / rel)}
-    assert (a / rel).read_bytes() == (b / rel).read_bytes() == (out_b / rel).read_bytes()
+    theirs = (out_b / rel).read_bytes()
+    assert (a / rel).read_bytes() == (b / rel).read_bytes() == theirs != (out_a / rel).read_bytes()
+    a_run(out_a, a, rel), a_run(out_b, b, rel)
+    assert (out_a / rel).read_bytes() == theirs and made_by(out_a / rel) == "b" and whole(out_a / rel)
+    go(clock, sync, 60)
+    assert len(sync.conflicts) == 2 and (a / rel).read_bytes() == theirs, "taking it wrote nothing to the folder"
     # A new recipe's sweep takes the second copies with the product.
     assert sweep.sweep(a, keep=set()) and not list((a / "merge").glob("*.json"))
 
 
 @pytest.mark.parametrize("named", TOOLS)
-def test_an_image_from_one_cluster_under_a_sidecar_from_the_other_is_not_a_finished_product(tmp_path, named):
+def test_an_image_from_one_cluster_under_a_sidecar_from_the_other_is_put_right_by_the_one_whose_image_it_is(
+        tmp_path, named):
     """The sync tool settles each file on its own: of two clusters' copies
     of one product it can keep the image of one and the sidecar of the
     other. The record in the sidecar is then not the image's, and the
-    product is taken by nobody.
-
-    It also stays that way: each of the two finds a file of the right size
-    and a sidecar in the folder and sends nothing. A cluster that has
-    neither makes the product for itself, every time one joins."""
+    product is taken by nobody. The cluster whose image it is puts its own
+    sidecar back; the other then takes that product in place of its own."""
     clock, sync, a, b, out_a, out_b = copies(tmp_path, delay=20.0, named=named)
+    carla = tmp_path / "out-carla"
     rel = product(out_a, "abc", "a")
     product(out_b, "abc", "b")
 
@@ -145,11 +159,43 @@ def test_an_image_from_one_cluster_under_a_sidecar_from_the_other_is_not_a_finis
     go(clock, sync, 5)
     send(out_a, a, "abc.fits.json")
     go(clock, sync, 60)
-    for folder, out in ((a, out_a), (b, out_b)):
-        assert (folder / rel).read_bytes() == (out_b / rel).read_bytes() and made_by(folder / rel) == "a"
+    bens = (out_b / rel).read_bytes()
+    for folder in (a, b):
+        assert (folder / rel).read_bytes() == bens and made_by(folder / rel) == "a"
         assert arrived(folder / rel) and not whole(folder / rel)
-        assert not bring_in([folder], tmp_path / "out-carla", tmp_path / "out-carla" / rel)
-        assert not wanted([folder], out, out / rel), "and neither of its makers mends it"
+        assert not bring_in([folder], carla, carla / rel)
+
+    a_run(out_a, a, rel)                        # the sidecar there is hers, the image is not: nothing she can do
+    go(clock, sync, 60)
+    assert not whole(a / rel) and (out_a / rel).read_bytes() != bens
+    a_run(out_b, b, rel)                        # his image under her sidecar: he puts his sidecar back
+    go(clock, sync, 60)
+    a_run(out_a, a, rel)                        # and she takes his product in place of hers
+    go(clock, sync, 60)
+    for folder, out in ((a, out_a), (b, out_b)):
+        assert whole(folder / rel) and made_by(folder / rel) == "b" and (folder / rel).read_bytes() == bens
+        assert (out / rel).read_bytes() == bens and whole(out / rel)
+        assert not wanted([folder], out, out / rel)
+    assert bring_in([a], carla, carla / rel) and (carla / rel).read_bytes() == bens
+
+
+def test_another_clusters_sidecar_that_came_before_its_image_is_left_alone(tmp_path):
+    """Ben finished the same product a little earlier, and his copy is on
+    its way: the sidecar is there, the image takes a minute more. Ana, who
+    has her own, writes nothing over it, and takes his when it is whole."""
+    clock, sync, a, b, out_a, out_b = copies(tmp_path, delay=10.0, rate=1000.0)
+    rel = product(out_b, "abc", "b")
+    a_run(out_b, b, rel)
+    go(clock, sync, 25)
+    assert sidecar_path_for(a / rel).exists() and not (a / rel).exists()
+    product(out_a, "abc", "a")
+    hers = (out_a / rel).read_bytes()
+    a_run(out_a, a, rel)
+    assert not (a / rel).exists() and made_by(a / rel) == "b" and (out_a / rel).read_bytes() == hers
+    go(clock, sync, 60)
+    assert whole(a / rel) and sync.conflicts == []
+    a_run(out_a, a, rel)
+    assert (out_a / rel).read_bytes() == (out_b / rel).read_bytes() != hers
 
 
 # ── claims ───────────────────────────────────────────────────────────────
@@ -180,7 +226,7 @@ def test_the_tools_own_files_are_no_products_and_no_lists(tmp_path):
     folders = {share: SharedFolder(share / ROOT, "b", BEN)}
     assert finished_products([share]) == {str(share / image), str(share / master)}
     assert sweep.products(share) == sorted([image, master]) and sweep.listed(share) == {master}
-    assert {rel for _, rel in masters_waiting(folders, out)} == {master}
+    assert {w[1] for w in masters_waiting(folders, out)} == {master}
     bring_in_masters(folders, out)
     assert [p.name for p in (out / "integrate").glob("*.fits")] == ["def.fits"]
 
@@ -214,7 +260,7 @@ def test_a_second_copy_of_a_clusters_list_of_masters_lends_nothing(tmp_path, nam
     write_json(lists_dir(share) / "a.json", {"masters": [kept]})
     write_json(share / named(f"{ROOT}/masters/a.json", "a", 1_000_000.0), {"masters": [kept, withdrawn]})
     folders = {share: SharedFolder(share / ROOT, "b", BEN)}
-    assert {rel for _, rel in masters_waiting(folders, out)} == {kept}
+    assert {w[1] for w in masters_waiting(folders, out)} == {kept}
     bring_in_masters(folders, out)
     assert (out / kept).exists() and not (out / withdrawn).exists()
     assert sweep.listed(share) == {kept}

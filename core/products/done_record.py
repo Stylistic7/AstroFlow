@@ -60,6 +60,18 @@ def _recorded(path: Path) -> dict | None:
         return None         # absent, or still arriving
 
 
+def recorded_checksum(path: Path) -> str | None:
+    """The checksum the record of the product at `path` names, whatever
+    lies at `path` now; None without a record. Two clusters' copies of one
+    product are told apart by it (`shared_output.mirror.settle`)."""
+    from file_io.sidecar import get_section
+    try:
+        record = get_section(Path(path), SECTION)
+    except (OSError, ValueError, KeyError):
+        return None
+    return record.get("checksum") if isinstance(record, dict) else None
+
+
 def arrived(path: Path) -> bool:
     """Whether the product at `path` looks finished without reading it:
     recorded, and all here by size. Cheap enough to ask every few seconds;

@@ -28,7 +28,7 @@ def test_another_clusters_master_waits_from_its_arrival_until_it_is_brought_in(t
     write_json(lists_dir(share) / "a.json", {"masters": [master(share, "own")]})   # this cluster's own list
     assert masters_waiting(folders, out) == frozenset()
     write_json(lists_dir(share) / "b.json", {"masters": [rel]})
-    ((name, waiting),) = masters_waiting(folders, out)
+    ((name, waiting, _),) = masters_waiting(folders, out)
     assert waiting == rel
 
     data = share / rel
@@ -36,7 +36,7 @@ def test_another_clusters_master_waits_from_its_arrival_until_it_is_brought_in(t
     data.write_bytes(all_of_it[:100])                           # listed, and still arriving
     assert masters_waiting(folders, out) == frozenset()
     data.write_bytes(all_of_it)
-    assert masters_waiting(folders, out) == {(name, rel)}
+    assert {w[:2] for w in masters_waiting(folders, out)} == {(name, rel)}
 
     bring_in_masters(folders, out)
     assert (out / rel).read_bytes() == all_of_it
@@ -53,13 +53,13 @@ def test_a_master_listed_no_longer_and_a_list_that_is_gone_wait_too(tmp_path):
     assert masters_waiting(folders, out) == frozenset()
 
     write_json(theirs, {"masters": [kept]})
-    ((name, waiting),) = masters_waiting(folders, out)
+    ((name, waiting, _),) = masters_waiting(folders, out)
     assert waiting == dropped
     bring_in_masters(folders, out)
     assert masters_waiting(folders, out) == frozenset()
 
     theirs.unlink()
-    assert masters_waiting(folders, out) == {(name, "")}
+    assert masters_waiting(folders, out) == {(name, "", None)}
     bring_in_masters(folders, out)
     assert masters_waiting(folders, out) == frozenset()
 
