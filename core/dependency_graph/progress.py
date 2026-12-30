@@ -98,6 +98,7 @@ LABELS = {
     "build_main_processing_graph": "Planning the work",
     "build_preview_graph": "Planning previews",
     "build_regroup_graph": "Regrouping",
+    "build_models_graph": "Planning dust and sky measurements",
     "trace_pipeline": "Planning a pipeline",
     "trace_cart_item": "Planning a pipeline",
     # a pipeline's own PixInsight and Siril steps
@@ -112,7 +113,7 @@ _HIDDEN = frozenset({
     "get_available_resources", "mint_star_flats", "merge_star_flats", "identify_star_flats", "merge_sky_flats",
     "identify_sky_flats", "merge_dust_epochs", "merge_site_models", "keep_frame", "keep_layers", "hubble_values",
     "store_stacks", "store_targets", "store_mosaics", "store_calibration_stacks", "store_dust_epochs",
-    "store_site_models",
+    "store_site_models", "regrouped",
 })
 _HIDDEN_PREFIXES = ("scatter_", "gather_", "store_ui_", "_")
 _HIDDEN_SUFFIXES = ("_done", "_for_ui", "_scope")

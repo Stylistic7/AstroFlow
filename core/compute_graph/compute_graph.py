@@ -275,9 +275,6 @@ def scatter_spatial_groups(
     associate_cal_task = (associate_calibration_stacks, decision_overrides)
     graph[associate_cal_task] = {merge_star_flats_task}
 
-    from stacks.dust_runs import scatter_dust_runs, store_dust_epochs
-    from light_pollution.graph import scatter_site_runs, store_site_models
-
     # ORDERED lists, not sets: these deps feed value-consuming nodes
     # (combine_dicts takes *ancestor_results), and dep order is part of the
     # cache key — canonicalize_graph now raises on unordered value-deps.
@@ -366,12 +363,6 @@ def scatter_spatial_groups(
     graph[gather_stacks_task] = stack_tasks
     graph[store_stacks] = {gather_stacks_task}
 
-    # Dust-mote epochs per rig and filter, from the lights themselves
-    # (stacks/dust_runs.py): one cached map per RUN, folded per rig and
-    # filter, stored for `calibrate` and the stackers to look up.
-    graph[scatter_dust_runs] = [gather_stacks_task]
-    graph[store_dust_epochs] = {scatter_dust_runs}
-
     # Night-sky flats close the loop the other calibration types do not:
     # their source is a LIGHT stack the user promoted, so the calibration
     # chain genuinely waits on identification here. Nothing else changes —
@@ -386,15 +377,6 @@ def scatter_spatial_groups(
     graph[merge_sky_flat_task] = [identify_sky_flat_task, associate_cal_task]
     graph[store_calibration_stacks] = {merge_sky_flat_task}
 
-    # Each observing site's sky glow — light pollution and moonlight — from
-    # the lights themselves (light_pollution/graph.py): one cached measurement
-    # per RUN, each behind its run's flat (the night-sky flat is the etalon
-    # correction and comes first, hence after the sky-flat merge; ORDERED:
-    # the builder takes the stacks and the calibration stacks positionally),
-    # one model per site, stored for the Siril integration to subtract from
-    # each sub and for the Observing Sites panel.
-    graph[scatter_site_runs] = [gather_stacks_task, merge_sky_flat_task]
-    graph[store_site_models] = {scatter_site_runs}
     graph[process_calibration_stacks_for_ui] = {merge_sky_flat_task}
     graph[store_ui_calibration_stacks] = {process_calibration_stacks_for_ui}
     # The builder embeds every `prepare_stack_for_ui` result in ITS cached
@@ -437,11 +419,12 @@ def scatter_spatial_groups(
     graph[store_ui_mosaics] = {process_mosaics_for_ui}
 
     # gather_objects is the sole terminal node — its result (Objects) flows
-    # to downstream graph builders via the chain.
+    # to downstream graph builders via the chain. What the lights say about
+    # the rigs and the sites is measured after it (`build_models_graph`):
+    # the previews start as soon as everything is identified.
     graph[gather_objects] = {
         store_stacks, store_targets, store_mosaics, store_skies, store_mosaic_neighbours, store_calibration_stacks,
         store_ui_stacks, store_ui_targets, store_ui_mosaics, store_ui_calibration_stacks,
-        store_dust_epochs, store_site_models,
     }
 
     return graph
@@ -518,6 +501,44 @@ def gather_objects() -> Objects:
         dust_epochs=context.dust_epochs or DustEpochs.empty(),
         site_models=context.site_models or SiteModels.empty(),
     )
+
+
+@ray.remote(num_cpus=0.1)
+def build_models_graph(objects: Objects) -> Graph:
+    """What the lights themselves say about the rigs and the sites, measured
+    once everything is identified, and ending in the objects with both:
+
+    * dust-mote epochs per rig and filter (stacks/dust_runs.py): one cached
+      map per RUN, folded per rig and filter, stored for `calibrate` and
+      the stackers to look up;
+    * each observing site's sky glow, light pollution and moonlight
+      (light_pollution/graph.py): one cached measurement per RUN, each behind
+      its run's flat, one model per site, stored for the Siril integration to
+      subtract from each sub and for the Observing Sites panel.
+
+    Both read every sub of every run, and only the main graph uses them.
+    They were part of regrouping, and every preview waited for them: on a
+    new library of 124 frames they were 492 of the first pass's 506 seconds
+    of work (2026-12-30)."""
+    from light_pollution.graph import scatter_site_runs, store_site_models
+    from stacks.dust_runs import scatter_dust_runs, store_dust_epochs
+    dust = (scatter_dust_runs, objects.stacks)
+    sites = (scatter_site_runs, objects.stacks, objects.calibration_stacks)
+    return Graph({
+        dust: {},
+        store_dust_epochs: {dust},
+        sites: {},
+        store_site_models: {sites},
+        gather_objects: {store_dust_epochs, store_site_models},
+    })
+
+
+@ray.remote(num_cpus=0.1)
+def regrouped(objects: Objects) -> None:
+    """Note that the pass under way has identified everything: the main
+    graph then starts from what the context holds and does not regroup a
+    second time (`build_compute_graph`, `StateActor._handle`)."""
+    context.regrouped = True
 
 
 @node
@@ -1086,11 +1107,18 @@ def build_preview_compute_graph() -> "Graph | None":
     min_frames = settings.clustering_settings.min_frames_in_stack
     return Graph({
         regroup: {scatter_compute_image_metadata},
+        regrouped: {regroup},
         (build_preview_graph, dev, min_frames): {regroup},
     })
 
 
-def build_compute_graph() -> Graph:
+def build_compute_graph(identified: bool = False) -> Graph:
+    """The whole of a pass: the library read, everything identified, the
+    rigs and sites measured, the previews and the cart's work. `identified`:
+    the preview phase of this pass has just read, identified and previewed
+    (`regrouped`), and the rest starts from what it left in the context.
+    Doing those again cost a pass with nothing to compute about seventy of
+    its three hundred seconds (2026-12-30)."""
     settings = context.settings
     shopping_cart = tuple(context.shopping_cart or [])
 
@@ -1109,9 +1137,13 @@ def build_compute_graph() -> Graph:
     # The starred cart entries (`planner_stars`: shot first by the planner,
     # processed first by the cluster) — a builder arg, so a star re-keys it.
     stars = tuple(sorted((str(t), str(i)) for t, i in context.get("planner_stars") or []))
+    main = (build_main_processing_graph, dev, min_frames, overrides, shopping_cart, stars, code_version)
+    if identified:
+        return Graph({gather_objects: {}, build_models_graph: {gather_objects}, main: {build_models_graph}})
     graph = {
         regroup: {scatter_compute_image_metadata},
-        (build_main_processing_graph, dev, min_frames, overrides, shopping_cart, stars, code_version): {regroup},
+        build_models_graph: {regroup},
+        main: {build_models_graph},
     }
     if not dev.skip_preview_graph:
         graph[(build_preview_graph, dev, min_frames)] = {regroup}

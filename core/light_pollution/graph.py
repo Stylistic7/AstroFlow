@@ -1,5 +1,5 @@
 """The library-wide fold, scheduled beside the dust epochs
-(`compute_graph.scatter_spatial_groups`), after the night-sky flats have
+(`compute_graph.build_models_graph`), after the night-sky flats have
 joined the calibration stacks: one `block_flat` per flat stack a run resolves
 to, one `measure_run_tilts` per light run that states where it was shot (its
 flat as a value dependency: the flat — the etalon correction — is applied

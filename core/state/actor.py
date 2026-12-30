@@ -283,6 +283,7 @@ class StateActor:
                         session.adopt()
                     except Exception as e:
                         print(f"### reading the sharing folders' recipes failed: {e!r}")
+                context.regrouped = False
                 preview = compute_graph.build_preview_compute_graph()
                 skip_main = False
                 if preview is not None:
@@ -300,7 +301,10 @@ class StateActor:
                     # every page now, not when the heavy work has ended.
                     for told in new_actions:
                         self._handle(told)
-                    new_actions = self._run_graph(compute_graph.build_compute_graph())
+                    # Phase 1 identified everything (`compute_graph.regrouped`):
+                    # phase 2 does not read and regroup the library again.
+                    new_actions = self._run_graph(compute_graph.build_compute_graph(
+                        identified=preview is not None and bool(context.regrouped)))
             case _:
                 raise ValueError(f"Unexpected action type: {action['type']}")
 

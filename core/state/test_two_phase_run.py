@@ -28,7 +28,7 @@ def test_preview_phase_runs_first(monkeypatch):
     order = []
     monkeypatch.setattr(cg, "build_preview_compute_graph",
                         lambda: "PREVIEW-GRAPH")
-    monkeypatch.setattr(cg, "build_compute_graph", lambda: "MAIN-GRAPH")
+    monkeypatch.setattr(cg, "build_compute_graph", lambda identified=False: "MAIN-GRAPH")
 
     actor = object.__new__(_cls())
     actor._drain_event = _FakeEvent()
@@ -46,7 +46,7 @@ def test_what_the_preview_phase_found_is_announced_before_the_main_graph_starts(
     import compute_graph as cg
     order = []
     monkeypatch.setattr(cg, "build_preview_compute_graph", lambda: "PREVIEW-GRAPH")
-    monkeypatch.setattr(cg, "build_compute_graph", lambda: "MAIN-GRAPH")
+    monkeypatch.setattr(cg, "build_compute_graph", lambda identified=False: "MAIN-GRAPH")
     monkeypatch.setattr("web_server.backend.announcer.announce", lambda message: order.append(message))
 
     actor = object.__new__(_cls())
@@ -70,7 +70,7 @@ def test_drained_preview_skips_main(monkeypatch):
     order = []
     monkeypatch.setattr(cg, "build_preview_compute_graph",
                         lambda: "PREVIEW-GRAPH")
-    monkeypatch.setattr(cg, "build_compute_graph", lambda: "MAIN-GRAPH")
+    monkeypatch.setattr(cg, "build_compute_graph", lambda identified=False: "MAIN-GRAPH")
 
     actor = object.__new__(_cls())
     actor._drain_event = _FakeEvent()
@@ -89,7 +89,7 @@ def test_no_preview_graph_runs_main_directly(monkeypatch):
     import compute_graph as cg
     order = []
     monkeypatch.setattr(cg, "build_preview_compute_graph", lambda: None)
-    monkeypatch.setattr(cg, "build_compute_graph", lambda: "MAIN-GRAPH")
+    monkeypatch.setattr(cg, "build_compute_graph", lambda identified=False: "MAIN-GRAPH")
 
     actor = object.__new__(_cls())
     actor._drain_event = _FakeEvent()
@@ -101,3 +101,28 @@ def test_no_preview_graph_runs_main_directly(monkeypatch):
 
     _dispatch(actor)
     assert order == [("MAIN-GRAPH", True)]
+
+
+def test_the_main_graph_starts_from_what_the_preview_phase_identified(monkeypatch):
+    """Phase 1 notes that it identified everything (`compute_graph.regrouped`),
+    and phase 2 is then built without the reading and regrouping. A phase 1
+    that did not get that far leaves phase 2 the whole pass, as before."""
+    import compute_graph as cg
+    from context import context
+    built = []
+    monkeypatch.setattr(cg, "build_preview_compute_graph", lambda: "PREVIEW-GRAPH")
+    monkeypatch.setattr(cg, "build_compute_graph", lambda identified=False: built.append(identified) or "MAIN-GRAPH")
+
+    actor = object.__new__(_cls())
+    actor._drain_event = _FakeEvent()
+    got_as_far = [True, False]
+
+    def fake_run(graph, completeness=True):
+        if graph == "PREVIEW-GRAPH":
+            context.regrouped = got_as_far.pop(0)
+        return []
+    actor._run_graph = fake_run
+
+    _dispatch(actor)
+    _dispatch(actor)
+    assert built == [True, False]
