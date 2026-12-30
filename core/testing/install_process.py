@@ -84,7 +84,9 @@ def main(name: str, pane: str, share: str, control: str, first: str = "") -> Non
     session.cart(share, "target", panel)
     state.drain_and_restart()
     # From here on nobody tells this install anything about the other one.
-    (mosaic,) = wait("the mosaic of the two panels", lambda: list(context.mosaics or {}))
+    # The mosaic is stored a moment before its second panel is.
+    (mosaic,) = wait("the mosaic of the two panels",
+                     lambda: len(context.targets or {}) == 2 and list(context.mosaics or {}))
     say("mosaic", id=mosaic, busy=state.is_busy(), panels=len(context.targets or {}))
     wait("its panel finished", lambda: idle() and _complete("target", panel, carted_as))
 
