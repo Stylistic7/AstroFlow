@@ -148,7 +148,7 @@ def test_simple_graph(test_context) -> None:
         "state": {
             "first_remote_task_5853681373678254252@root": {
                 "displayName": "first_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -156,7 +156,7 @@ def test_simple_graph(test_context) -> None:
             },
             "first_remote_task_9127585202725469312@root": {
                 "displayName": "first_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -164,7 +164,7 @@ def test_simple_graph(test_context) -> None:
             },
             "second_remote_task_515883902965165000@root": {
                 "displayName": "second_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -172,7 +172,7 @@ def test_simple_graph(test_context) -> None:
             },
             "second_remote_task_4535734521694034287@root": {
                 "displayName": "second_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -277,7 +277,7 @@ def test_graph_with_subgraph(test_context) -> None:
                 "groupMeta": {
                     "gather_953911728064552612@root": {
                         "displayName": "gather",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -285,7 +285,7 @@ def test_graph_with_subgraph(test_context) -> None:
                     },
                     "process_1249338321095799059@root": {
                         "displayName": "process",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -293,7 +293,7 @@ def test_graph_with_subgraph(test_context) -> None:
                     },
                     "process_769528195660308509@root": {
                         "displayName": "process",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -301,7 +301,7 @@ def test_graph_with_subgraph(test_context) -> None:
                     },
                     "process_233701171574273295@root": {
                         "displayName": "process",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -310,7 +310,7 @@ def test_graph_with_subgraph(test_context) -> None:
                 },
                 "hasControlNode": True,
                 "subgraph": "launched",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -318,7 +318,7 @@ def test_graph_with_subgraph(test_context) -> None:
             },
             "first_remote_task_5853681373678254252@root": {
                 "displayName": "first_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -326,7 +326,7 @@ def test_graph_with_subgraph(test_context) -> None:
             },
             "first_remote_task_9127585202725469312@root": {
                 "displayName": "first_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -334,7 +334,7 @@ def test_graph_with_subgraph(test_context) -> None:
             },
             "second_remote_task_515883902965165000@root": {
                 "displayName": "second_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -342,7 +342,7 @@ def test_graph_with_subgraph(test_context) -> None:
             },
             "second_remote_task_5285937878639420607@root": {
                 "displayName": "second_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -448,7 +448,7 @@ def test_graph_with_nested_subgraph(test_context) -> None:
                         "groupMeta": {
                             "gather_953911728064552612@root": {
                                 "displayName": "gather",
-                                "options": {"imageUrl": "/api/open_image/None"},
+                                "options": {},
                                 "state": "SUCCEEDED",
                                 "filters": [],
                                 "targets": [],
@@ -456,7 +456,7 @@ def test_graph_with_nested_subgraph(test_context) -> None:
                             },
                             "process_1249338321095799059@root": {
                                 "displayName": "process",
-                                "options": {"imageUrl": "/api/open_image/None"},
+                                "options": {},
                                 "state": "SUCCEEDED",
                                 "filters": [],
                                 "targets": [],
@@ -464,7 +464,7 @@ def test_graph_with_nested_subgraph(test_context) -> None:
                             },
                             "process_769528195660308509@root": {
                                 "displayName": "process",
-                                "options": {"imageUrl": "/api/open_image/None"},
+                                "options": {},
                                 "state": "SUCCEEDED",
                                 "filters": [],
                                 "targets": [],
@@ -472,7 +472,7 @@ def test_graph_with_nested_subgraph(test_context) -> None:
                             },
                             "process_233701171574273295@root": {
                                 "displayName": "process",
-                                "options": {"imageUrl": "/api/open_image/None"},
+                                "options": {},
                                 "state": "SUCCEEDED",
                                 "filters": [],
                                 "targets": [],
@@ -481,7 +481,7 @@ def test_graph_with_nested_subgraph(test_context) -> None:
                         },
                         "hasControlNode": True,
                         "subgraph": "launched",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -489,7 +489,7 @@ def test_graph_with_nested_subgraph(test_context) -> None:
                     },
                     "first_remote_task_6887003575492202486@root": {
                         "displayName": "first_remote_task",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -497,7 +497,7 @@ def test_graph_with_nested_subgraph(test_context) -> None:
                     },
                     "second_remote_task_1495977790541020021@root": {
                         "displayName": "second_remote_task",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -506,7 +506,7 @@ def test_graph_with_nested_subgraph(test_context) -> None:
                 },
                 "hasControlNode": True,
                 "subgraph": "launched",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -514,7 +514,7 @@ def test_graph_with_nested_subgraph(test_context) -> None:
             },
             "first_remote_task_5853681373678254252@root": {
                 "displayName": "first_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -522,7 +522,7 @@ def test_graph_with_nested_subgraph(test_context) -> None:
             },
             "second_remote_task_515883902965165000@root": {
                 "displayName": "second_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -585,7 +585,7 @@ def test_dry_run(test_context):
         "state": {
             "downstream_task_7387449625048986638@root": {
                 "displayName": "downstream_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "NO_STATE_RUNTIME",
                 "filters": [],
                 "targets": [],
@@ -593,7 +593,7 @@ def test_dry_run(test_context):
             },
             "first_remote_task_5853681373678254252@root": {
                 "displayName": "first_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "NO_STATE_RUNTIME",
                 "filters": [],
                 "targets": [],
@@ -601,7 +601,7 @@ def test_dry_run(test_context):
             },
             "second_remote_task_676171833471223058@root": {
                 "displayName": "second_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "NO_STATE_RUNTIME",
                 "filters": [],
                 "targets": [],
@@ -609,7 +609,7 @@ def test_dry_run(test_context):
             },
             "task_raises_exception_7987921158939132894@root": {
                 "displayName": "task_raises_exception",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "NO_STATE_RUNTIME",
                 "filters": [],
                 "targets": [],
@@ -657,7 +657,7 @@ def test_dry_run(test_context):
         "state": {
             "downstream_task_7387449625048986638@root": {
                 "displayName": "downstream_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SKIPPED",
                 "filters": [],
                 "targets": [],
@@ -665,7 +665,7 @@ def test_dry_run(test_context):
             },
             "first_remote_task_5853681373678254252@root": {
                 "displayName": "first_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -673,7 +673,7 @@ def test_dry_run(test_context):
             },
             "second_remote_task_676171833471223058@root": {
                 "displayName": "second_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -681,7 +681,7 @@ def test_dry_run(test_context):
             },
             "task_raises_exception_7987921158939132894@root": {
                 "displayName": "task_raises_exception",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "FAILED",
                 "filters": [],
                 "targets": [],
@@ -793,9 +793,7 @@ def test_nested_subgraph_exception(test_context):
                                 "groupMeta": {
                                     "downstream_task_1729752314654233457@root": {
                                         "displayName": "downstream_task",
-                                        "options": {
-                                            "imageUrl": "/api/open_image/None"
-                                        },
+                                        "options": {},
                                         "state": "NO_STATE_RUNTIME",
                                         "filters": [],
                                         "targets": [],
@@ -803,9 +801,7 @@ def test_nested_subgraph_exception(test_context):
                                     },
                                     "first_remote_task_1266614367364410665@root": {
                                         "displayName": "first_remote_task",
-                                        "options": {
-                                            "imageUrl": "/api/open_image/None"
-                                        },
+                                        "options": {},
                                         "state": "NO_STATE_RUNTIME",
                                         "filters": [],
                                         "targets": [],
@@ -813,9 +809,7 @@ def test_nested_subgraph_exception(test_context):
                                     },
                                     "task_raises_exception_7987921158939132894@root": {
                                         "displayName": "task_raises_exception",
-                                        "options": {
-                                            "imageUrl": "/api/open_image/None"
-                                        },
+                                        "options": {},
                                         "state": "NO_STATE_RUNTIME",
                                         "filters": [],
                                         "targets": [],
@@ -824,7 +818,7 @@ def test_nested_subgraph_exception(test_context):
                                 },
                                 "hasControlNode": True,
                                 "subgraph": "launched",
-                                "options": {"imageUrl": "/api/open_image/None"},
+                                "options": {},
                                 "state": "NO_STATE_RUNTIME",
                                 "filters": [],
                                 "targets": [],
@@ -832,7 +826,7 @@ def test_nested_subgraph_exception(test_context):
                             },
                             "downstream_task_996890076328576708@root": {
                                 "displayName": "downstream_task",
-                                "options": {"imageUrl": "/api/open_image/None"},
+                                "options": {},
                                 "state": "NO_STATE_RUNTIME",
                                 "filters": [],
                                 "targets": [],
@@ -840,7 +834,7 @@ def test_nested_subgraph_exception(test_context):
                             },
                             "first_remote_task_585718492867373215@root": {
                                 "displayName": "first_remote_task",
-                                "options": {"imageUrl": "/api/open_image/None"},
+                                "options": {},
                                 "state": "NO_STATE_RUNTIME",
                                 "filters": [],
                                 "targets": [],
@@ -849,7 +843,7 @@ def test_nested_subgraph_exception(test_context):
                         },
                         "hasControlNode": True,
                         "subgraph": "launched",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "NO_STATE_RUNTIME",
                         "filters": [],
                         "targets": [],
@@ -857,7 +851,7 @@ def test_nested_subgraph_exception(test_context):
                     },
                     "downstream_task_761239220978431871@root": {
                         "displayName": "downstream_task",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "NO_STATE_RUNTIME",
                         "filters": [],
                         "targets": [],
@@ -865,7 +859,7 @@ def test_nested_subgraph_exception(test_context):
                     },
                     "first_remote_task_4354636849745123453@root": {
                         "displayName": "first_remote_task",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "NO_STATE_RUNTIME",
                         "filters": [],
                         "targets": [],
@@ -874,7 +868,7 @@ def test_nested_subgraph_exception(test_context):
                 },
                 "hasControlNode": True,
                 "subgraph": "launched",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "NO_STATE_RUNTIME",
                 "filters": [],
                 "targets": [],
@@ -882,7 +876,7 @@ def test_nested_subgraph_exception(test_context):
             },
             "downstream_task_1247900954076572334@root": {
                 "displayName": "downstream_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "NO_STATE_RUNTIME",
                 "filters": [],
                 "targets": [],
@@ -890,7 +884,7 @@ def test_nested_subgraph_exception(test_context):
             },
             "first_remote_task_622694496276132102@root": {
                 "displayName": "first_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "NO_STATE_RUNTIME",
                 "filters": [],
                 "targets": [],
@@ -994,9 +988,7 @@ def test_nested_subgraph_exception(test_context):
                                 "groupMeta": {
                                     "downstream_task_1729752314654233457@root": {
                                         "displayName": "downstream_task",
-                                        "options": {
-                                            "imageUrl": "/api/open_image/None"
-                                        },
+                                        "options": {},
                                         "state": "SKIPPED",
                                         "filters": [],
                                         "targets": [],
@@ -1004,9 +996,7 @@ def test_nested_subgraph_exception(test_context):
                                     },
                                     "first_remote_task_1266614367364410665@root": {
                                         "displayName": "first_remote_task",
-                                        "options": {
-                                            "imageUrl": "/api/open_image/None"
-                                        },
+                                        "options": {},
                                         "state": "SUCCEEDED",
                                         "filters": [],
                                         "targets": [],
@@ -1014,9 +1004,7 @@ def test_nested_subgraph_exception(test_context):
                                     },
                                     "task_raises_exception_7987921158939132894@root": {
                                         "displayName": "task_raises_exception",
-                                        "options": {
-                                            "imageUrl": "/api/open_image/None"
-                                        },
+                                        "options": {},
                                         "state": "FAILED",
                                         "filters": [],
                                         "targets": [],
@@ -1025,7 +1013,7 @@ def test_nested_subgraph_exception(test_context):
                                 },
                                 "hasControlNode": True,
                                 "subgraph": "launched",
-                                "options": {"imageUrl": "/api/open_image/None"},
+                                "options": {},
                                 "state": "FAILED",
                                 "filters": [],
                                 "targets": [],
@@ -1033,7 +1021,7 @@ def test_nested_subgraph_exception(test_context):
                             },
                             "downstream_task_996890076328576708@root": {
                                 "displayName": "downstream_task",
-                                "options": {"imageUrl": "/api/open_image/None"},
+                                "options": {},
                                 "state": "SKIPPED",
                                 "filters": [],
                                 "targets": [],
@@ -1041,7 +1029,7 @@ def test_nested_subgraph_exception(test_context):
                             },
                             "first_remote_task_585718492867373215@root": {
                                 "displayName": "first_remote_task",
-                                "options": {"imageUrl": "/api/open_image/None"},
+                                "options": {},
                                 "state": "SUCCEEDED",
                                 "filters": [],
                                 "targets": [],
@@ -1050,7 +1038,7 @@ def test_nested_subgraph_exception(test_context):
                         },
                         "hasControlNode": True,
                         "subgraph": "launched",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "FAILED",
                         "filters": [],
                         "targets": [],
@@ -1058,7 +1046,7 @@ def test_nested_subgraph_exception(test_context):
                     },
                     "downstream_task_761239220978431871@root": {
                         "displayName": "downstream_task",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SKIPPED",
                         "filters": [],
                         "targets": [],
@@ -1066,7 +1054,7 @@ def test_nested_subgraph_exception(test_context):
                     },
                     "first_remote_task_4354636849745123453@root": {
                         "displayName": "first_remote_task",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -1075,7 +1063,7 @@ def test_nested_subgraph_exception(test_context):
                 },
                 "hasControlNode": True,
                 "subgraph": "launched",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "FAILED",
                 "filters": [],
                 "targets": [],
@@ -1083,7 +1071,7 @@ def test_nested_subgraph_exception(test_context):
             },
             "downstream_task_1247900954076572334@root": {
                 "displayName": "downstream_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SKIPPED",
                 "filters": [],
                 "targets": [],
@@ -1091,7 +1079,7 @@ def test_nested_subgraph_exception(test_context):
             },
             "first_remote_task_622694496276132102@root": {
                 "displayName": "first_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -1196,7 +1184,7 @@ def test_graph_with_subgraph_dry_run(test_context) -> None:
                 "groupMeta": {
                     "gather_953911728064552612@root": {
                         "displayName": "gather",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "NO_STATE_RUNTIME",
                         "filters": [],
                         "targets": [],
@@ -1204,7 +1192,7 @@ def test_graph_with_subgraph_dry_run(test_context) -> None:
                     },
                     "process_1249338321095799059@root": {
                         "displayName": "process",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "NO_STATE_RUNTIME",
                         "filters": [],
                         "targets": [],
@@ -1212,7 +1200,7 @@ def test_graph_with_subgraph_dry_run(test_context) -> None:
                     },
                     "process_769528195660308509@root": {
                         "displayName": "process",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "NO_STATE_RUNTIME",
                         "filters": [],
                         "targets": [],
@@ -1220,7 +1208,7 @@ def test_graph_with_subgraph_dry_run(test_context) -> None:
                     },
                     "process_233701171574273295@root": {
                         "displayName": "process",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "NO_STATE_RUNTIME",
                         "filters": [],
                         "targets": [],
@@ -1229,7 +1217,7 @@ def test_graph_with_subgraph_dry_run(test_context) -> None:
                 },
                 "hasControlNode": True,
                 "subgraph": "launched",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "NO_STATE_RUNTIME",
                 "filters": [],
                 "targets": [],
@@ -1237,7 +1225,7 @@ def test_graph_with_subgraph_dry_run(test_context) -> None:
             },
             "first_remote_task_5853681373678254252@root": {
                 "displayName": "first_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "NO_STATE_RUNTIME",
                 "filters": [],
                 "targets": [],
@@ -1245,7 +1233,7 @@ def test_graph_with_subgraph_dry_run(test_context) -> None:
             },
             "first_remote_task_9127585202725469312@root": {
                 "displayName": "first_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "NO_STATE_RUNTIME",
                 "filters": [],
                 "targets": [],
@@ -1253,7 +1241,7 @@ def test_graph_with_subgraph_dry_run(test_context) -> None:
             },
             "second_remote_task_515883902965165000@root": {
                 "displayName": "second_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "NO_STATE_RUNTIME",
                 "filters": [],
                 "targets": [],
@@ -1261,7 +1249,7 @@ def test_graph_with_subgraph_dry_run(test_context) -> None:
             },
             "second_remote_task_4535734521694034287@root": {
                 "displayName": "second_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "NO_STATE_RUNTIME",
                 "filters": [],
                 "targets": [],
@@ -1368,7 +1356,7 @@ def test_nested_graph_update_fn(test_context) -> None:
                         "groupMeta": {
                             "gather_953911728064552612@root": {
                                 "displayName": "gather",
-                                "options": {"imageUrl": "/api/open_image/None"},
+                                "options": {},
                                 "state": "SUCCEEDED",
                                 "filters": [],
                                 "targets": [],
@@ -1376,7 +1364,7 @@ def test_nested_graph_update_fn(test_context) -> None:
                             },
                             "process_1249338321095799059@root": {
                                 "displayName": "process",
-                                "options": {"imageUrl": "/api/open_image/None"},
+                                "options": {},
                                 "state": "SUCCEEDED",
                                 "filters": [],
                                 "targets": [],
@@ -1384,7 +1372,7 @@ def test_nested_graph_update_fn(test_context) -> None:
                             },
                             "process_769528195660308509@root": {
                                 "displayName": "process",
-                                "options": {"imageUrl": "/api/open_image/None"},
+                                "options": {},
                                 "state": "SUCCEEDED",
                                 "filters": [],
                                 "targets": [],
@@ -1392,7 +1380,7 @@ def test_nested_graph_update_fn(test_context) -> None:
                             },
                             "process_233701171574273295@root": {
                                 "displayName": "process",
-                                "options": {"imageUrl": "/api/open_image/None"},
+                                "options": {},
                                 "state": "SUCCEEDED",
                                 "filters": [],
                                 "targets": [],
@@ -1401,7 +1389,7 @@ def test_nested_graph_update_fn(test_context) -> None:
                         },
                         "hasControlNode": True,
                         "subgraph": "launched",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -1409,7 +1397,7 @@ def test_nested_graph_update_fn(test_context) -> None:
                     },
                     "first_remote_task_6887003575492202486@root": {
                         "displayName": "first_remote_task",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -1417,7 +1405,7 @@ def test_nested_graph_update_fn(test_context) -> None:
                     },
                     "second_remote_task_1495977790541020021@root": {
                         "displayName": "second_remote_task",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -1426,7 +1414,7 @@ def test_nested_graph_update_fn(test_context) -> None:
                 },
                 "hasControlNode": True,
                 "subgraph": "launched",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -1434,7 +1422,7 @@ def test_nested_graph_update_fn(test_context) -> None:
             },
             "first_remote_task_5853681373678254252@root": {
                 "displayName": "first_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -1442,7 +1430,7 @@ def test_nested_graph_update_fn(test_context) -> None:
             },
             "second_remote_task_515883902965165000@root": {
                 "displayName": "second_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -1508,7 +1496,7 @@ def test_nested_graph_update_fn(test_context) -> None:
                 "groupMeta": {
                     "gather_953911728064552612@root": {
                         "displayName": "gather",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -1516,7 +1504,7 @@ def test_nested_graph_update_fn(test_context) -> None:
                     },
                     "process_1249338321095799059@root": {
                         "displayName": "process",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -1524,7 +1512,7 @@ def test_nested_graph_update_fn(test_context) -> None:
                     },
                     "process_769528195660308509@root": {
                         "displayName": "process",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -1532,7 +1520,7 @@ def test_nested_graph_update_fn(test_context) -> None:
                     },
                     "process_233701171574273295@root": {
                         "displayName": "process",
-                        "options": {"imageUrl": "/api/open_image/None"},
+                        "options": {},
                         "state": "SUCCEEDED",
                         "filters": [],
                         "targets": [],
@@ -1541,7 +1529,7 @@ def test_nested_graph_update_fn(test_context) -> None:
                 },
                 "hasControlNode": True,
                 "subgraph": "launched",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -1549,7 +1537,7 @@ def test_nested_graph_update_fn(test_context) -> None:
             },
             "first_remote_task_6887003575492202486@root": {
                 "displayName": "first_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],
@@ -1557,7 +1545,7 @@ def test_nested_graph_update_fn(test_context) -> None:
             },
             "second_remote_task_1495977790541020021@root": {
                 "displayName": "second_remote_task",
-                "options": {"imageUrl": "/api/open_image/None"},
+                "options": {},
                 "state": "SUCCEEDED",
                 "filters": [],
                 "targets": [],

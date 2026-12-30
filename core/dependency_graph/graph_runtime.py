@@ -321,7 +321,6 @@ class GraphRuntime:
 
         # Results and metadata
         self.results = ResultDict()
-        self.filenames: dict[Node, Any] = {}
         self.final_result: Any = None
 
         # Callbacks inherited from Graph
@@ -658,14 +657,6 @@ class GraphRuntime:
                     except Exception as e:
                         print(f"### version supersede failed (non-fatal) for "
                               f"{node.name}: {type(e).__name__}: {e}")
-
-        # Opportunistically compute the output filename for the workflow UI.
-        if hasattr(node.task, "filename_fn"):
-            try:
-                args = self.make_fn_args(node)
-                self.filenames[node] = node.task.filename_fn(*args)
-            except (AttributeError, KeyError, TypeError):
-                pass
 
         # Don't let Skipped overwrite a meaningful result or exception.
         if result is not Skipped:

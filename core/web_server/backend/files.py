@@ -1,4 +1,4 @@
-from flask import request, jsonify, Blueprint, Response
+from flask import request, jsonify, Blueprint
 import os
 from pathlib import Path
 
@@ -297,38 +297,6 @@ def trash_unsolved():
     announce("reload_data")
     state.drain_and_restart()
     return jsonify({"trashed": trashed})
-
-
-@files_bp.route("/api/open_image/<path:filename>", methods=["POST"])
-def open_image(filename):
-    """Launch PixInsight on a file. POST-only: as a GET, any web page the
-    user visited could trigger a cross-origin process launch with an
-    arbitrary path (CORS blocks reading responses, not sending requests).
-    The path must also live under a configured data root — this endpoint
-    is an opener for AstroFlow's own files, not a general launcher."""
-    filename = "/" + filename
-    resolved = os.path.realpath(filename)
-    roots = [
-        os.path.realpath(str(d))
-        for d in [*(context.input_dirs or []), context.output_dir, context.private_dir]
-        if d
-    ]
-    if not any(resolved.startswith(root + os.sep) or resolved == root
-               for root in roots):
-        return jsonify({"error": "path outside AstroFlow data roots"}), 403
-    # PixInsight cannot read a TILED tiff and fails SILENTLY on one
-    # (ImageWindow.open returns an empty array, no exception) — so a pyramid
-    # handed over directly looks like a no-op. Reconstruct page 0 as a stripped
-    # TIFF first; a non-tiled source passes through at zero cost. See
-    # file_io/planar.py for the measurements.
-    from file_io.planar import reconstruct_planar_tiff
-    from pix.runner import open_in_gui
-    to_open = Path(reconstruct_planar_tiff(resolved))
-    if os.fspath(to_open) != resolved:
-        print(f"### open_image: reconstructed planar TIFF {to_open}")
-    open_in_gui({to_open.stem: to_open})
-
-    return Response(status=200)
 
 
 def _open_layers(b) -> "tuple[dict[str, Path], list[str]]":

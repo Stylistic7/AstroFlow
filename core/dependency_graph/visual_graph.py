@@ -16,14 +16,12 @@ via `build_skeleton_from_visual` and `gather_state_from_visual`.
 from __future__ import annotations
 
 import functools
-import os
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 from collections.abc import Callable
 
 from cache.types import NeverRun
-from context import context
 from dependency_graph.classes import Graph, Node, Skipped
 from file_io.types import WithSidecar
 from pathlib import Path
@@ -137,7 +135,6 @@ class Planned:
     (`compute_graphs._overlay_durable_state`)."""
     subgraphs_by_parent: dict = {}
     results: dict = {}
-    filenames: dict = {}
 
     def __init__(self, body: Graph) -> None:
         # A dependency outside the body is a step of the graph around it,
@@ -414,21 +411,6 @@ def _membership(vg: VisualGraph, kind: str) -> dict[VisualNode, set[str]]:
     return membership
 
 
-def _resolved_filename(rt, node: Node, output_dir) -> str | None:
-    """Resolve the on-disk output filename for a Node, if known by
-    the runtime. Used by the frontend's `imageUrl` field."""
-    try:
-        fragment = rt.filenames.get(node)
-        if fragment is None:
-            return None
-        resolved = fragment.resolve_at(output_dir)
-        if os.path.exists(resolved):
-            return os.fspath(resolved)
-    except (AttributeError, KeyError, TypeError):
-        pass
-    return None
-
-
 def _said(value) -> str | None:
     """A filter worth showing: calibration frames carry the word "none"."""
     return str(value) if value and str(value).lower() != "none" else None
@@ -499,14 +481,12 @@ def gather_state_from_visual(
     if subgraphs_by_parent is None:
         subgraphs_by_parent = {}
     tags = {tag: _membership(vg, tag) for tag in SLICE_TAGS}
-    # Bake each node's UNCONDITIONAL expected output path (deterministic,
-    # NOT existence-gated like `imageUrl`) so the serve layer can `os.path.
-    # exists` it per node — this is what lets completed prior-run nodes
-    # render as done regardless of the current session. Resolved once per
-    # runtime (`GraphRuntime.expected_paths`), as is the output dir per render:
-    # each read is a ContextActor round trip.
+    # Bake each node's expected output path (deterministic, whether or not
+    # the file exists) so the serve layer can `os.path.exists` it per node —
+    # this is what lets completed prior-run nodes render as done regardless
+    # of the current session. Resolved once per runtime
+    # (`GraphRuntime.expected_paths`): each path is a ContextActor round trip.
     path_map = rt.expected_paths
-    output_dir = context.output_dir
     panels = _panel_numbers(rt)
     meta: dict[str, dict] = {}
 
@@ -516,9 +496,7 @@ def gather_state_from_visual(
             "displayName": vn.op_name,
             "state": _state_string(rt, node),
             **{tag: sorted(by_vn.get(vn, ())) for tag, by_vn in tags.items()},
-            "options": {
-                "imageUrl": f"/api/open_image/{_resolved_filename(rt, node, output_dir)}",
-            },
+            "options": {},
         }
         expected = path_map.get(node)
         if expected is not None:
