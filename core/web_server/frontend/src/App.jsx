@@ -69,6 +69,15 @@ function App() {
     } catch (e) { console.warn(e); }
   }, []);
 
+  // Likewise for decisions: a toggle calls it after saving one.
+  const refreshDecisions = useCallback(async () => {
+    try {
+      const d = await fetch('/api/decision_overrides').then(r => r.json());
+      setDecisionOverrides(d.overrides || []);
+      setQuarantined(d.quarantined || {});
+      setSkyFlatSources(await fetch('/api/sky_flat_sources').then(r => r.json()));
+    } catch (e) { console.warn(e); }
+  }, []);
 
   useEffect(() => {
     const loadObjectData = async () => {
@@ -119,20 +128,10 @@ function App() {
       } catch (e) { console.warn(e); }
     };
 
-
-    const loadDecisionOverrides = async () => {
-      try {
-        const d = await fetch('/api/decision_overrides').then(r => r.json());
-        setDecisionOverrides(d.overrides || []);
-        setQuarantined(d.quarantined || {});
-        setSkyFlatSources(await fetch('/api/sky_flat_sources').then(r => r.json()));
-      } catch (e) { console.warn(e); }
-    };
-
     loadComputeGraphStatus();
     loadRayStatus();
     refreshAsiairDevices();
-    loadDecisionOverrides();
+    refreshDecisions();
 
     const stream_url = `${window.location.protocol}//${window.location.hostname}:8001/stream`;
     const HEARTBEAT_TIMEOUT_MS = 45000;
@@ -164,7 +163,7 @@ function App() {
       // Pages that keep their own copy of something (the Folders page)
       // hear of it through the window event.
       const reload = () => {
-        onAnyEvent(); loadObjectData(); loadDecisionOverrides();
+        onAnyEvent(); loadObjectData(); refreshDecisions();
         window.dispatchEvent(new Event('astroflow:reload'));
       };
       sse.onmessage = reload;
@@ -191,7 +190,7 @@ function App() {
       clearTimeout(heartbeatTimer);
       if (sse) sse.close();
     };
-  }, []);
+  }, [refreshAsiairDevices, refreshDecisions]);
 
   // TODO: Breadcrumbs should preserve the path the user took to get here,
   // but with some normalization. One example: if the user clicks on a mosaic,
@@ -266,15 +265,6 @@ function App() {
   const isSkyFlatSource = useCallback(
     (stackId) => skyFlatSourceSet.has(stackId), [skyFlatSourceSet]
   );
-
-  const refreshDecisions = useCallback(async () => {
-    try {
-      const d = await fetch('/api/decision_overrides').then(r => r.json());
-      setDecisionOverrides(d.overrides || []);
-      setQuarantined(d.quarantined || {});
-      setSkyFlatSources(await fetch('/api/sky_flat_sources').then(r => r.json()));
-    } catch (e) { console.warn(e); }
-  }, []);
 
   const refreshObservingPlan = useCallback(async () => {
     try {
