@@ -1,7 +1,6 @@
 from typing import NewType, TypeAlias
 from dataclasses import dataclass
 from beartype import beartype
-from shapely import box  # type: ignore
 
 from geometry.projection import Projection
 from hashing import hash_dataclass, hash_list_int
@@ -174,9 +173,6 @@ class Mask(ContentHashed):
     ymin: int
     xmax: int
     ymax: int
-
-    def to_box(self):
-        return box(self.xmin, self.ymin, self.xmax, self.ymax)
 
     def __str__(self):
         return (

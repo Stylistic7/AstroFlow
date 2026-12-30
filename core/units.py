@@ -20,9 +20,6 @@ class Radians(float):
 class ArcsecondsPerPixel(float):
     """An image scale in arcseconds per pixel."""
 
-    def to_degrees_per_pixel(self) -> float:
-        return self / 3600.0
-
 
 # ---------------------------------------------------------------------------
 # Photometric units. No invented unit names (decision 2026-09-01): the

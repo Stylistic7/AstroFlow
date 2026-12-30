@@ -1,7 +1,6 @@
 import matplotlib.pyplot as plt
 import numpy as np
 from spherical_geometry.polygon import SphericalPolygon  # type: ignore
-from shapely import Polygon  # type: ignore
 
 from context import context
 from targets.types import TargetHash, TargetsDict
@@ -11,36 +10,11 @@ from geometry.polygons import project_polygon
 from geometry.projections.mercator import MercatorProjection
 
 
-def draw_polygon(polygon: Polygon, color: str = "black") -> None:
-    x, y = zip(*polygon.exterior.coords)
-    plt.plot(x, y, color=color)
-
-
 def draw_spherical_polygon(
     polygon: SphericalPolygon, projection: Projection, color: str = "black"
 ) -> None:
     x, y = project_polygon(polygon, projection)
     plt.plot(x, y, color=color)
-
-
-def plot_targets_overlap(a, b, title: str = "Targets Overlap") -> None:
-    plt.figure()
-    plt.title(title)
-    plt.axis("equal")
-
-    projection = MercatorProjection()
-
-    def plot_target(target) -> None:
-        ra, dec = (np.radians(np.array(x)) for x in target.center)
-        center = projection.project(ra, dec)
-
-        draw_spherical_polygon(target.footprint, projection, color="blue")
-        plt.scatter([center[0]], [center[1]], color="black")
-
-    plot_target(a)
-    plot_target(b)
-
-    plt.show()
 
 
 def plot_mosaic(targets: TargetsDict, mosaic: Mosaic, title: str = "Mosaic") -> None:

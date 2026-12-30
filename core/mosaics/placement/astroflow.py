@@ -44,10 +44,6 @@ log = structlog.get_logger()
 class PlacedImage:
     pass
 
-def round_to_nearest_multiple(number: float, multiple: int) -> int:
-    return int(np.ceil(number / multiple) * multiple)
-
-
 # The chunk size for projecting a canvas. This is a MEMORY-BOUNDING detail of
 # how `place_image` walks the canvas — not a property of the viewbox, and not
 # a storage format: the colour tail tiles by PANEL, and the display pyramids

@@ -9,7 +9,6 @@ from frozendict import frozendict
 from decisions.decisions import (
     DecisionKey,
     DecisionOverride,
-    ObjectType,
     BinaryChoice,
 )
 
@@ -60,17 +59,6 @@ def _add_overrides(overrides: dict[DecisionKey, DecisionOverride]) -> None:
     current = dict(context.settings.decision_overrides)
     current.update(overrides)
     context.settings = replace(context.settings, decision_overrides=frozendict(current))
-
-
-def set_quarantine(
-    object_type: ObjectType,
-    object_id: str,
-    parent_stack_id: str | None = None,
-) -> None:
-    """Quarantine an object (stack, target, or mosaic)."""
-    _add_overrides(exclude(
-        DecisionKey.quarantine(object_type, object_id, parent_stack_id)
-    ))
 
 
 def set_calibration(cal_type: str, stack_id: str, run_id: str, cal_stack_id: str) -> None:

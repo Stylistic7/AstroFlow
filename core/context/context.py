@@ -77,7 +77,6 @@ class ContextActor:
         self._held_lock = threading.Lock()
         self._inflight = 0
         self._peak_inflight = 0
-        self._total_calls = 0
 
     def _c(self, key):
         """Route a key to the durable store or the evictable cache."""
@@ -85,7 +84,6 @@ class ContextActor:
 
     def _enter(self):
         self._inflight += 1
-        self._total_calls += 1
         if self._inflight > self._peak_inflight:
             self._peak_inflight = self._inflight
             if self._peak_inflight >= _MAX_CONCURRENCY:
@@ -93,13 +91,6 @@ class ContextActor:
 
     def _exit(self):
         self._inflight -= 1
-
-    def get_concurrency_stats(self):
-        return {
-            "inflight": self._inflight,
-            "peak_inflight": self._peak_inflight,
-            "total_calls": self._total_calls,
-        }
 
     def get(self, key: Key, default_value: Any) -> ray.ObjectRef:
         # No Timeout catch here: the cache is configured with a multi-hour

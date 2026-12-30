@@ -25,7 +25,6 @@ from astropy.io import fits
 
 from allsky import reduce as rd
 from allsky import regions as rg
-from allsky.hips import DIR_SPAN
 
 ALLSKY_TILE = 64              # Norder3/Allsky.fits: the 768 order-3 tiles at this width, 27 per row
 ALLSKY_COLUMNS = 27
@@ -227,10 +226,6 @@ def hips_tile_fits(raster: np.ndarray, order: int, npix: int) -> bytes:
     buf = io.BytesIO()
     hdu.writeto(buf)
     return buf.getvalue()
-
-
-def hips_tile_path(order: int, npix: int) -> str:
-    return f"Norder{order}/Dir{npix // DIR_SPAN * DIR_SPAN}/Npix{npix}.fits"
 
 
 def moc_fits(m: ManifestMap) -> bytes:

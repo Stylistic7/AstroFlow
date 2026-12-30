@@ -34,7 +34,6 @@ from file_io.tiff_file_io import (write_tiff_image, _atomic_tiffsave,
                                   FAST_COMPRESSION)
 from file_io.tiling import feather_blend_to_bigtiff, tile_size_for
 from file_io.types import Produced, TiffFilePath
-from file_io.xisf_file_io import write_xisf_image
 from metadata.classes import ImageMetadata
 from mosaics.panels import (
     PanelMosaic, base_panel_mosaic, combine_panels, process_in_panels,
@@ -79,7 +78,9 @@ def _open_mono_vips(meta: ImageMetadata) -> pyvips.Image:
     tiles/strips decode on demand); any other format (the legacy XISF/FITS
     boundary, which libvips can't read) falls back to one full numpy read
     wrapped in a vips buffer. In the current topology every mosaic-scale
-    channel is a TIFF, so the fallback only fires for legacy inputs."""
+    channel is a TIFF, so the fallback only fires for legacy inputs.
+    `unlimited=True` lifts libvips' ~50 MB cap on one TIFF strip decode, which
+    the wide gigapixel TIFFs exceed."""
     p = str(meta.filename)
     if p.lower().endswith((".tif", ".tiff")):
         return pyvips.Image.new_from_file(p, unlimited=True)
@@ -109,41 +110,6 @@ def _save_mono_vips(path: str, img: pyvips.Image, filter: str,
     _atomic_tiffsave(img, Path(path),
                      tile=tile_size_for(img.width, img.height),
                      compression=FAST_COMPRESSION)
-
-
-def _write_mono_xisf(path: str, data: np.ndarray, filter: str) -> None:
-    """Mock-path writer for the rc-astro (BXT/SXT) nodes, whose real outputs are
-    XISF — so the mock must emit XISF too (the extension drives the reader).
-    `XISF.write` needs an (H, W, C) array, so give mono data a channel axis."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    data = data.astype(np.float32)
-    if data.ndim == 2:
-        data = data[:, :, None]
-    write_xisf_image(
-        Path(path), data,
-        {"FILTER": filter, "PIPELINE": "AstroFlow-OSS"},
-    )
-
-
-def _open_gig_vips(path) -> pyvips.Image:
-    """THE house open for gigascale sources in the colour path. TIFFs get
-    `unlimited=True`: libvips caps a single TIFF strip decode at ~50MB (the
-    anti-bomb default) and our wide gigapixel TIFFs exceed it — without the
-    lift the read dies mid-stream ("cumulated memory allocation … beyond the
-    52428800 byte limit"), which killed combine_star_rgb for three days and
-    then the 75a1 star screens the moment they first ran (2026-08-10). The
-    kwarg is TIFF-loader-only, so FITS sources skip it."""
-    p = str(path)
-    tiff = p.lower().endswith((".tif", ".tiff"))
-    return pyvips.Image.new_from_file(p, **({"unlimited": True} if tiff else {}))
-
-
-def _load_mono_vips(meta: ImageMetadata) -> pyvips.Image:
-    """Load a mono channel (an autostretch FITS output) as a 1-band float vips
-    image. Lazy: vips pulls pixels only as the `tiffsave` sink demands them, so
-    the palette never materializes a whole 9 GB channel."""
-    img = _open_gig_vips(meta.filename)
-    return img[0] if img.bands > 1 else img
 
 
 def _save_color_vips(path: str, img: pyvips.Image, name: str,

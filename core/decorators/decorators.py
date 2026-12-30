@@ -432,13 +432,4 @@ class _Node:
         return wrapper
 
 
-def _normalize_identities(identity):
-    """Accept None, a single identity class, or a list — return a list."""
-    if identity is None:
-        return []
-    if isinstance(identity, (list, tuple)):
-        return list(identity)
-    return [identity]
-
-
 node = _Node()
