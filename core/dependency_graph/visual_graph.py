@@ -52,7 +52,7 @@ class VisualNode:
     def visual_id(self) -> str:
         suffix = _scope_suffix(self.scope)
         tag = f":{self.copy_tag}" if self.copy_tag else ""
-        return f"{_canonical_id(self.canonical)}@{suffix}{tag}"
+        return f"{node_to_id(self.canonical)}@{suffix}{tag}"
 
     @property
     def op_name(self) -> str:
@@ -71,9 +71,10 @@ class VisualNode:
 VisualGraph = dict[VisualNode, list[VisualNode]]
 
 
-def _canonical_id(node: Node) -> str:
-    """Stable string id of a canonical Node — what
-    `/api/node_status/<id>` keys on."""
+def node_to_id(node: Node) -> str:
+    """Stable string id of a canonical Node — what `/api/node_status/<id>`
+    keys on. It is the part of a `VisualNode.visual_id` before the `@`, so
+    `visual_id.partition("@")[0]` gives it back."""
     return f"{node.task._function.__name__}_{hash(node)}"
 
 
@@ -258,10 +259,6 @@ def aggregate_states(states) -> str:
     if succeeded:
         return "SUCCEEDED"
     return "NO_STATE_RUNTIME"
-
-
-def _aggregate_state(states) -> str:
-    return aggregate_states(states)
 
 
 def _filter_of(node: Node) -> str | None:
@@ -575,7 +572,7 @@ def gather_state_from_visual(
                 group_meta[child_gid] = meta[child_gid]
         meta[gid] = {
             "displayName": prefix[-1][0],
-            "state": _aggregate_state(states),
+            "state": aggregate_states(states),
             **{tag: sorted(v) for tag, v in group_tags.items()},
             "hasControlNode": True,
             "groupMeta": group_meta,

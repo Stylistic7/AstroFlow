@@ -32,17 +32,10 @@ from dependency_graph.visual_graph import (
     VisualGraph,
     build_skeleton_from_visual,
     gather_state_from_visual,
+    node_to_id,
     to_visual_graph,
 )
 from file_io.types import WithSidecar
-
-
-def node_to_id(node: Node) -> str:
-    """Canonical id of a Node, used as the unmangled key for
-    `/api/node_status/<id>`. Matches `VisualNode.visual_id`'s
-    pre-`@` prefix, so `node_id.partition("@")[0]` unmangles a
-    skeleton id back to this."""
-    return f"{node.task._function.__name__}_{hash(node)}"
 
 
 def to_workflow_graph(rt: GraphRuntime, *, raw: bool = False) -> dict:

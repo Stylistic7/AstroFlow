@@ -4,7 +4,7 @@ it into the `node_running` record the MCP server reads."""
 from dependency_graph.classes import Graph, Node
 from dependency_graph.graph_runtime import GraphRuntime
 from dependency_graph.progress import running_snapshot
-from dependency_graph.workflow_graph_adapter import node_to_id
+from dependency_graph.visual_graph import node_to_id
 
 
 class _FakeRemote:

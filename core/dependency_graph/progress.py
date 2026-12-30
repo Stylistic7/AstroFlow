@@ -200,7 +200,7 @@ def running_snapshot(status: GraphStatus, address_of: dict[str, str]) -> dict[st
     id -> address). Published as `node_running` on each status tick and
     cleared when a run drains; a run that dies otherwise leaves the last
     tick's entries until the next run's first tick overwrites them."""
-    from dependency_graph.workflow_graph_adapter import node_to_id
+    from dependency_graph.visual_graph import node_to_id
     return {
         node_to_id(n): {
             "op": n.task._function.__name__,
