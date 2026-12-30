@@ -20,7 +20,10 @@ corrupts nothing. Claims only keep that waste small.
   another cluster's time with its own: it notes when it last SAW a claim's
   beat or progress change. A beat that stops is a dead cluster; a beat that
   goes on while progress stands still is a stuck one. Either way the claim
-  stops counting.
+  stops counting. The observer's clock for this stands still while its
+  computer sleeps (`SharedFolder.awake`): on waking it finds every claim as
+  it was when the lid closed, the files that say otherwise have not reached
+  it yet, and it did not see anything stand still.
 * STEALING is claiming with a generation above every claim seen. The old
   holder, if it comes back, sees it is no longer the holder.
 """
@@ -30,7 +33,7 @@ from dataclasses import dataclass
 
 import xxhash
 
-from shared_output.folder import SharedFolder, read_json, write_json
+from shared_output.folder import SharedFolder, by_cluster, read_json, write_json
 
 
 def rank(unit: str, cluster: str) -> int:
@@ -73,11 +76,11 @@ class Claims:
 
     def alive(self) -> list[str]:
         """The clusters whose presence was seen to change lately, this one included."""
-        now = self.folder.clock()
-        for path in (self.folder.root / "clusters").glob("*.json"):
+        now = self.folder.awake()
+        for cluster, path in by_cluster(self.folder.root / "clusters").items():
             record = read_json(path)
-            if record and self._presence.get(path.stem, (None,))[0] != record["beat"]:
-                self._presence[path.stem] = (record["beat"], now)
+            if record and self._presence.get(cluster, (None,))[0] != record["beat"]:
+                self._presence[cluster] = (record["beat"], now)
         return sorted({self.folder.cluster} |
                       {m for m, (_, at) in self._presence.items() if now - at < self.stale_s})
 
@@ -90,11 +93,11 @@ class Claims:
         """Every claim on the unit made under the current manifest."""
         manifest = self.folder.manifest()
         digest = manifest.digest() if manifest else None
-        now = self.folder.clock()
+        now = self.folder.awake()
         records = []
-        for path in sorted(self._dir(unit).glob("*.json")):
+        for cluster, path in by_cluster(self._dir(unit)).items():
             record = read_json(path)
-            if not record or record["manifest"] != digest:
+            if not record or record["manifest"] != digest or record["cluster"] != cluster:
                 continue
             key, seen = (unit, record["cluster"]), self._seen.get((unit, record["cluster"]))
             if seen is None or seen.generation != record["generation"]:
@@ -113,7 +116,7 @@ class Claims:
     def _live(self, unit: str, record: dict) -> bool:
         if record["cluster"] == self.folder.cluster:
             return True
-        seen, now = self._seen[(unit, record["cluster"])], self.folder.clock()
+        seen, now = self._seen[(unit, record["cluster"])], self.folder.awake()
         return now - seen.beat_changed < self.stale_s and now - seen.done_changed < self.stuck_s
 
     def holder(self, unit: str) -> str | None:

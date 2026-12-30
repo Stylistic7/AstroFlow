@@ -12,7 +12,9 @@ BEN = dataclasses.replace(ANA, email="ben@example.org")
 DELAY, SETTLE, STALE = 20.0, 60.0, 600.0
 
 
-def two(tmp_path, delay=DELAY, stuck_s=6 * 3600.0):
+def two(tmp_path, delay=DELAY, stuck_s=6 * 3600.0, **faults):
+    """Clusters `a` and `b`, each with its own copy of one folder, and the
+    sync tool between them; `faults`: how it misbehaves (`testing.shared_folder`)."""
     clock = Clock()
     roots = [tmp_path / name for name in "ab"]
     turns = []
@@ -20,7 +22,7 @@ def two(tmp_path, delay=DELAY, stuck_s=6 * 3600.0):
         root.mkdir()
         folder = SharedFolder(root, name, install, clock)
         turns.append(Turns(Claims(folder, SETTLE, STALE, stuck_s), beat_s=30.0))
-    sync = Sync(clock, roots, delay)
+    sync = Sync(clock, roots, delay, **faults)
     turns[0].folder.set_manifest({"pipeline": "P"})
     pass_time(clock, sync, turns, 2 * delay, up=[])     # the manifest reaches b
     return clock, sync, turns

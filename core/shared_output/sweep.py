@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from shared_output.folder import read_json
+from shared_output.folder import by_cluster, read_json
 
 
 def reached(root: Path, output_dir: Path) -> set[str] | None:
@@ -67,7 +67,7 @@ def products(root: Path) -> list[str]:
 def listed(root: Path) -> set[str]:
     """Where every master lies that a cluster lists in the folder at `root`."""
     from metadata.shared_masters import lists_dir
-    return {str(rel) for path in lists_dir(Path(root)).glob("*.json") if not path.name.startswith(".")
+    return {str(rel) for path in by_cluster(lists_dir(Path(root))).values()
             for rel in (read_json(path) or {}).get("masters") or ()}
 
 

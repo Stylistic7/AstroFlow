@@ -118,12 +118,12 @@ def _others_lists(folders: dict):
     another cluster keeps in `folders` (`{folder: this cluster's view of it}`)."""
     import xxhash
     from metadata.shared_masters import lists_dir
-    from shared_output.folder import read_json
+    from shared_output.folder import by_cluster, read_json
     for root, shared in folders.items():
         root = Path(root)
         tag = xxhash.xxh64(str(root)).hexdigest()[:8]
-        for path in sorted(lists_dir(root).glob("*.json")):
-            if path.name.startswith(".") or path.stem == shared.cluster:
+        for cluster, path in by_cluster(lists_dir(root)).items():
+            if cluster == shared.cluster:
                 continue
             rels = [str(rel) for rel in (read_json(path) or {}).get("masters") or ()
                     if (root / str(rel)).resolve().is_relative_to(root.resolve())]

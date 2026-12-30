@@ -35,7 +35,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from shared_output.claims import Claims
-from shared_output.folder import Install, Manifest, SharedFolder
+from shared_output.folder import Install, Manifest, SharedFolder, by_cluster
 from shared_output.turns import Turns
 
 ROOT = "_shared"
@@ -533,10 +533,10 @@ def people() -> dict[str, str]:
     from shared_output.folder import read_json
     out = {}
     for root in roots():
-        for path in (root / ROOT / "clusters").glob("*.json"):
+        for cluster, path in by_cluster(root / ROOT / "clusters").items():
             email = (read_json(path) or {}).get("email")
             if email:
-                out[path.stem] = email
+                out[cluster] = email
     return out
 
 
@@ -563,7 +563,7 @@ def status() -> dict:
             "accepted": bool(manifest) and _accepted().get(str(root), {}).get("digest") == manifest.digest(),
             "choices": len(shared.manifests()) if manifest is None else 0,
             "refusal": refusal(root),
-            "clusters": sorted(p.stem for p in (shared.root / "clusters").glob("*.json")),
+            "clusters": sorted(by_cluster(shared.root / "clusters")),
             "cart": [list(e) for e in carted(root)],
         })
     return {"email": context.sharing_email or "", "folders": rows}

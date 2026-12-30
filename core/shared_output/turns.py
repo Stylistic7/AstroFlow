@@ -30,11 +30,16 @@ when the delay has passed.
 Nothing here can stop two clusters doing the same unit now and then: a
 claim that has not arrived yet is not seen. That costs time and nothing
 else, since both write the same product under the same name.
+
+A folder whose manifest cannot be read while a run goes on (it is being
+written over, or the sync tool kept two) has no rule to take turns by. The
+run goes on as if it were alone in the folder: it claims nothing, says
+nothing, and makes what it was going to make.
 """
 from __future__ import annotations
 
 from shared_output.claims import Claims, rank
-from shared_output.folder import read_json
+from shared_output.folder import ManifestConflict, ReadOnly, read_json
 
 
 class Turns:
@@ -55,6 +60,14 @@ class Turns:
         that is making it."""
         if unit in self._running:
             return None
+        try:
+            return self._ask(unit)
+        except (ReadOnly, ManifestConflict) as e:
+            print(f"### shared: {self.folder.root.parent} has no manifest to take turns by ({e}); {unit} is made here")
+            self._running.add(unit)
+            return None
+
+    def _ask(self, unit: str) -> None | float | str:
         me, now = self.folder.cluster, self.folder.clock()
         if unit not in self._claimed:
             holder = self.claims.holder(unit)
@@ -97,7 +110,10 @@ class Turns:
         now = self.folder.clock()
         if now - self._last_beat >= self.beat_s:
             self._last_beat = now
-            self.claims.here()
+            try:
+                self.claims.here()
+            except ReadOnly:
+                pass                    # no manifest that can be read: nothing is written under none
             for unit in self._claimed:
                 if read_json(self.claims._dir(unit) / f"{self.folder.cluster}.json") is not None:
                     self.claims.progress(unit, progress)

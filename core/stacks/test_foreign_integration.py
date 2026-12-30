@@ -146,7 +146,7 @@ def test_in_a_sharing_folder_each_cluster_lists_its_masters_and_reads_the_others
     _finished(theirs)
     bring_in_masters(session.folders(), out)
     assert not changed(out) and not (out / their_rel).exists()
-    write_json(lists_dir(share) / "another-cluster.json", {"masters": [their_rel, "post_stack_calibrate/still_arriving.fits",
+    write_json(lists_dir(share) / "anothercluster.json", {"masters": [their_rel, "post_stack_calibrate/still_arriving.fits",
                                                                        "../outside.fits"]})
     bring_in_masters(session.folders(), out)
     assert changed(out) and (out / their_rel).exists(), "it is read from this cluster's own output folder"
@@ -161,7 +161,7 @@ def test_in_a_sharing_folder_each_cluster_lists_its_masters_and_reads_the_others
 
     # b stops listing it (quarantined there, or stacked again): the file
     # stays, and it is no longer anybody's panel.
-    write_json(lists_dir(share) / "another-cluster.json", {"masters": []})
+    write_json(lists_dir(share) / "anothercluster.json", {"masters": []})
     bring_in_masters(session.folders(), out)
     run_graph(build_compute_graph())
     assert set(context.stacks) == {local_id} and (out / their_rel).exists() and (share / their_rel).exists()

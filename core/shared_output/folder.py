@@ -23,7 +23,10 @@ in a cluster's own output folder (`shared_output.mirror`).
 * ONE WRITER FOR EVERY OTHER FILE IN `_shared`. What a cluster says for
   itself lies in files named after it, so two clusters never write the same
   path and the sync tool never has a conflict to resolve (Maildir,
-  git-annex). What a thing is, is read from all the files about it.
+  git-annex). What a thing is, is read from all the files about it. A sync
+  tool that all the same met two versions of such a file keeps the second
+  beside it under a name of its own making, which is no cluster's name and
+  is not read (`by_cluster`).
 
     _shared/manifest.json                   whoever set it last
     _shared/clusters/<cluster>.json         "I am here" (shared_output.claims)
@@ -120,19 +123,32 @@ def read_json(path: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def by_cluster(folder: Path) -> dict[str, Path]:
+    """`{cluster: its file}` for the files the clusters keep in `folder`,
+    one each, under their own names. A cluster's name is letters and digits
+    (`SharedFolder`); a second copy a sync tool left ("a (conflicted
+    copy).json", "a.sync-conflict-20261230-101500-ABCDEFG.json", "a 2.json")
+    is nobody's, and what it says is old."""
+    return {path.stem: path for path in sorted(Path(folder).glob("*.json")) if path.stem.isalnum()}
+
+
 class SharedFolder:
     """One cluster's view of the `_shared` directory at `root`. `cluster` is
     the head's id (`state.network_settings.cluster_id`): a home's computers
     work as one under Ray and write here as one. `clock` is this cluster's
-    own; nothing here compares it with another cluster's."""
+    own; nothing here compares it with another cluster's. `awake` is the
+    same clock less the time this computer slept, where the operating system
+    keeps one (macOS, Linux): what `shared_output.claims` judges by whether
+    another cluster is still at work."""
 
     def __init__(self, root: Path | str, cluster: str, install: Install,
-                 clock: Callable[[], float] = time.time):
-        assert cluster and "/" not in cluster and not cluster.startswith("."), cluster
+                 clock: Callable[[], float] = time.time, awake: Callable[[], float] | None = None):
+        assert cluster.isalnum(), cluster
         self.root = Path(root)
         self.cluster = cluster
         self.install = install
         self.clock = clock
+        self.awake = awake or (time.monotonic if clock is time.time else clock)
 
     def manifests(self) -> list[Manifest]:
         """The folder's manifest and the copies of it the sync tool kept

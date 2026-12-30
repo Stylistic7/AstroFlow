@@ -217,3 +217,30 @@ def test_an_install_the_folder_was_not_made_with_leaves_it_alone(out, share, ask
     run_graph(carted(build_scope, 11, "a"))
     assert _counts(out) == (1, 1, 1), "it is still made, in this cluster's own output folder"
     assert asked == [] and _images(share) == {}
+
+
+@pytest.mark.parametrize("how", ["gone", "half written", "two of them"])
+def test_a_folder_whose_manifest_cannot_be_read_while_a_run_goes_on_does_not_stop_the_run(out, share, monkeypatch, how):
+    """The manifest is one file that anyone may write over, through a sync
+    tool: for a moment it is absent or half there, and two written at once
+    stay two until a person keeps one. A run that meets that makes what it
+    was going to make, and claims nothing in a folder without a rule."""
+    from shared_output.folder import MANIFEST, read_json, write_json
+    manifest = share / session.ROOT / MANIFEST
+    asked, ask = [], Turns.ask
+
+    def the_manifest_goes(self, unit):
+        if not asked:
+            if how == "gone":
+                manifest.unlink()
+            elif how == "half written":
+                manifest.write_text(manifest.read_text()[:40])
+            else:
+                write_json(manifest.with_name("manifest (ben's conflicted copy 2026-12-30).json"),
+                           {**read_json(manifest), "by": BEN.email})
+        asked.append(unit)
+        return ask(self, unit)
+    monkeypatch.setattr(Turns, "ask", the_manifest_goes)
+    _, stats = run_graph(carted(build_plain, 12, "a"))
+    assert _counts(out) == (1, 1, 1) and stats.elsewhere == {}
+    assert len(asked) == 3 and _claims_left(share) == []
