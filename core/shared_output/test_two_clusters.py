@@ -31,7 +31,6 @@ def when(control: Path, name: str, what: str) -> dict | None:
 
 @pytest.mark.exhaustive
 def test_two_clusters_build_one_mosaic_at_the_same_time(tmp_path):
-    from shared_output.claims import rank
     from shared_output.session import LOOK_AGAIN_S
     share, control = tmp_path / "Orion together", tmp_path / "control"
     control.mkdir()
@@ -88,11 +87,18 @@ def test_two_clusters_build_one_mosaic_at_the_same_time(tmp_path):
     of_the_mosaic = {rel for rel in shared if rel.startswith("merge_images_")}
     assert of_the_mosaic, sorted(shared)
     assert {ana[rel][1] or ben[rel][1] for rel in of_the_mosaic} <= set(cluster.values())
-    # Each unit of the mosaic went to the install placed first for it, whoever asked first.
-    for line in "".join((control / f"{name}.out").read_text() for name in installs).splitlines():
-        if "### shared: " in line and " is being made by cluster " in line:
-            unit, maker = line.split("### shared: ")[1].split(" is being made by cluster ")
-            assert maker.split(";")[0] == min(cluster.values(), key=lambda c: rank(unit, c)), line
+    # A unit one install left to the other, the other did not leave to it:
+    # the two are never each waiting for the other. (Which of them takes a
+    # unit is the one placed first for it when both ask within the folder's
+    # delay, `test_turns.py`; an install that is late to ask finds it taken.)
+    left = {}
+    for name in installs:
+        for line in (control / f"{name}.out").read_text().splitlines():
+            if "### shared: " in line and " is being made by cluster " in line:
+                unit, maker = line.split("### shared: ")[1].split(" is being made by cluster ")
+                assert maker.split(";")[0] != cluster[name], line
+                left.setdefault(unit, set()).add(name)
+    assert left and all(len(waiting) == 1 for waiting in left.values()), left
     # Each install's graph marks exactly the work that is the other's.
     assert all(tag.endswith("ben@example.org") for tag in report["ana"]["tagged"])
     assert all(tag.endswith("ana@example.org") for tag in report["ben"]["tagged"])
