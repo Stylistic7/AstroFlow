@@ -96,7 +96,7 @@ def main(name: str, pane: str, share: str, control: str, first: str = "") -> Non
         panels=sorted({word for meta in graph["state"].values()
                        for word in (meta.get("description") or "").split(" · ") if word.startswith("Panel ")}),
         tagged=sorted(f"{meta.get('displayName')}:{meta['description'].split(' · ')[-1]}"
-                      for meta in graph["state"].values() if "text" in (meta.get("icon") or {})))
+                      for meta in graph["state"].values() if meta.get("icon")))
     wait("go: stop", (control / "stop").exists)
     del kept
 

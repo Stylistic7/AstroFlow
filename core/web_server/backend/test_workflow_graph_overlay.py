@@ -347,7 +347,8 @@ def test_other_peoples_work_is_tagged_with_who_made_it_or_is_making_it(tmp_path,
         "mine@root": {"state": "NO_STATE_RUNTIME", "options": {"expectedPath": product("aaa", "me")}},
         "unsigned@root": {"state": "NO_STATE_RUNTIME", "options": {"expectedPath": product("bbb", None)}},
         "theirs@root": {"state": "NO_STATE_RUNTIME", "options": {"expectedPath": product("ccc", "ben")}},
-        "theirsnow@root": {"state": "SKIPPED", "options": {"expectedPath": missing, "elsewhere": "ben"}},
+        "theirsnow@root": {"state": "SKIPPED", "hasControlNode": True,
+                           "options": {"expectedPath": missing, "elsewhere": "ben"}},
         "skipped@root": {"state": "SKIPPED", "options": {"expectedPath": missing}},
     }
     st["grp"] = {"state": "NO_STATE_RUNTIME", "groupMeta": {k: st[k] for k in ("mine@root", "theirsnow@root")}}
@@ -356,12 +357,14 @@ def test_other_peoples_work_is_tagged_with_who_made_it_or_is_making_it(tmp_path,
     st["theirs@root"]["description"] = "Ha"
     for _ in range(2):                                          # served twice: marked once
         compute_graphs._overlay_durable_state(snap, ("me", {"ben": "ben@example.org"}))
-    initials = {"text": "BE", "color": compute_graphs._OTHERS_COLOUR}
+    recoloured = {"name": "execution", "iconset": "cloud_ai", "color": compute_graphs._OTHERS_COLOUR}
     assert [st[k]["state"] for k in ("mine@root", "unsigned@root", "theirs@root")] == ["SUCCEEDED"] * 3
     assert "icon" not in st["mine@root"] and "icon" not in st["unsigned@root"]
-    assert st["theirs@root"]["icon"] == initials and st["theirs@root"]["description"] == "Ha · ben@example.org"
+    assert st["theirs@root"]["icon"] == recoloured and st["theirs@root"]["description"] == "Ha · ben@example.org"
+    assert st["theirs@root"]["descriptionTooltip"] == "Ha · ben@example.org"
     assert "made by ben@example.org" in st["theirs@root"]["stateTooltip"]
-    assert st["theirsnow@root"]["state"] == "RUNNING" and st["theirsnow@root"]["icon"] == initials
+    assert st["theirsnow@root"]["state"] == "RUNNING"
+    assert st["theirsnow@root"]["icon"] == {**recoloured, "name": "group-generic"}      # a unit keeps a unit's icon
     assert st["theirsnow@root"]["description"] == "ben@example.org"
     assert st["skipped@root"]["state"] == "SKIPPED" and "icon" not in st["skipped@root"]
     assert st["grp"]["state"] == "RUNNING"                     # a unit somebody is making is work in progress
