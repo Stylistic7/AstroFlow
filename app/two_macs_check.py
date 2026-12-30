@@ -248,14 +248,26 @@ def together(ana, ben):
     # Each carts its own panel, at the same moment.
     for mac in (ana, ben):
         mac.cart("target", mac.target[0])
-    for mac in (ana, ben):
-        mac.finished("target", mac.target[0])
     lists = lambda mac: {p.stem for p in (mac.share / "_shared" / "masters").glob("*.json")}
-    wait("both masters listed in both copies of the folder",
-         lambda: len(lists(ana)) == 2 and lists(ana) == lists(ben) and both_copies_alike(ana, ben), 900)
+
+    def panels_done():
+        for mac in (ana, ben):
+            mac.finished("target", mac.target[0])
+        wait("both masters listed in both copies of the folder",
+             lambda: len(lists(ana)) == 2 and lists(ana) == lists(ben) and both_copies_alike(ana, ben), 900)
+
+    # TWO_MACS_EAGER: the mosaic is carted the moment both have it, as
+    # someone watching the Starmap would, while the panels are still being
+    # stacked; without it, when both panels are finished. Stacking and
+    # merging at once wants more memory: a 20 GB VM swapped until its system
+    # disk was full.
+    eager = os.environ.get("TWO_MACS_EAGER")
+    if not eager:
+        panels_done()
     # Nobody tells either Mac to look: each finds the other's masters in the
     # folder by itself (`state.folder_watch.SharingWatch`).
-    seen = [wait(f"{mac.name}'s mosaic", lambda: list(mac.get("/api/mosaics")), 900) for mac in (ana, ben)]
+    seen = [wait(f"{mac.name}'s mosaic", lambda: list(mac.get("/api/mosaics")), LIMIT if eager else 900)
+            for mac in (ana, ben)]
     if seen[0] != seen[1] or len(seen[0]) != 1:
         sys.exit(f"FAIL: the two should see one and the same mosaic: {seen}")
     (mosaic,) = seen[0]
@@ -266,6 +278,9 @@ def together(ana, ben):
     before = set(ana.images()) | set(ben.images())
     for mac in (ana, ben):
         mac.cart("mosaic", mosaic)
+    if eager:
+        print("ok  both carted the mosaic while their panels were still being stacked")
+        panels_done()
     ended = {mac.name: mac.finished("mosaic", mosaic) for mac in (ana, ben)}
     for again in range(4):
         if not any(e.get("SKIPPED") for e in ended.values()):
