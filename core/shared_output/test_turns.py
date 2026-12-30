@@ -12,17 +12,17 @@ BEN = dataclasses.replace(ANA, email="ben@example.org")
 DELAY, SETTLE, STALE = 20.0, 60.0, 600.0
 
 
-def two(tmp_path):
+def two(tmp_path, delay=DELAY, stuck_s=6 * 3600.0):
     clock = Clock()
     roots = [tmp_path / name for name in "ab"]
     turns = []
     for name, install, root in zip("ab", (ANA, BEN), roots):
         root.mkdir()
         folder = SharedFolder(root, name, install, clock)
-        turns.append(Turns(Claims(folder, SETTLE, STALE, stuck_s=6 * 3600.0), beat_s=30.0))
-    sync = Sync(clock, roots, DELAY)
+        turns.append(Turns(Claims(folder, SETTLE, STALE, stuck_s), beat_s=30.0))
+    sync = Sync(clock, roots, delay)
     turns[0].folder.set_manifest({"pipeline": "P"})
-    pass_time(clock, sync, turns, 2 * DELAY, up=[])     # the manifest reaches b
+    pass_time(clock, sync, turns, 2 * delay, up=[])     # the manifest reaches b
     return clock, sync, turns
 
 
@@ -97,6 +97,40 @@ def test_a_holder_that_keeps_working_keeps_its_unit(tmp_path):
     assert a.ask(X) is None
     pass_time(clock, sync, (a, b), 3 * STALE)
     assert b.ask(X) == "a"
+
+
+def test_a_holder_that_is_up_and_finishes_nothing_more_has_its_unit_taken_over(tmp_path):
+    stuck = 3 * STALE
+    clock, sync, (a, b) = two(tmp_path, stuck_s=stuck)
+    pass_time(clock, sync, (a, b), 60)
+    a.ask(X)
+    pass_time(clock, sync, (a, b), SETTLE)
+    assert a.ask(X) is None and b.ask(X) == "a"
+    pass_time(clock, sync, (a, b), stuck - 60, progress=1)
+    assert b.ask(X) == "a"
+    pass_time(clock, sync, (a, b), stuck - 60, progress=2)
+    assert b.ask(X) == "a", "held for longer than `stuck_s`, and its run got further meanwhile"
+    pass_time(clock, sync, (a, b), stuck + 60, progress=2)      # a's beat goes on; its run gets no further
+    assert b.ask(X) == clock.now + SETTLE               # a's claim counts no longer; a is up and first: left to it
+    pass_time(clock, sync, (a, b), SETTLE, progress=2)
+    assert b.ask(X) == clock.now + SETTLE               # a made no new claim: b claims, and the claim settles
+    pass_time(clock, sync, (a, b), SETTLE, progress=2)
+    assert b.ask(X) is None
+
+
+def test_a_claim_that_has_not_arrived_is_not_seen_and_both_clusters_run_the_unit(tmp_path):
+    slow = 3 * SETTLE                                   # the folder takes longer than a claim waits
+    clock, sync, (a, b) = two(tmp_path, delay=slow)
+    pass_time(clock, sync, (a, b), 2 * slow)            # each has seen the other
+    a.ask(X), b.ask(X)
+    pass_time(clock, sync, (a, b), SETTLE)
+    assert a.ask(X) is None
+    assert b.ask(X) == clock.now + SETTLE               # a did not claim it, as far as b can see: b does
+    pass_time(clock, sync, (a, b), SETTLE)
+    assert b.ask(X) is None, "the unit is made twice"
+    a.done(X), b.done(X)
+    pass_time(clock, sync, (a, b), 2 * slow)
+    assert not [p for t in (a, b) for p in (t.folder.root / "claims").glob("*/*.json")]
 
 
 def test_a_finished_unit_leaves_no_claim_behind(tmp_path):

@@ -1,41 +1,41 @@
-"""A sharing folder: what collaborators exchange, and nothing else.
+"""What the clusters of a sharing folder agree on: its manifest, and who may
+write.
 
-The folder is a plain synced directory (Dropbox, Syncthing, a NAS share): no
-locks, no atomic create, and every cluster sees the others' changes late.
-Three rules make that safe.
+A sharing folder is a plain synced directory (Dropbox, Syncthing, a NAS
+share): no locks, no atomic create, and every cluster sees the others'
+changes late. `SharedFolder` is one cluster's view of the folder's
+`_shared` directory (`shared_output.session.ROOT`), where the clusters keep
+what they tell each other. The products lie beside it, each where it lies
+in a cluster's own output folder (`shared_output.mirror`).
 
-* ONE WRITER PER FILE. Every path carries the cluster that wrote it, so two
-  clusters never write the same path and the sync tool never has a conflict
-  to resolve (Maildir, git-annex). What a thing is, is read from all the
-  files about it.
-* A PRODUCT COUNTS ONLY WITH ITS RECORD. The record is written after the
-  product and names its size and checksum; a half-synced file does not match
-  and is simply not there yet.
 * THE MANIFEST IS THE LAW. It names the versions this folder is made with
   and its RECIPE: the one pipeline, with its parameters, that everything in
   the folder is made by, the pipeline's code when it is not one AstroFlow
   ships, and the finishes published with it. An install that differs on a
-  version reads the folder and writes nothing, so a mismatch cannot fill
-  the folder with a second copy.
+  version writes nothing to the folder (`read_only`), so a mismatch cannot
+  fill it with products made another way.
 * ANYONE MAY SET A NEW MANIFEST. It is one file, which whoever sets the
   folder's recipe writes over. Two people who write it at the same moment
   leave what their sync tool makes of that: one of the two, or the file and
   a second copy beside it under another name. With a second copy the folder
   is used by nobody until someone sets the manifest once more, which
   removes the copies.
+* ONE WRITER FOR EVERY OTHER FILE IN `_shared`. What a cluster says for
+  itself lies in files named after it, so two clusters never write the same
+  path and the sync tool never has a conflict to resolve (Maildir,
+  git-annex). What a thing is, is read from all the files about it.
 
-    manifest.json                           whoever set it last
-    clusters/<cluster>.json                 "I am here" (shared_output.claims)
-    products/<op>/<hash>/<cluster><ext>     a product, and beside it
-    products/<op>/<hash>/<cluster>.json     its record
-    claims/<subgraph>/<cluster>.json        shared_output.claims
-    failures/<subgraph>/<cluster>.json
+    _shared/manifest.json                   whoever set it last
+    _shared/clusters/<cluster>.json         "I am here" (shared_output.claims)
+    _shared/claims/<unit>/<cluster>.json    shared_output.claims
+    _shared/masters/<cluster>.json          the masters it lends (stacks.publish_shared)
+    <step>/<call hash>.<ext>                a product; the sidecar beside it holds
+                                            its record (products.done_record)
 """
 from __future__ import annotations
 
 import json
 import os
-import shutil
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -56,11 +56,6 @@ class ReadOnly(Exception):
 
 class ManifestConflict(Exception):
     """The sync tool kept two manifests. A person chooses; the app never does."""
-
-
-def same_person(a: str, b: str) -> bool:
-    """People are their email addresses, compared the way mail is delivered."""
-    return a.strip().lower() == b.strip().lower()
 
 
 @dataclass(frozen=True)
@@ -87,7 +82,7 @@ class Manifest:
     made: float = 0.0
 
     def digest(self) -> str:
-        """Names this exact manifest; claims and failures made under another are void."""
+        """Names this exact manifest; claims made under another are void."""
         return xxhash.xxh64(json.dumps(asdict(self), sort_keys=True)).hexdigest()
 
     def mismatches(self, install: Install) -> list[str]:
@@ -125,19 +120,11 @@ def read_json(path: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def checksum(path: Path) -> str:
-    h = xxhash.xxh64()
-    with open(path, "rb") as f:
-        while chunk := f.read(1 << 22):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 class SharedFolder:
-    """One cluster's view of the folder at `root`. `cluster` is the head's id
-    (`state.network_settings.cluster_id`): a home's computers work as one
-    under Ray and write here as one. `clock` is this cluster's own; nothing
-    here compares it with another cluster's."""
+    """One cluster's view of the `_shared` directory at `root`. `cluster` is
+    the head's id (`state.network_settings.cluster_id`): a home's computers
+    work as one under Ray and write here as one. `clock` is this cluster's
+    own; nothing here compares it with another cluster's."""
 
     def __init__(self, root: Path | str, cluster: str, install: Install,
                  clock: Callable[[], float] = time.time):
@@ -146,9 +133,6 @@ class SharedFolder:
         self.cluster = cluster
         self.install = install
         self.clock = clock
-        self._verified: dict[Path, tuple] = {}
-
-    # ── the manifest ──────────────────────────────────────────────────────
 
     def manifests(self) -> list[Manifest]:
         """The folder's manifest and the copies of it the sync tool kept
@@ -199,71 +183,3 @@ class SharedFolder:
         if reasons:
             raise ReadOnly(reasons)
         return self.manifest()
-
-    # ── products ──────────────────────────────────────────────────────────
-
-    def _copies(self, op: str, call_hash: str) -> Path:
-        return self.root / "products" / op / call_hash
-
-    def publish(self, op: str, call_hash: str, src: Path | str) -> Path:
-        """This cluster's copy of a product, then its record."""
-        manifest = self._writable()
-        src = Path(src)
-        dest = self._copies(op, call_hash) / f"{self.cluster}{src.suffix}"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_name(f".{dest.name}.tmp")
-        shutil.copyfile(src, tmp)
-        os.replace(tmp, dest)
-        write_json(dest.with_suffix(".json"), {
-            "file": dest.name, "size": dest.stat().st_size, "checksum": checksum(dest),
-            "cluster": self.cluster, "by": self.install.email,
-            "published": self.clock(), "manifest": manifest.digest()})
-        return dest
-
-    def records(self, op: str, call_hash: str) -> list[dict]:
-        """Every record of this product whose file is here and whole,
-        the copy everyone uses first."""
-        found = []
-        for record_path in sorted(self._copies(op, call_hash).glob("*.json")):
-            record = read_json(record_path)
-            if record and self._whole(record_path.with_name(record["file"]), record):
-                found.append(record)
-        return sorted(found, key=lambda r: (r["published"], r["cluster"]))
-
-    def find(self, op: str, call_hash: str) -> Path | None:
-        """The copy everyone uses: the earliest published, which every
-        cluster agrees on once it has seen the same records."""
-        records = self.records(op, call_hash)
-        return self._copies(op, call_hash) / records[0]["file"] if records else None
-
-    def _whole(self, path: Path, record: dict) -> bool:
-        try:
-            stat = path.stat()
-        except OSError:
-            return False
-        if stat.st_size != record["size"]:
-            return False
-        seen = (stat.st_size, stat.st_mtime_ns, record["checksum"])
-        if self._verified.get(path) != seen:
-            if checksum(path) != record["checksum"]:
-                return False
-            self._verified[path] = seen
-        return True
-
-    def retire_duplicate(self, op: str, call_hash: str) -> bool:
-        """Remove this cluster's copy when another cluster's is the one in
-        use. Each cluster deletes only what it wrote."""
-        records = self.records(op, call_hash)
-        if len(records) < 2 or records[0]["cluster"] == self.cluster:
-            return False
-        mine = [r for r in records if r["cluster"] == self.cluster]
-        for record in mine:     # the record stays: it is the count of work done twice
-            (self._copies(op, call_hash) / record["file"]).unlink(missing_ok=True)
-        return bool(mine)
-
-    def redundancy(self) -> tuple[int, int]:
-        """(products made more than once, products): the share of work that
-        was done twice, counted from the records."""
-        made = [len({r["cluster"] for r in (read_json(p) for p in d.glob("*.json")) if r})
-                for d in (self.root / "products").glob("*/*") if d.is_dir()]
-        return sum(n > 1 for n in made), sum(n > 0 for n in made)
