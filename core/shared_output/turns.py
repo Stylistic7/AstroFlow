@@ -38,13 +38,16 @@ from shared_output.folder import read_json
 
 
 class Turns:
-    def __init__(self, claims: Claims, beat_s: float = 30.0):
-        self.claims, self.folder, self.beat_s = claims, claims.folder, beat_s
+    def __init__(self, claims: Claims, beat_s: float, look_s: float = 30.0):
+        """`beat_s`: how often this cluster writes that it is at work.
+        `look_s`: how often it reads which others are, which costs the
+        folder nothing."""
+        self.claims, self.folder, self.beat_s, self.look_s = claims, claims.folder, beat_s, look_s
         self._claimed: dict[str, float] = {}        # unit -> when this cluster claimed it
         self._left_until: dict[str, float] = {}     # unit -> until when it is left to a cluster placed before this one
         self._running: set[str] = set()
         self._others: list[str] = []
-        self._last_beat = float("-inf")
+        self._last_beat = self._last_look = float("-inf")
         self.elsewhere: dict[str, str] = {}         # unit -> the cluster making it
 
     def ask(self, unit: str) -> None | float | str:
@@ -88,15 +91,16 @@ class Turns:
             self.done(unit)
 
     def tick(self, progress: int) -> None:
-        """Called often while a run goes on; every `beat_s` it tells the
-        other clusters this one is alive and how far its run has got, and
-        notes which of them are."""
+        """Called often while a run goes on. Every `beat_s` it tells the
+        other clusters this one is alive and how far its run has got; every
+        `look_s` it notes which of them are."""
         now = self.folder.clock()
-        if now - self._last_beat < self.beat_s:
-            return
-        self._last_beat = now
-        self.claims.here()
-        self._others = [c for c in self.claims.alive() if c != self.folder.cluster]
-        for unit in self._claimed:
-            if read_json(self.claims._dir(unit) / f"{self.folder.cluster}.json") is not None:
-                self.claims.progress(unit, progress)
+        if now - self._last_beat >= self.beat_s:
+            self._last_beat = now
+            self.claims.here()
+            for unit in self._claimed:
+                if read_json(self.claims._dir(unit) / f"{self.folder.cluster}.json") is not None:
+                    self.claims.progress(unit, progress)
+        if now - self._last_look >= self.look_s:
+            self._last_look = now
+            self._others = [c for c in self.claims.alive() if c != self.folder.cluster]

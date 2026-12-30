@@ -130,7 +130,9 @@ class Claims:
         manifest = self.folder._writable()
         others = [r for r in self._records(unit) if r["cluster"] != self.folder.cluster]
         generation = max((r["generation"] for r in others), default=-1) + 1
-        self._write(unit, {"generation": generation, "beat": 0, "done": 0, "total": total,
+        # The beat starts where this cluster's presence has got to, so a unit
+        # claimed afresh by each of a cluster's runs is seen to move.
+        self._write(unit, {"generation": generation, "beat": self._beat, "done": 0, "total": total,
                            "manifest": manifest.digest()})
 
     def progress(self, unit: str, done: int) -> None:

@@ -175,3 +175,44 @@ def test_a_unit_the_first_cluster_does_not_want_is_taken_after_the_delay(tmp_pat
     assert a.ask(unit) == clock.now + SETTLE            # b did not claim it: a does, and the claim settles
     pass_time(clock, sync, (a, b), SETTLE)
     assert a.ask(unit) is None
+
+
+def test_a_cluster_that_stopped_is_taken_over_by_a_later_run_that_saw_its_beat_stand_still(tmp_path):
+    """A cluster's runs are short and far apart, each with a `Turns` of its
+    own; what they have seen of the folder's claims is one `Claims`, kept
+    between them. A run that met a leftover claim for the first time would
+    find it as fresh as a live one, every time."""
+    clock, sync, (a, b) = two(tmp_path)
+    pass_time(clock, sync, (a, b), 60)
+    a.ask(X)
+    pass_time(clock, sync, (a, b), SETTLE)
+    assert a.ask(X) is None                             # a runs X, and then stops: no beat, no release
+
+    def a_run_of_b():
+        run = Turns(b.claims, beat_s=30.0)
+        run.tick(0)
+        return run.ask(X)
+
+    assert a_run_of_b() == "a"
+    pass_time(clock, sync, (), STALE / 2)
+    assert a_run_of_b() == "a"
+    pass_time(clock, sync, (), STALE / 2 + 10)
+    assert a_run_of_b() is None, "a's beat stood still for the whole time b has watched: b takes the unit"
+
+
+def test_a_unit_claimed_afresh_by_each_of_a_clusters_runs_is_not_taken_from_it(tmp_path):
+    """Runs that are cut short before they ever beat (a new master arrives,
+    the cart changes) claim the unit again each time. Each claim starts at
+    a beat of its own, so the cluster is seen to be at work."""
+    clock, sync, (a, b) = two(tmp_path)
+    pass_time(clock, sync, (a, b), 60)
+    for _ in range(int(2 * STALE // 140)):
+        run = Turns(a.claims, beat_s=600.0)             # slower than the run lasts
+        run.tick(0)
+        run.ask(X)
+        pass_time(clock, sync, (), 120)
+        watching = Turns(b.claims, beat_s=600.0)
+        watching.tick(0)
+        assert watching.ask(X) == "a"
+        run.close()                                     # cut short: the claim is withdrawn
+        pass_time(clock, sync, (), 20)

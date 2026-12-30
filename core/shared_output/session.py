@@ -43,8 +43,12 @@ ROOT = "_shared"
 # How long a claim waits before it counts: longer than the folder takes to
 # carry a small file to the other clusters.
 SETTLE_S = 60.0
-# A cluster whose beat has not moved for this long has stopped.
-STALE_S = 600.0
+# How often a cluster at work says it is, in its presence file and in each of
+# its claims. Every beat is a small file for the folder's sync tool to carry.
+BEAT_S = 600.0
+# A cluster whose beat has not moved for this long has stopped: two beats
+# missed, and time for the folder to have carried one.
+STALE_S = 1500.0
 # A cluster that finishes nothing at all for this long is stuck.
 STUCK_S = 6 * 3600.0
 # How long after a run that left work to other clusters the next run starts,
@@ -149,8 +153,25 @@ def recipe(root: Path | str) -> tuple[str, dict] | None:
     return presets.name_of(pipeline, changed), ({"pipeline": pipeline, "parameters": changed} if changed else None)
 
 
+#: What this process has seen of each sharing folder's claims, kept from run
+#: to run. A cluster that stopped is known by its beat standing still, and
+#: only something that outlives a run can have seen it stand still: a run
+#: that looks at a leftover claim for the first time finds it as fresh as a
+#: live one.
+_claims: dict[Path, Claims] = {}
+
+
 def turns() -> dict[Path, Turns]:
-    return {root: Turns(Claims(shared, SETTLE_S, STALE_S, STUCK_S)) for root, shared in folders().items()}
+    """A run's `Turns` in each sharing folder, over the folder's `Claims`
+    as this process has watched them since it first looked."""
+    out = {}
+    for root, shared in folders().items():
+        seen = _claims.get(root)
+        if seen is None or (seen.folder.cluster, seen.folder.install) != (shared.cluster, shared.install):
+            seen = _claims[root] = Claims(shared, SETTLE_S, STALE_S, STUCK_S)
+        seen.settle_s, seen.stale_s, seen.stuck_s = SETTLE_S, STALE_S, STUCK_S
+        out[root] = Turns(seen, BEAT_S)
+    return out
 
 
 # ── the recipe: set, looked at, accepted ─────────────────────────────────

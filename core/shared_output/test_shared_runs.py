@@ -158,11 +158,18 @@ def test_what_follows_a_step_held_elsewhere_waits_with_it(out, share, asked, mon
 
 
 def test_a_unit_whose_holder_has_stopped_is_taken_over(out, share, asked, monkeypatch):
+    """What a run saw of a claim the next run still knows (`session.turns`):
+    a claim seen once is somebody at work, and one whose beat has stood
+    still from one run to a later one is nobody's."""
+    import time
     run_graph(carted(build_scope, 6, "a"))
     (unit,) = asked
     _forget(out, share)
-    _b(share).claim(unit, 1)
-    monkeypatch.setattr(session, "STALE_S", 0.0)        # b's beat counts as long stopped
+    _b(share).claim(unit, 1)                                # b claims it, and is not heard of again
+    monkeypatch.setattr(session, "STALE_S", 2.0)
+    _, stats = run_graph(carted(build_scope, 6, "a"))
+    assert stats.elsewhere == {unit: "b"}, "a claim just seen is left to its holder"
+    time.sleep(2.5)
     _, stats = run_graph(carted(build_scope, 6, "a"))
     assert _counts(out) == (2, 2, 2) and stats.elsewhere == {}
     assert _claims_left(share) == ["b.json"], "a's claim is withdrawn; b's is b's to remove"
