@@ -6,24 +6,20 @@ sys.path.append("../..")
 # TODO: Don't connect to Ray until instructed to by the user.
 # from ray_infra import ray_init
 
-import io
 import flask
 from flask import request, jsonify, Response
-from dataclasses import asdict
 import operator
-from dataclasses import replace
 from flask.json.provider import DefaultJSONProvider
 from pathlib import Path
 
 from state.state_machine import enqueue_action
-from context import local_context as context, get_cache
+from context import local_context as context
 from cache.context_ref import use_local_context_for_refs
 
 # Opt this gunicorn worker into reading ContextRef values directly from
 # the local diskcache. Safe because the web server only runs on the Ray
 # head node (see state_machine._init).
 use_local_context_for_refs()
-from stacks.composite_stack import Stack
 from web_server.backend.files import files_bp
 from web_server.backend.tiles import tiles_bp
 from web_server.backend.metadata import metadata_bp
@@ -44,7 +40,6 @@ from web_server.backend.extensions import extensions_bp
 from web_server.backend.options import options_bp
 from web_server.backend.presets import presets_bp
 from web_server.backend.finish_export import finish_export_bp
-from web_server.backend.router import stateful_route
 from web_server.backend.planner import planner_bp
 from web_server.backend.storage import storage_bp
 from web_server.backend.sharing import sharing_bp
@@ -55,18 +50,6 @@ from web_server.backend.sky import sky_bp
 
 debug = False
 STREAM_PORT = 8001
-
-cache = get_cache()
-
-
-def strtobool(val: str) -> bool:
-    val = val.lower()
-    if val in {"y", "yes", "t", "true", "on", "1"}:
-        return True
-    if val in {"n", "no", "f", "false", "off", "0"}:
-        return False
-    raise ValueError(f"invalid truth value {val!r}")
-
 
 from base_path import get_base_path
 from ray_infra.ray_init import RayNotUpError
@@ -540,42 +523,6 @@ def ray_status():
             "objectStoreHistory": get_object_store_history(),
         }
     )
-
-
-@app.route("/api/ray/publish_status")
-def publish_ray_status():
-    from web_server.backend.announcer import announce
-
-    announce("ray_status")
-    return Response(status=200)
-
-
-@app.route("/api/logs/last_run")
-def get_last_run_logs():
-    return cache["last_run_logs"] or {}
-
-
-@app.route("/api/ray/head_node_enabled", methods=["GET", "POST"])
-def ray_head_node_enabled():
-    from state.network_settings import get_network_settings, update_network_settings
-
-    if request.method == "POST":
-        data = request.get_json() or request.form
-        enabled_str = data.get("enabled")
-
-        if enabled_str is None:
-            return jsonify({"error": 'Missing "enabled" parameter'}), 400
-
-        try:
-            enabled = bool(strtobool(enabled_str))
-        except ValueError:
-            return jsonify({"error": "Invalid boolean value"}), 400
-
-        update_network_settings(ray_head_node_enabled=enabled)
-        enqueue_action(dict(type="restart_ray"))
-        return Response(status=200)
-
-    return jsonify({"enabled": get_network_settings().ray_head_node_enabled})
 
 
 @app.route("/api/network_interfaces", methods=["GET"])
