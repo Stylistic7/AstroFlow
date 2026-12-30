@@ -216,3 +216,18 @@ def test_a_unit_claimed_afresh_by_each_of_a_clusters_runs_is_not_taken_from_it(t
         assert watching.ask(X) == "a"
         run.close()                                     # cut short: the claim is withdrawn
         pass_time(clock, sync, (), 20)
+
+
+def test_a_run_that_raised_has_its_claims_withdrawn(tmp_path, monkeypatch):
+    from shared_output import session
+    clock, sync, (a, b) = two(tmp_path, delay=0.0)
+    pass_time(clock, sync, (a, b), 60)
+    mine, theirs = units_of("a", 2), units_of("b", 1)
+    for unit in mine:
+        a.ask(unit)
+    b.ask(theirs[0])
+    sync.step()
+    monkeypatch.setattr(session, "folders", lambda: {tmp_path / "a": a.folder})
+    session.withdraw()                                  # a's run died without closing its turns
+    left = sorted(p.relative_to(a.folder.root / "claims").as_posix() for p in (a.folder.root / "claims").glob("*/*.json"))
+    assert left == [f"{theirs[0]}/b.json"], "its own claims are gone; b's is b's"

@@ -153,6 +153,19 @@ def recipe(root: Path | str) -> tuple[str, dict] | None:
     return presets.name_of(pipeline, changed), ({"pipeline": pipeline, "parameters": changed} if changed else None)
 
 
+def withdraw() -> None:
+    """Remove every claim this cluster holds in its sharing folders. A run
+    withdraws its own as it ends; one that ended by raising did not, and the
+    others would wait out `STALE_S` for work nobody is doing."""
+    for shared in folders().values():
+        for claim in (shared.root / "claims").glob(f"*/{shared.cluster}.json"):
+            claim.unlink(missing_ok=True)
+            try:
+                claim.parent.rmdir()        # the last claim gone, so is its folder
+            except OSError:
+                pass
+
+
 #: What this process has seen of each sharing folder's claims, kept from run
 #: to run. A cluster that stopped is known by its beat standing still, and
 #: only something that outlives a run can have seen it stand still: a run

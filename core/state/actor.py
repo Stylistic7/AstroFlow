@@ -96,9 +96,17 @@ class StateActor:
                     # actor-internal threads) and the actor silently
                     # stops processing actions.
                     import traceback
+                    problem = traceback.format_exc()
+                    # Before anything is printed, which is what fails when a
+                    # disk is full: the run did not withdraw its claims.
+                    try:
+                        from shared_output import session
+                        session.withdraw()
+                    except Exception:
+                        pass
                     print(
                         f"### StateActor._run_loop: action {action!r} raised; "
-                        f"logging and continuing\n{traceback.format_exc()}"
+                        f"logging and continuing\n{problem}"
                     )
             finally:
                 with self._cv:
