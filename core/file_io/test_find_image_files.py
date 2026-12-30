@@ -1,7 +1,5 @@
 """Unit tests for find_image_files."""
 import os
-import tempfile
-from pathlib import Path
 
 from file_io.find_image_files import find_image_files
 

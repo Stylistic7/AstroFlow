@@ -7,7 +7,7 @@ import numpy as np
 from typing import Dict, Any, Optional
 
 from file_io.tiff_file_io import read_tiff_header, read_tiff_image
-from file_io.types import FitsFilePath, XisfFilePath, TiffFilePath, WithSidecar
+from file_io.types import FitsFilePath, XisfFilePath, WithSidecar
 from file_io.sidecar import copy_sidecar
 
 

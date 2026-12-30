@@ -119,7 +119,6 @@ def _write_star_flat(pattern, dest, stack) -> ImageMetadata:
 def _star_flat_stack(stack, subs):
     """A minted-looking StarFlatStack for the light stack's group, so
     `resolve_calibration` picks it as the flat."""
-    import dataclasses
     from frozendict import frozendict
     from hashing import hash_list
     from metadata.star_photometry import SCHEMA
@@ -179,7 +178,6 @@ def test_scaled_star_flat_runs_into_stack_files_on_real_frames(test_context, tmp
     its sidecar, and no scaled flat anywhere in the processed folder — the
     stacker wrote it into its own scratch."""
     from dependency_graph import run_graph
-    from dependency_graph.trace_paths import resolve_output_paths
     from dependency_graph.tracing import trace
     from file_io.generic import read_header
     from file_io.sidecar import get_section

@@ -7,7 +7,7 @@ from beartype import beartype
 from pathlib import Path
 from typing import Any
 
-from file_io.sidecar import get_section, set_section, get_file_size, sidecar_path_for
+from file_io.sidecar import get_section, set_section
 from metadata.classes import ImageMetadata, ImageStatistics
 import plate_solving
 

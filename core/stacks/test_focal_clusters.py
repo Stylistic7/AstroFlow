@@ -12,8 +12,6 @@ byte-identical group membership on all 76 star flat groups, so no rebuild.
 """
 import math
 
-import pytest
-
 from clustering.continuous import cluster_continuous
 from stacks.star_flat import _focal_clusters
 

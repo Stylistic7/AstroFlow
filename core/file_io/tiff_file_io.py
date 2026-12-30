@@ -153,7 +153,6 @@ def write_tiff_image(
     metadata: dict[str, Any] | None = None,
     tile: tuple[int, int] | None = None,
     compression: str = FAST_COMPRESSION,
-    **_legacy: Any,  # absorbs old tifffile-only kwargs (e.g. bigtiff); ignored
 ) -> None:
     metadata = metadata or {}
     arr = np.ascontiguousarray(image)  # kept alive through the tiffsave below

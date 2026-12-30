@@ -6,7 +6,7 @@ wavelength-specific, irregular 2-D ripple (~0.6% rms, dominated by 64-400 px
 cannot reproduce (it averages the fringes flat; measured panel etalon content
 0.16%, uncorrelated with the data), that GraXpert/MGC do not touch (they
 protect structure), and that a sky-derived superflat captures only with
-heavy contamination (see stacks/superflat.py). It IS measurable from stars:
+heavy contamination. It IS measurable from stars:
 every plate-solved sub yields hundreds-thousands of Gaia DR3/SP stars whose
 measured flux / XP-synthetic Ha flux samples the response at the star's
 detector position. Pooled over hundreds of subs at many pointings, with a

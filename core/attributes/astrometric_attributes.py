@@ -17,7 +17,6 @@ from typing import Any
 from frozendict import frozendict
 
 from clustering.angles import angular_mean_mod_pi
-from context import context
 from metadata.classes import MetadataDict, FrameHash
 import geometry.footprints as footprints
 from catalogs import position_string

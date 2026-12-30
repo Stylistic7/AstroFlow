@@ -6,7 +6,6 @@ it as live. A bare cross-filesystem copy breaks it by writing incrementally
 into the final content-addressed path (the "BXT loop", and the shape of the
 2026-08-14 pyramid incident).
 """
-import os
 import threading
 from pathlib import Path
 

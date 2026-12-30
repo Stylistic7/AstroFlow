@@ -102,7 +102,7 @@ def _publishable(path: Path) -> bool:
                 and isinstance(solution, dict) and solution.get("data") is not None)
 
 
-def _shared_section(stack_id: str, pipeline: str, ui_stack: dict, header: dict) -> dict:
+def _shared_section(pipeline: str, ui_stack: dict, header: dict) -> dict:
     return {
         "observer": str(header.get("OBSERVER") or "").strip() or None,
         "oldest_date": ui_stack.get("oldest_date"),
@@ -142,7 +142,7 @@ def lendable(output_dir: Path, masters: list, ui_stacks: dict, concerns_of=_conc
         if despite and stack_id not in anyway:
             log.info("master held back by the share gate", file=path.name, stack=stack_id[:8], reasons=despite)
             continue
-        section = _shared_section(stack_id, pipeline, ui_stacks.get(stack_id, {}), read_image_metadata(path).header)
+        section = _shared_section(pipeline, ui_stacks.get(stack_id, {}), read_image_metadata(path).header)
         if despite:
             log.info("master lent in spite of the share gate", file=path.name, stack=stack_id[:8], reasons=despite)
             section["despite"] = despite

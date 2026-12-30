@@ -2,8 +2,6 @@ import datetime
 import math
 import os
 import structlog
-import ray
-import numpy as np
 from beartype import beartype
 from frozendict import frozendict
 
@@ -15,14 +13,11 @@ from stacks.composite_stack import Stack, StacksDict
 from metadata.classes import DefectTable, FrameHash, MetadataDict
 from metadata.image_types import is_light_frame
 from cache.context_ref import ContextRef
-from context import context
 from decorators import node
 from decisions.decisions import (
     DecisionKey,
     DecisionPoint,
-    DecisionType,
     BinaryChoice,
-    ObjectType,
     resolve_decision,
 )
 

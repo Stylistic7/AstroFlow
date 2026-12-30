@@ -2,7 +2,6 @@ from dataclasses import replace, asdict
 from collections.abc import Collection
 from frozendict import frozendict
 
-from context import context
 from stacks.composite_stack import Stack
 from stacks.run import RunsDict
 from attributes import ImagingAttributes

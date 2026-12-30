@@ -6,7 +6,7 @@ from frozendict import frozendict
 from compute_graph import build_compute_graph
 from context import context
 from decisions.decisions import (
-    DecisionKey, DecisionType, DecisionOverride, BinaryChoice, ObjectType,
+    DecisionKey, ObjectType,
     decisions_for_stack,
 )
 from decisions.helpers import exclude
@@ -14,7 +14,6 @@ from decisions.resolve import resolve_decisions
 from decisions.compute_graph import ALL_EXCLUSION_TYPES, _is_quarantined
 from dependency_graph import run_graph
 from testing import make_synthetic_frames, copy_testdata_frames
-from stacks.composite_stack import Stack
 
 # Every test here identifies real frames, which now includes measuring each
 # Run's dust (~50 s alone; past 120 s beside five sibling shards).

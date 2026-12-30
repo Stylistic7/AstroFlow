@@ -210,7 +210,6 @@ def test_a_night_sky_flat_resolves_through_the_FLAT_slot():
     """The whole point of the collapse: it is not a fourth calibration type.
     A promoted stack lands in `dependencies["flat"]`, which is what makes it
     pickable in the ordinary flat selector alongside panel and star flats."""
-    import concerns
     from decisions.resolve import resolve_calibration
     run = _light_run("r1", when=datetime.datetime(2026, 3, 10))
     cal = CalibrationStacksDict({StackHash("sky"): _sky_flat("sky")})

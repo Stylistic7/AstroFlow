@@ -26,7 +26,6 @@ across stackers. Its frame count comes from Siril's own `STACKCNT`
 # it silently doesn't (see stacks/sky_flat.py).
 
 import inspect
-import os
 import re
 import shutil
 import subprocess

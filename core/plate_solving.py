@@ -6,7 +6,6 @@ import tempfile
 import os
 from pathlib import Path
 import warnings
-import astropy.wcs  # type: ignore
 from astropy.wcs import FITSFixedWarning  # type: ignore
 import astropy.io.fits as pyfits  # type: ignore
 

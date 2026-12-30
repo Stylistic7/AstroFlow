@@ -2,7 +2,6 @@ import unittest
 import numpy as np
 
 from .mercator import MercatorProjection
-from geometry import Radians, PixelCoordinate
 
 
 class TestMercatorProjection(unittest.TestCase):

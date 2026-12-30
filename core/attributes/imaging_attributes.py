@@ -5,7 +5,6 @@ import numpy as np
 from beartype import beartype
 from collections.abc import Iterable
 
-from context import context
 from metadata.classes import MetadataDict, FrameHash
 from units import Celsius, Seconds
 

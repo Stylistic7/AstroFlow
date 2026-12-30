@@ -7,7 +7,7 @@ from frozendict import frozendict
 
 import units
 from hashing import hash_list, hash_list_int
-from stacks.run import BaseRun, Run, RunsDict, run_from_frames
+from stacks.run import BaseRun, RunsDict, run_from_frames
 from attributes import (
     AstrometricAttributes,
     AstroFlowStateAttributes,

@@ -4,7 +4,6 @@ import structlog
 from pathlib import Path
 from beartype import beartype
 
-from file_io.find_image_files import find_image_files
 from file_io.generic import read_header, get_content_hash, read_image_geometry, read_image
 from file_io.master_integration import read_master_integration_seconds
 from calibration.sensor_fingerprint import extract_defects
@@ -17,7 +16,6 @@ from context import context
 from decorators.decorators import node, measure_performance
 from cache.context_ref import ContextRef
 from hashing import hash_list
-from decisions.settings import DevelopmentSettings
 
 log = structlog.get_logger()
 
@@ -250,10 +248,6 @@ def scatter_compute_image_metadata(*filenames_in: list[Path]) -> Graph:
     publisher = (publish_library_refs, tuple(records_to_persist))
     graph_dict[publisher] = [union, shared_union]
     return Graph(graph_dict)
-
-
-class DuplicateFileException(Exception):
-    pass
 
 
 # num_cpus stays DELIBERATELY below a solve's real core usage. Measured
@@ -653,7 +647,7 @@ def load_library_now() -> ContextRef[MetadataDict]:
     the pieces uncached (fixtures churn their libraries between calls, so a
     fingerprint cache would just miss anyway). Replaces the old
     `load_metadata.remote()` entry point."""
-    from metadata.library_scan import ScanRecord, scan_or_reuse, store_record
+    from metadata.library_scan import scan_or_reuse, store_record
 
     pieces = []
     records = []

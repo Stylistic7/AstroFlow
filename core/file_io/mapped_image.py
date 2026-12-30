@@ -8,8 +8,6 @@ here, so the two formats cannot drift apart.
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 from file_io.xisf_mmap import pyramid_levels  # noqa: F401  (the zoom range, shared by both formats)
 
 _SUFFIXES = (".xisf", ".fits", ".fit")

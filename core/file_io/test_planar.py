@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import numpy as np
 import pyvips
-import pytest
 
 from file_io.planar import (
     is_tiled_tiff, needs_planar, planar_path_for, reconstruct_planar_tiff,

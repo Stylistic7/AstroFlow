@@ -73,7 +73,6 @@ def test_what_a_scan_must_measure(tmp_path):
 
 def test_a_changed_file_is_measured_again_only_if_its_pixels_changed(tmp_path, monkeypatch):
     import metadata.image_metadata as im
-    import metadata.shared_masters as sm
     data = tmp_path / "a.fits"
     meta = write_shared_master(data, call_hash="a" * 16, stable_hash="1" * 16)
     del meta.header["CALLHASH"]           # another program's master: content hash = pixels

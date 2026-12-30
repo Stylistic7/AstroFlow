@@ -163,7 +163,6 @@ def test_master_calibration_raises_on_a_bad_solution(frame, monkeypatch, tmp_pat
     from metadata.image_metadata import compute_image_metadata
     from metadata.sidecar_io import write_image_metadata
     from plate_solving import PlateSolution
-    from stacks.composite_stack import Stack
     import dataclasses
     meta = compute_image_metadata._function(master, plate_solve=False)
     meta = dataclasses.replace(meta, plate_solution=PlateSolution(

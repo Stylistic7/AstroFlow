@@ -1,10 +1,7 @@
 from pathlib import Path
 import ray
-import numpy as np
-from spherical_geometry.polygon import SingleSphericalPolygon
-from beartype import beartype
 from decorators import node
-from stacks.composite_stack import Run, Stack, StacksDict, CalibrationStacksDict
+from stacks.composite_stack import Stack, StacksDict, CalibrationStacksDict
 
 from stacks.convert_to_dict import convert_to_dict
 from decisions.decisions import decisions_for_stack
@@ -13,8 +10,6 @@ from decisions.subframe_selection import (
     get_light_frames_sorted_by_stars,
 )
 from dependency_graph import Graph
-from decisions.settings import ProcessingConfig
-from context import context
 import structlog
 from pix.tasks.filters import normalize_filter
 
@@ -28,15 +23,6 @@ def get_stack_subframe_image(stack: Stack) -> Path:
     light_frames_by_stars = get_light_frames_sorted_by_stars(stack)
     best_light_frame = stack.all_metadata()[light_frames_by_stars[0]]
     return Path(best_light_frame.filename)
-
-
-def _my_transform(v):
-    if type(v) is np.ndarray:
-        return v.tolist()
-    if type(v) is SingleSphericalPolygon:
-        return v.points.tolist()
-    return v
-
 
 
 def _focal_length_of(stack) -> int | None:

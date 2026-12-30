@@ -1,5 +1,4 @@
 import pytest
-import ray
 import datetime
 import pytz
 
@@ -7,13 +6,12 @@ from compute_graph.compute_graph import build_compute_graph
 from testing import make_synthetic_frames, copy_testdata_frames
 
 from stacks.calibration_selection import calibration_plan
-from stacks.run import Run
 from stacks.composite_stack import Stack, CalibrationStack
 from stacks.types import StackHash, StackIdDependency
 from context import context
 from file_io.find_image_files import find_image_files
-from dependency_graph import run_graph, print_graph
-from decisions.settings import Settings, ProcessingConfig
+from dependency_graph import run_graph
+from decisions.settings import ProcessingConfig
 from frozendict import frozendict
 
 

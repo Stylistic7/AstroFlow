@@ -115,14 +115,6 @@ def changed(output_dir: str | Path | None) -> bool:
     return False
 
 
-def _sidecar_data_path(sidecar: Path) -> Path | None:
-    """`foo.xisf.json` → `foo.xisf`, when that is an image file name."""
-    if sidecar.suffix != ".json":
-        return None
-    data = sidecar.with_suffix("")
-    return data if data.suffix.lower() in _IMAGE_SUFFIXES else None
-
-
 def scan_shared_dir(dir: str | Path) -> ScanRecord:
     """Fresh scan of the imported masters: every image file, recursively,
     skipping dot-prefixed names (a sync tool's temporaries and conflict

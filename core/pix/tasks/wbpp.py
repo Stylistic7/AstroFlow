@@ -12,7 +12,6 @@ from typing import Any
 
 import structlog
 
-from pix.recipe import Step
 from third_party_tools import pixinsight
 
 log = structlog.get_logger()

@@ -5,7 +5,6 @@ Execution is deferred until an Image.save_to() call forces materialization.
 """
 from __future__ import annotations
 
-import os
 import re
 import tempfile
 import uuid

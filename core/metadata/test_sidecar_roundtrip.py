@@ -1,7 +1,6 @@
 """Unit tests for ImageMetadata sidecar serialization round-trip."""
 import datetime
 import numpy as np
-import pytest
 from pathlib import Path
 
 from metadata.classes import ImageMetadata
