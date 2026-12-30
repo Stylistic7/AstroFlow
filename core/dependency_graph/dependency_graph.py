@@ -964,6 +964,16 @@ def run_graph(
 
     _report_disk_bloat(root)
     _report_pass_end(root)
+    if root.planned_ahead:
+        said = root.planned_ahead
+        print(f"### planned ahead: {sum(said.values())} units launched; the plan traced with the pipeline "
+              f"agreed on {said[(True, True)]} finished and {said[(False, False)]} unfinished, "
+              f"said finished of {said[(True, False)]} that were not, unfinished of {said[(False, True)]} that were, "
+              f"and {said[(None, True)] + said[(None, False)]} had none")
+
+    if root.plans:
+        print(f"### plans: {sum(root.plans.values())} made; {root.plans['same'] + root.plans['different']} of what an "
+              f"earlier pass made one of, {root.plans['different']} of them different")
 
     copies.extend(_send_out(root))
     if root.sharing:

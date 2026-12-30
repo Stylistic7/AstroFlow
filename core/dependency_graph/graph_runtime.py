@@ -110,6 +110,33 @@ def _kept_in_scope(graph, terminals: tuple) -> set:
     return kept
 
 
+#: A MEASUREMENT (2026-12-30), to come out again. {what a pipeline's plan
+#: was made from: the plan's digest}, as this process last made each: the
+#: pipeline, the object as it stands and its configuration. The code is the
+#: same for as long as the process lives. A plan that differs under the same
+#: key was made from something the key does not hold, and could not be kept
+#: from one pass to the next.
+_PLANS: dict[tuple, int] = {}
+
+
+def _note_plan(rt: "GraphRuntime", node: Node, plan: Graph) -> None:
+    if node.task._function.__name__ != "run_pipeline":
+        return
+    try:
+        entity, cfg, pipeline, type_tag = node.args[:4]
+        key = (pipeline, type_tag, entity.stable_hash, getattr(entity, "content_hash", ""), hash(cfg))
+        from hashing import hash_list_int
+        digest = hash_list_int(sorted(hash(n) for n in plan))
+    except Exception as e:
+        print(f"### plans: {node} could not be compared: {e!r}")
+        return
+    before = _PLANS.get(key)
+    _PLANS[key] = digest
+    rt._root.plans["first" if before is None else "same" if before == digest else "different"] += 1
+    if before not in (None, digest):
+        print(f"### plans: {pipeline} of {type_tag} {entity.stable_hash} differs from the one made of the same before")
+
+
 def _unit_of(graph: Graph, name: str) -> "str | None":
     """The name of a declared subgraph as a unit of work (`shared_output.turns`):
     the same on every cluster, because it is made of the calls its terminals
@@ -299,6 +326,9 @@ class GraphRuntime:
         # what they handed on: `_reclaim_working` deletes those terminals
         # when they were working images of a subgraph around them.
         self._skipped_whole: dict[Node, tuple[Graph, Any]] = {}
+        # {(what the plan traced ahead said, what this run's plan said): units}
+        self.planned_ahead: Counter = Counter()
+        self.plans: Counter = Counter()         # `_note_plan`
         self._child_done_count: int = 0
 
         # Per-function-name counters used for "place_image 12/34" style
@@ -441,6 +471,7 @@ class GraphRuntime:
         will be visible on the next get_ready() call.
         """
         if isinstance(result, Graph):
+            _note_plan(self, node, result)
             # SKIP THE WHOLE SUBGRAPH when its terminal is already a cache hit.
             # Only decidable here, at runtime: the Graph exists, so its terminal
             # and that terminal's dep handles are in hand. This matters
@@ -458,6 +489,15 @@ class GraphRuntime:
                 if is_scope and self.shared_into() and not self.is_interior(node):
                     _bring_in_terminals(result, self.shared_into())
                 hit, value = _terminals_cache_hit(result)
+                # A MEASUREMENT (2026-12-30), to come out again: a unit's
+                # body was already traced when its pipeline was
+                # (`tracing._unit`), with handles where this run has values.
+                # If that plan answers "are the terminals here?" as this
+                # one does, a finished unit need not be launched to find
+                # out. Counted per pass, changed nothing.
+                planned = getattr(node, "_body", None)
+                ahead = None if planned is None else _terminals_cache_hit(planned)[0]
+                self._root.planned_ahead[(ahead, hit)] += 1
                 if hit:
                     self._skipped_whole[node] = (result, value)
                     self._mark_done(node, value, succeeded=True)

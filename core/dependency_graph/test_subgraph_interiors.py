@@ -16,7 +16,7 @@ from dependency_graph import run_graph
 from dependency_graph.classes import Graph, Node
 from dependency_graph.graph_runtime import GraphRuntime
 from dependency_graph._subgraph_fixtures import (
-    FAIL_FLAG, FAIL_OUTER_FLAG, build_nested, build_plain, build_scope, executions, exposed_source,
+    FAIL_FLAG, FAIL_OUTER_FLAG, build_nested, build_plain, build_scope, carted, executions, exposed_source,
     on_a_product, pair_top, top,
 )
 
@@ -203,3 +203,30 @@ def test_what_is_interior():
     # a graph nobody declared: everything is a product
     _, plain = _child(Graph({t: [a], a: []}))
     assert not plain.is_interior(a) and not plain.is_interior(t)
+
+
+def test_the_plan_traced_with_the_pipeline_says_what_the_units_own_plan_says(out, capfd):
+    """A unit's body is traced when its pipeline is (`tracing._unit`), with
+    handles where the run has values. Whether its terminals are here already
+    is the same question to either plan. Counted per pass while it is
+    measured on real libraries (`GraphRuntime.planned_ahead`)."""
+    def said() -> str:
+        return next(line for line in capfd.readouterr().out.splitlines() if "### planned ahead:" in line)
+    run_graph(pair_top(41, "a"))
+    assert "agreed on 0 finished and 1 unfinished, said finished of 0 that were not, unfinished of 0 that were, and 0 had none" in said()
+    run_graph(pair_top(41, "a"))
+    assert "agreed on 1 finished and 0 unfinished, said finished of 0 that were not, unfinished of 0 that were, and 0 had none" in said()
+    for part in _files(out, "_sc_middle"):              # the image the first terminal's note is on
+        part.unlink()
+    run_graph(pair_top(41, "a"))
+    assert "agreed on 0 finished and 1 unfinished, said finished of 0 that were not, unfinished of 0 that were, and 0 had none" in said()
+
+
+def test_a_pipelines_plan_made_twice_of_the_same_is_the_same_plan(out, capfd):
+    """Counted per pass while it is measured on real libraries (`graph_runtime._note_plan`)."""
+    def said() -> str:
+        return next(line for line in capfd.readouterr().out.splitlines() if "### plans:" in line and "made;" in line)
+    run_graph(carted(build_plain, 42, "a", object_id="planned"))
+    assert "1 made; 0 of what an earlier pass made one of" in said()
+    run_graph(carted(build_plain, 42, "a", object_id="planned"))
+    assert "1 made; 1 of what an earlier pass made one of, 0 of them different" in said()
