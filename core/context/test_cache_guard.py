@@ -1,6 +1,5 @@
 """The evictable cache is the head's alone; a worker keeps only machine
 configuration, in its durable store."""
-import diskcache
 import pytest
 
 from context import cache as cache_mod
@@ -16,23 +15,16 @@ def test_a_worker_cannot_open_the_evictable_cache(monkeypatch):
         cache_mod.get_cache()
 
 
-def test_a_worker_still_gets_its_durable_store_and_its_migrated_role(monkeypatch, tmp_path):
-    """`get_durable_cache` must not go through the guarded `get_cache` for
-    its one-time migration: it opens the old evictable store directly, so a
-    worker whose role was written there before `network_settings` routed it
-    durable still finds it."""
-    old = tmp_path / "evictable"
-    with diskcache.Cache(str(old)) as src:
-        src["role_chosen"] = True
-        src["some_node_memo"] = 42
-    monkeypatch.setenv("ASTROFLOW_MOCK_CACHE", str(old))
+def test_a_worker_still_gets_its_durable_store(monkeypatch, tmp_path):
+    """The guard is on the evictable cache only: a worker opens its durable
+    store, where its machine configuration lives."""
+    evictable = str(tmp_path / "evictable")
+    monkeypatch.setenv("ASTROFLOW_MOCK_CACHE", evictable)
     monkeypatch.setattr(cache_mod, "_hosts_evictable_cache", lambda: False)
     monkeypatch.setattr(cache_mod, "cache", None)
     monkeypatch.setattr(cache_mod, "durable_cache", None)
     durable = cache_mod.get_durable_cache()
-    assert durable.directory == str(old) + "_durable"
-    assert durable["role_chosen"] is True
-    assert "some_node_memo" not in durable                       # only the rerouted keys come across
+    assert durable.directory == evictable + "_durable"
     with pytest.raises(RuntimeError):
         cache_mod.get_cache()
 

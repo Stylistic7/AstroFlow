@@ -166,9 +166,8 @@ def make_measure_performance_decorator(cache: CacheProtocol):
                 # match the WORKER's total footprint, not the marginal
                 # cost of one call in a hot worker — so we record the
                 # absolute peak and let estimate_memory schedule against
-                # that. Legacy "peak_rss_delta_b" is kept for one
-                # release as a fallback in estimate_memory; new samples
-                # populate "peak_rss_b" and that field wins when present.
+                # that. "peak_rss_delta_b" is what the performance page
+                # shows; nothing schedules against it.
                 "peak_rss_b": final_peak,
                 "peak_rss_delta_b": final_peak - baseline_rss,
                 "images": image_stats_by_arg,

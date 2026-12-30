@@ -24,7 +24,7 @@ declared `memory` so the autoscaler can always at least try.
 import math
 import os
 from functools import lru_cache
-from typing import Any, Callable
+from typing import Callable
 
 import psutil
 
@@ -293,22 +293,16 @@ def estimate_memory(fn: Callable, args: tuple, kwargs: dict) -> int:
     key = ("profile", fn_hash, fn.__name__)
     samples = context.get(key, [])
 
-    # Group samples by their stored bucket; missing field implies a
-    # legacy sample (pre-bucket recording) — treat as bucket -1
-    # (unknown). Legacy samples are still useful as a last-resort
-    # fallback when nothing better exists.
-    #
-    # Prefer the absolute "peak_rss_b" over the legacy
-    # "peak_rss_delta_b" — see measure_performance.py for why deltas
+    # Group samples by their stored bucket. The absolute "peak_rss_b" is
+    # what counts — see measure_performance.py for why deltas
     # underestimate in reused workers.
     by_bucket: dict[int, list[float]] = {}
     for s in samples:
-        b = s.get("pixel_bucket", -1)
-        rss = s.get("peak_rss_b", s.get("peak_rss_delta_b", 0))
-        by_bucket.setdefault(b, []).append(rss)
+        by_bucket.setdefault(s["pixel_bucket"], []).append(s["peak_rss_b"])
 
     # Try this call's bucket, then nearby buckets (larger first —
-    # over-estimating memory is safer than under).
+    # over-estimating memory is safer than under), then the samples of
+    # calls whose pixel count was unknown (bucket -1).
     for candidate in [bucket, bucket + 1, bucket - 1, bucket + 2, bucket - 2, -1]:
         rsss = by_bucket.get(candidate)
         if rsss:

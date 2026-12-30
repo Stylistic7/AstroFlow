@@ -1,5 +1,3 @@
-import ray
-
 import os
 import diskcache  # type: ignore
 from pathlib import Path
@@ -198,44 +196,6 @@ _DURABLE_STR_KEYS = frozenset(
     }
 )
 
-# Keys re-routed from the evictable store on 2026-08-05: copy any value still
-# sitting in the old store so curation isn't silently lost and the UI isn't
-# blank on first boot after the change. One direct get per key (cheap);
-# existing durable values always win. tap-snapshot PAYLOADS (tuple ns) are
-# deliberately not migrated — they self-heal per pipeline run via
-# _store_tap_snapshot's presence check.
-_MIGRATE_STR_KEYS = (
-    "shopping_cart", "observing_plan",
-    "ui_stacks", "ui_targets", "ui_mosaics", "ui_calibration_stacks",
-    "tap_snapshots",
-    "network_settings", "role_chosen",
-)
-
-
-def _migrate_rerouted_keys(durable: diskcache.Cache) -> None:
-    """Opens the old evictable store directly (not `get_cache`, which a worker
-    may not call): a worker's machine configuration was written there before
-    `network_settings` routed it durable, and this is how it comes across."""
-    path = _evictable_path()
-    if not os.path.isdir(path):
-        return
-    try:
-        main = diskcache.Cache(path, timeout=_CACHE_OP_TIMEOUT)
-    except Exception as e:  # migration must never block startup
-        print(f"### migration source could not open (non-fatal): {e}")
-        return
-    with main:
-        for key in _MIGRATE_STR_KEYS:
-            try:
-                if key in durable:
-                    continue
-                value = main.get(key, None)
-                if value is not None:
-                    durable[key] = value
-                    print(f"### migrated {key!r} from evictable to durable store")
-            except Exception as e:
-                print(f"### migration of {key!r} failed (non-fatal): {e}")
-
 
 def is_durable_key(key) -> bool:
     if isinstance(key, tuple) and key:
@@ -264,7 +224,6 @@ def get_durable_cache() -> diskcache.Cache:
 
     if durable_cache is None:
         durable_cache = _create_durable_cache()
-        _migrate_rerouted_keys(durable_cache)
 
     return durable_cache
 
