@@ -1,6 +1,6 @@
 """@create_tile_pyramid: a side-attribute decorator for image producers.
 
-Mirrors the structure of @create_thumbnail. Wraps an image producer so
+Wraps an image producer so
 that, immediately after the producer writes its main output, a
 *pyramidal* tiled TIFF is also written next to it on disk. The pixel
 data inside the pyramid is the producer's LINEAR pixel data — no

@@ -29,7 +29,6 @@ The only logic that spans multiple decorators lives here.
 from beartype import beartype as _beartype
 
 from cache.cached_decorator import make_cached_decorator
-from previews.create_thumbnail import make_create_thumbnail_decorator
 from previews.create_tile_pyramid import make_create_tile_pyramid_decorator
 from profiling.measure_performance import make_measure_performance_decorator
 from profiling.memory_estimate import estimate_memory, _FIXED_MEMORY_BY_OP
@@ -57,7 +56,6 @@ cached = make_cached_decorator(
     debug=False,
 )
 
-create_thumbnail = make_create_thumbnail_decorator(context)
 create_tile_pyramid = make_create_tile_pyramid_decorator(context)
 
 measure_performance = make_measure_performance_decorator(context)
