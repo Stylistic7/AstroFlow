@@ -264,8 +264,8 @@ def _slice_workflow_graph_by_filter(snapshot: dict, filter: str) -> dict:
     from pix.tasks.filters import normalize_filter
     band = normalize_filter(filter) or filter
     return _slice_workflow_graph(
-        snapshot, "filters", filter, keep_untagged=True,
-        among=lambda tagged: any((normalize_filter(name) or name) == band for name in tagged))
+        snapshot, "filters", keep_untagged=True,
+        holds=lambda tagged: any((normalize_filter(name) or name) == band for name in tagged))
 
 
 def _slice_workflow_graph_by_object(snapshot: dict, tag: str, object_id: str) -> dict:
@@ -273,13 +273,13 @@ def _slice_workflow_graph_by_object(snapshot: dict, tag: str, object_id: str) ->
     it, which its own ops are downstream of. An untagged node feeds no
     target (or stack) at all, the mosaic-wide merge and colour tail among
     them, so it is left out."""
-    return _slice_workflow_graph(snapshot, tag, object_id, keep_untagged=False)
+    return _slice_workflow_graph(snapshot, tag, keep_untagged=False,
+                                 holds=lambda tagged: object_id in tagged)
 
 
-def _slice_workflow_graph(snapshot: dict, tag: str, value: str, keep_untagged: bool, among=None) -> dict:
-    """Prune the snapshot's `state` and `skeleton` to entries whose `tag`
-    list contains `value` (or, with `keep_untagged`, is empty). `among`,
-    when given, says whether a `tag` list holds the value in place of `in`.
+def _slice_workflow_graph(snapshot: dict, tag: str, keep_untagged: bool, holds) -> dict:
+    """Prune the snapshot's `state` and `skeleton` to the entries whose `tag`
+    list `holds(tagged)` says is wanted (or, with `keep_untagged`, is empty).
 
     Group entries' `state` is RE-AGGREGATED from their surviving
     children, so a group that contained a FAILED descendant only
@@ -294,7 +294,7 @@ def _slice_workflow_graph(snapshot: dict, tag: str, value: str, keep_untagged: b
 
     def visible(meta):
         tagged = (meta or {}).get(tag) or []
-        return (among(tagged) if among else value in tagged) or (keep_untagged and not tagged)
+        return holds(tagged) or (keep_untagged and not tagged)
 
     # Group re-aggregation after a filter slice — shared with the build side
     # and the durable overlay via `aggregate_states` (the overlay already ran,
