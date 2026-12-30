@@ -381,7 +381,26 @@ def _scratch_parent(dest: Path, need_bytes: int) -> Path:
     local = Path(tempfile.gettempdir())
     if mount.fstype in _NETWORK_FS and shutil.disk_usage(local).free > need_bytes + _HEADROOM:
         return local
-    return dest.parent
+    return _without_spaces(dest.parent)
+
+
+def _without_spaces(folder: Path) -> Path:
+    """`folder` under a name a Siril script can be handed. Siril splits a
+    script's arguments on spaces, so the scratch is named bare, and the
+    private folder, where a stack's master and so its scratch go, is
+    "AstroFlow Private" unless its person renamed it. A folder whose path has
+    a space is reached through a link in this machine's temporary folder:
+    the same folder, on the same volume, by a path with none."""
+    import os
+    if " " not in str(folder):
+        return folder
+    alias = Path(tempfile.gettempdir()) / f"astroflow-siril-{hash_string(str(folder))[:12]}"
+    if not (alias.is_symlink() and alias.resolve() == folder.resolve()):
+        made = alias.with_name(f"{alias.name}.{os.getpid()}")
+        made.unlink(missing_ok=True)
+        os.symlink(folder, made, target_is_directory=True)
+        os.replace(made, alias)
+    return alias
 
 @node(display="Master", final=True, private=True, cache_key_narrow=_stack_files_narrow,
       num_cpus=SIRIL_CPUS, resources={"Siril": 0.001}, scheduling_strategy="SPREAD",

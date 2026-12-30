@@ -191,3 +191,21 @@ def test_a_calibrated_run_whose_frames_siril_did_not_write_fails_loud(tmp_path):
     _fits(tmp / "proc" / "pp_r1_00001.fit")
     _calibrated_frames_written(tmp, script)                                 # both runs accounted for
     _calibrated_frames_written(tmp, _stack_script(tmp / "all", tmp, 4.0))   # a stack script names no run
+
+
+def test_a_scratch_folder_with_a_space_in_its_path_is_reached_by_one_without(tmp_path):
+    """Siril splits a script's arguments on spaces; the private folder is
+    "AstroFlow Private" by default, and a stack's scratch goes beside its
+    master there."""
+    from stacks.stacking import siril
+    private = tmp_path / "AstroFlow Private" / "integrate_with_siril"
+    private.mkdir(parents=True)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert siril._without_spaces(plain) == plain
+
+    alias = siril._without_spaces(private)
+    assert " " not in str(alias) and alias.resolve() == private.resolve()
+    (alias / "made-through-the-link").write_text("x")
+    assert (private / "made-through-the-link").exists(), "the same folder, on the same volume"
+    assert siril._without_spaces(private) == alias, "one link per folder, made once"
