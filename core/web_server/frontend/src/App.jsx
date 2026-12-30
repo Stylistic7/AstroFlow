@@ -6,8 +6,6 @@ import DisambiguationPanel from "./DisambiguationPanel.jsx";
 import RecentPanel from "./RecentPanel.jsx";
 import RegistryPanel from "./RegistryPanel.jsx";
 import OptionsPanel from './OptionsPanel.jsx';
-import SsePanel from "./SsePanel.jsx";
-import { usePageVisibility } from './usePageVisibility';
 import { ThemeProvider } from '@mui/material/styles';
 import { StyledEngineProvider } from '@mui/material/styles';
 import darkTheme from './theme.js';
@@ -15,8 +13,6 @@ import CssBaseline from '@mui/material/CssBaseline';
 import './App.css';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import AstroFlowContext from './AstroFlowContext.jsx';
-import ProgressComponent from './ProgressComponent.jsx';
-import WorkflowGraph from './WorkflowGraph.jsx';
 import TileViewerV2 from './tile_viewer/TileViewerV2.jsx';
 import HealpixViewer from './sky/HealpixViewer.jsx';
 import AllSkyPage, { SkyRedirect } from './sky/AllSkyPage.jsx';
@@ -36,7 +32,6 @@ import ToolsPanel from './ToolsPanel.jsx';
 import SkyFlatsPanel from './SkyFlatsPanel.jsx';
 
 function App() {
-  const isPageVisible = usePageVisibility();
   const [dataIsAvailable, setDataIsAvailable] = useState(false);
 
   const [stacks, setStacks] = useState({});
@@ -46,7 +41,6 @@ function App() {
   const [shoppingCart, setShoppingCart] = useState([]);
   const [plannerStars, setPlannerStars] = useState([]);    // [type, id] cart entries shot and processed first
   const [catalogEntries, setCatalogEntries] = useState([]);
-  const [computeGraph, setComputeGraph] = useState({});
   const [computeGraphStatus, setComputeGraphStatus] = useState({});
   const [rayStatus, setRayStatus] = useState({});
   const [asiairDevices, setAsiairDevices] = useState({ rigs: [], summary: { total: 0, active: 0 } });
@@ -306,7 +300,6 @@ function App() {
             catalogEntries,
             shoppingCart,
             plannerStars,
-            computeGraph,
             computeGraphStatus,
             rayStatus,
             asiairDevices,
@@ -531,15 +524,6 @@ function App() {
                     <RecentPanel />
                   </AppLayout>
                 } />
-                <Route path="/sse" element={
-                  dataIsAvailable && <SsePanel />}
-                />
-                <Route path="/progress" element={
-                  <ProgressComponent />}
-                />
-                <Route path="/view_workflow_graph" element={
-                  dataIsAvailable && <WorkflowGraph theme={darkTheme} />}
-                />
                 <Route path="/performance" element={
                   <AppLayout>
                     <PerformanceExplorer />

@@ -222,9 +222,6 @@ export function NodeStatusDialog({ open, onClose, nodeId, nodeLabel, run }) {
       + (details.elapsed_s != null ? `, ${duration(details.elapsed_s)}` : "")
     : null;
 
-  const openImageUrl = details?.open_image_url ?? null;
-  const hasImage = Boolean(openImageUrl);
-
   const resultPath = details?.path ?? null;
   const hasPath = Boolean(resultPath);
 
@@ -235,13 +232,6 @@ export function NodeStatusDialog({ open, onClose, nodeId, nodeLabel, run }) {
     const t = resultType ? `${resultType}: ` : "";
     return `${t}${exceptionMessage}`.trim();
   }, [hasException, resultType, exceptionMessage]);
-
-  const openImage = useCallback(() => {
-    if (!openImageUrl) return;
-    // POST: the backend rejects GET so a hostile page can't cross-origin
-    // trigger a PixInsight launch by navigation.
-    fetch(openImageUrl, { method: "POST" }).catch(console.error);
-  }, [openImageUrl]);
 
   const openResultPath = useCallback(async () => {
     if (!nodeId || !hasPath) return;
@@ -325,17 +315,6 @@ export function NodeStatusDialog({ open, onClose, nodeId, nodeLabel, run }) {
                     disabled={openResultBusy}
                   >
                     {openResultBusy ? "Opening…" : "Open result"}
-                  </Button>
-                )}
-
-                {!hasPath && hasImage && (
-                  <Button
-                    size="small"
-                    variant="contained"
-                    startIcon={<ImageIcon />}
-                    onClick={openImage}
-                  >
-                    Open image
                   </Button>
                 )}
               </Stack>

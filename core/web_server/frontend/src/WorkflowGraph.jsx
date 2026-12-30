@@ -905,8 +905,6 @@ export default function WorkflowGraph({ theme, url }) {
   //   ]
   // }
 
-  // const { computeGraph } = useContext(AstroFlowContext);
-
   // const computeGraph = {
   //   'skeleton': [
   //     {
