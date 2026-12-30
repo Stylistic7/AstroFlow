@@ -4,7 +4,6 @@ The run_entire_graph action must run the preview graph TO COMPLETION
 before the main graph dispatches anything — and skip the main phase
 entirely when phase 1 was drained (the enqueued restart redoes both).
 The actor's _run_graph is monkeypatched; these are sequencing tests."""
-import types
 
 
 def _cls():
@@ -25,7 +24,6 @@ class _FakeEvent:
 
 
 def test_preview_phase_runs_first(monkeypatch):
-    import state.actor as sa
     import compute_graph as cg
     order = []
     monkeypatch.setattr(cg, "build_preview_compute_graph",
@@ -33,12 +31,11 @@ def test_preview_phase_runs_first(monkeypatch):
     monkeypatch.setattr(cg, "build_compute_graph", lambda: "MAIN-GRAPH")
 
     actor = object.__new__(_cls())
-    actor.state = None
     actor._drain_event = _FakeEvent()
 
-    def fake_run(state, graph, completeness=True):
+    def fake_run(graph, completeness=True):
         order.append((graph, completeness))
-        return state, []
+        return []
     actor._run_graph = fake_run
 
     _dispatch(actor)
@@ -53,12 +50,11 @@ def test_what_the_preview_phase_found_is_announced_before_the_main_graph_starts(
     monkeypatch.setattr("web_server.backend.announcer.announce", lambda message: order.append(message))
 
     actor = object.__new__(_cls())
-    actor.state = None
     actor._drain_event = _FakeEvent()
 
-    def fake_run(state, graph, completeness=True):
+    def fake_run(graph, completeness=True):
         order.append(graph)
-        return state, [{"type": "announce", "message": "reload_data"}]
+        return [{"type": "announce", "message": "reload_data"}]
     actor._run_graph = fake_run
 
     _dispatch(actor)
@@ -70,7 +66,6 @@ def _dispatch(actor):
 
 
 def test_drained_preview_skips_main(monkeypatch):
-    import state.actor as sa
     import compute_graph as cg
     order = []
     monkeypatch.setattr(cg, "build_preview_compute_graph",
@@ -78,13 +73,12 @@ def test_drained_preview_skips_main(monkeypatch):
     monkeypatch.setattr(cg, "build_compute_graph", lambda: "MAIN-GRAPH")
 
     actor = object.__new__(_cls())
-    actor.state = None
     actor._drain_event = _FakeEvent()
 
-    def fake_run(state, graph, completeness=True):
+    def fake_run(graph, completeness=True):
         order.append(graph)
         actor._drain_event._set = True   # drain arrived mid-phase-1
-        return state, []
+        return []
     actor._run_graph = fake_run
 
     _dispatch(actor)
@@ -92,19 +86,17 @@ def test_drained_preview_skips_main(monkeypatch):
 
 
 def test_no_preview_graph_runs_main_directly(monkeypatch):
-    import state.actor as sa
     import compute_graph as cg
     order = []
     monkeypatch.setattr(cg, "build_preview_compute_graph", lambda: None)
     monkeypatch.setattr(cg, "build_compute_graph", lambda: "MAIN-GRAPH")
 
     actor = object.__new__(_cls())
-    actor.state = None
     actor._drain_event = _FakeEvent()
 
-    def fake_run(state, graph, completeness=True):
+    def fake_run(graph, completeness=True):
         order.append((graph, completeness))
-        return state, []
+        return []
     actor._run_graph = fake_run
 
     _dispatch(actor)

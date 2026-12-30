@@ -1,24 +1,16 @@
 import ray
-import os
-from state.types import Action, State
+from state.types import Action
 from threading import Thread, Condition, Event
 from collections import deque
-from typing import Any
 
 from context import context
-from cache.context_ref import ContextRef
-from compute_graph import (
-    build_compute_graph,
-    build_regroup_graph,
-    build_preview_graph,
-    build_main_processing_graph,
-)
+from context.context import _get_namespace
+import compute_graph
 from dependency_graph import (
     Graph,
     run_graph,
     GraphStatus,
 )
-from metadata.image_metadata import scatter_compute_image_metadata
 
 
 # Ray INFRASTRUCTURE failures — a worker node/raylet died or became
@@ -39,29 +31,11 @@ _NODE_LOST_ERRORS = (
 _MAX_INFRA_RETRIES = 5
 
 
-def _get_namespace() -> str:
-    return os.environ.get("ASTROFLOW_MOCK_NAMESPACE", "AstroFlow")
-
-
-def _announce(state: State, action: Action) -> tuple[State, list[Action]]:
-    from web_server.backend.announcer import announce
-
-    announce(action["message"])
-
-    return state, []
-
-
-@ray.remote
-def command_done() -> None:
-    pass
-
-
 @ray.remote(
     resources={"diskcache": 0.001}, max_restarts=-1, max_task_retries=-1
 )
 class StateActor:
     def __init__(self):
-        self.state = State()
         # A library set up before there was a private folder keeps its
         # private images in the default place (`file_io.private`).
         if context.output_dir and context.private_dir is None:
@@ -131,9 +105,8 @@ class StateActor:
                     self._busy = bool(self._q)
                     print(f"### set _busy {self._busy}")
 
-    def _run_graph(
-        self, state: State, graph: Graph, completeness: bool = True,
-    ) -> tuple[State, list[Action]]:
+    def _run_graph(self, graph: Graph, completeness: bool = True) -> list[Action]:
+        """Run one graph to its end and say what to do next."""
         from dependency_graph import GraphCancelled
 
         def status_fn(status: GraphStatus):
@@ -149,7 +122,6 @@ class StateActor:
                 self._last_progress_done = done
                 print(f"### progress: {done}/{total} done, {len(progress) - 1} task types")
 
-            from context.context import _get_namespace
             actor = ray.get_actor("context", namespace=_get_namespace())
             actor.set.remote("compute_graph_status", progress)
             from dependency_graph.progress import running_snapshot
@@ -187,12 +159,11 @@ class StateActor:
                 self._look_again()
         except GraphCancelled:
             print("### Graph drained; restart already enqueued")
-            from context.context import _get_namespace
             # The handle is held in a variable: Ray refuses a method call on a
             # handle that is never stored ("Lost reference to actor").
             context_actor = ray.get_actor("context", namespace=_get_namespace())
             context_actor.set.remote("node_running", {})  # the drain waited for every in-flight task
-            return state, [Action(type="announce", message="reload_data")]
+            return [Action(type="announce", message="reload_data")]
         except _NODE_LOST_ERRORS as e:
             # A worker node/raylet died mid-run (infra failure, not a task bug).
             # Re-run: finished work cache-hits, the dead node's tasks re-dispatch
@@ -205,12 +176,12 @@ class StateActor:
                     f"{self._infra_retries}x — giving up auto-retry; a node is "
                     "persistently unstable. Derivation idle until re-triggered."
                 )
-                return state, [Action(type="announce", message="reload_data")]
+                return [Action(type="announce", message="reload_data")]
             print(
                 f"### Node lost mid-run ({type(e).__name__}); re-running the graph "
                 f"(attempt {self._infra_retries}/{_MAX_INFRA_RETRIES})"
             )
-            return state, [Action(type="run_entire_graph")]
+            return [Action(type="run_entire_graph")]
 
         self._infra_retries = 0  # a clean run resets the retry budget
         # A clean drain claims "everything built" — verify the TRACE agrees
@@ -233,7 +204,7 @@ class StateActor:
         # deterministically at node completion (`version_log.supersede`),
         # ephemerals by the in-run GC, foreign debris by the janitor. Nothing
         # else in the output folder is ever deleted for the user.
-        return state, [Action(type="announce", message="reload_data")]
+        return [Action(type="announce", message="reload_data")]
 
     def _list_masters_so_far(self) -> None:
         """While a pass runs: the masters it has finished and copied into a
@@ -256,7 +227,6 @@ class StateActor:
         to use it, and in a while whatever happens, to take over what they
         dropped (`folder_watch.OthersWork`). One watch however many runs ask."""
         import time
-        from threading import Thread
         from shared_output import session
         from state.folder_watch import SHARING_LOOK_S, OthersWork
         if getattr(self, "_again", None) is not None and self._again.is_alive():
@@ -274,14 +244,6 @@ class StateActor:
         self._again = Thread(target=go, name="others-work", daemon=True)
         self._again.start()
 
-    # TODO: Complete this. The goal is to iterate over the graph's dry run result,
-    # deleting all of the cached results, and then running the Graph again. This
-    # should be a generic operation.
-    def _regroup(self, state: State) -> tuple[State, list[Action]]:
-        graph = Graph({build_regroup_graph: {scatter_compute_image_metadata}})
-        run_graph(graph)
-        return state, [Action(type="announce", message="reload_data")]
-
     def _handle(self, action: Action) -> None:
         new_actions: list[Action] = []
 
@@ -291,7 +253,8 @@ class StateActor:
             case "noop":
                 pass
             case "announce":
-                self.state, new_actions = _announce(self.state, action)
+                from web_server.backend.announcer import announce
+                announce(action["message"])
             case "update_settings" | "run_entire_graph" if not (
                     context.input_dirs and context.output_dir):
                 # A fresh install: nothing to scan or build until the user
@@ -304,9 +267,6 @@ class StateActor:
                 # cache hits (seconds); after a drain it is exactly the new
                 # data's previews. A phase-1 drain request skips phase 2 —
                 # the enqueued restart re-runs both.
-                # Late imports: one canonical binding (the package attr)
-                # for both builders, so tests patch a single location.
-                import compute_graph as _cg
                 # A sharing folder's new recipe that needs no looking at is
                 # taken up before the cart is read (`session.adopt`).
                 if context.sharing_folders:
@@ -315,11 +275,10 @@ class StateActor:
                         session.adopt()
                     except Exception as e:
                         print(f"### reading the sharing folders' recipes failed: {e!r}")
-                preview = _cg.build_preview_compute_graph()
+                preview = compute_graph.build_preview_compute_graph()
                 skip_main = False
                 if preview is not None:
-                    self.state, new_actions = self._run_graph(
-                        self.state, preview, completeness=False)
+                    new_actions = self._run_graph(preview, completeness=False)
                     # A drain during phase 1 has already ENQUEUED the restart
                     # (drain_and_restart), so the event — not the returned
                     # actions — is the reliable signal; the retry action from
@@ -333,19 +292,12 @@ class StateActor:
                     # every page now, not when the heavy work has ended.
                     for told in new_actions:
                         self._handle(told)
-                    self.state, new_actions = self._run_graph(
-                        self.state, _cg.build_compute_graph()
-                    )
-            case "regroup":
-                self.state, new_actions = self._regroup(self.state)
-
+                    new_actions = self._run_graph(compute_graph.build_compute_graph())
             case _:
                 raise ValueError(f"Unexpected action type: {action['type']}")
 
         for action in new_actions:
             self._handle(action)
-
-        return self.state
 
 
 class State:
