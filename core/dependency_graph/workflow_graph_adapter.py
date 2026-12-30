@@ -59,7 +59,7 @@ def to_workflow_graph(rt: GraphRuntime, *, raw: bool = False) -> dict:
         vg = sanitize_for_display(vg)
     by_parent = rt.subgraphs_by_parent
     return {
-        "skeleton": build_skeleton_from_visual(vg, rt, by_parent),
+        "skeleton": build_skeleton_from_visual(vg, by_parent),
         "state": gather_state_from_visual(vg, rt, by_parent),
     }
 

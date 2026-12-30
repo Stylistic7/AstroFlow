@@ -148,7 +148,7 @@ class Planned:
         runtime, so it is drawn once: a graph is drawn again at every change
         of state around it, and each path costs a round trip to the context."""
         vg = to_visual_graph(self.graph)
-        return build_skeleton_from_visual(vg, self), gather_state_from_visual(vg, self)
+        return build_skeleton_from_visual(vg), gather_state_from_visual(vg, self)
 
 
 def _planned_paths(body: Graph) -> dict[Node, str]:
@@ -600,7 +600,6 @@ def _subgraph_has_exception(rt, subgraphs_by_parent) -> bool:
 
 def build_skeleton_from_visual(
     vg: VisualGraph,
-    rt,
     subgraphs_by_parent: dict[Node, Any] | None = None,
 ) -> list[dict]:
     """Build the recursive skeleton tree the frontend renders.
@@ -611,12 +610,11 @@ def build_skeleton_from_visual(
     subgraph (`inside`)."""
     if subgraphs_by_parent is None:
         subgraphs_by_parent = {}
-    return _build_subskeleton_visual(vg, rt, subgraphs_by_parent, group_prefix=())
+    return _build_subskeleton_visual(vg, subgraphs_by_parent, group_prefix=())
 
 
 def _build_subskeleton_visual(
     vg: VisualGraph,
-    rt,
     subgraphs_by_parent: dict[Node, Any],
     group_prefix: tuple,
 ) -> list[dict]:
@@ -685,7 +683,7 @@ def _build_subskeleton_visual(
                     "id": entry_id,
                     "type": "group",
                     "definition": sub_rt.drawn[0] if isinstance(sub_rt, Planned) else build_skeleton_from_visual(
-                        to_visual_graph(sub_rt.graph), sub_rt, sub_rt.subgraphs_by_parent,
+                        to_visual_graph(sub_rt.graph), sub_rt.subgraphs_by_parent,
                     ),
                 }
             else:
@@ -696,7 +694,7 @@ def _build_subskeleton_visual(
                 "id": entry_id,
                 "type": "group",
                 "definition": _build_subskeleton_visual(
-                    vg, rt, subgraphs_by_parent,
+                    vg, subgraphs_by_parent,
                     group_prefix=group_prefix + (seg,),
                 ),
             }
