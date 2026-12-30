@@ -13,13 +13,37 @@ called `first` makes the folder; the other joins it.
 It writes what happened, with the time, to CONTROL/NAME.jsonl, and waits at
 two places for the test to say go (a file in CONTROL), so that both installs
 cart at the same moment. Run by `shared_output/test_two_clusters.py`.
+
+A test that has an install wait for another one to be given up for dead
+cannot use the waits a real folder needs (`shared_output.session`): it
+names shorter ones in the environment (`SET_ENV`), and every process of the
+install takes them up as it starts (`setup_worker`).
 """
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
 RECIPE = "PI Master + OSS Mosaic"
+#: `{"module": {"NAME": value}}`: constants set in every process of the install.
+SET_ENV = "ASTROFLOW_TEST_SET"
+#: What a test puts in ASTROFLOW_TEST_WORKER_HOOK for `ray_infra.ray_local`.
+WORKER_HOOK = "testing.install_process.setup_worker"
+
+
+def set_constants() -> None:
+    import importlib
+    for module, values in json.loads(os.environ.get(SET_ENV) or "{}").items():
+        for name, value in values.items():
+            setattr(importlib.import_module(module), name, value)
+
+
+def setup_worker() -> None:
+    """What each worker process of the install does as it starts."""
+    from ray_infra.worker_setup import setup_worker as the_apps
+    the_apps()
+    set_constants()
 
 
 def main(name: str, pane: str, share: str, control: str, first: str = "") -> None:
@@ -40,6 +64,7 @@ def main(name: str, pane: str, share: str, control: str, first: str = "") -> Non
         say("TIMED OUT", waiting_for=what)
         sys.exit(f"{name}: timed out waiting for {what}")
 
+    set_constants()
     from ray_infra.ray_local import enable_test_mode
     enable_test_mode()
     import ray
@@ -112,9 +137,10 @@ def _complete(kind: str, ident: str, pipeline: str):
 
 
 def _products(output_dir: Path) -> dict:
-    """`{path in the output folder: [checksum, the cluster that made it]}` of every finished image."""
-    from products.done_record import arrived, checksum, made_by
-    return {p.relative_to(output_dir).as_posix(): [checksum(p), made_by(p)]
+    """`{path in the output folder: [checksum, the cluster that made it, whether it is whole]}`
+    of every finished image."""
+    from products.done_record import arrived, checksum, made_by, whole
+    return {p.relative_to(output_dir).as_posix(): [checksum(p), made_by(p), whole(p)]
             for p in sorted(output_dir.rglob("*"))
             if p.suffix in (".fits", ".xisf", ".tiff") and "_shared" not in p.parts and arrived(p)}
 
