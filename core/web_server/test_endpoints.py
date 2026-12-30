@@ -98,7 +98,7 @@ def test_orion_mosaic_finishes_endpoint(client, with_orion_mosaic):
     assert len(pipelines) > 0
     saw_servable = False
     for p in pipelines:
-        assert set(p.keys()) == {"name", "finishes"}
+        assert set(p.keys()) == {"name", "carted", "finishes"}
         names = [f["name"] for f in p["finishes"]]
         assert len(names) == len(set(names)), f"{p['name']} lists a finish twice"
         for f in p["finishes"]:
