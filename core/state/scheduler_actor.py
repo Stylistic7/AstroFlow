@@ -66,7 +66,7 @@ class SchedulerActor:
         watcher = None
         try:
             await asyncio.sleep(start_delay_s)
-            watcher = FolderWatcher(_check_folders_and_maybe_restart)
+            watcher = FolderWatcher()
             sharing = SharingWatch()
             next_check = time.monotonic() + interval_s
             next_sync = 0.0
@@ -76,8 +76,10 @@ class SchedulerActor:
                     if now >= next_sync:
                         next_sync = now + sync_s
                         await asyncio.to_thread(watcher.watch, _watched_folders())
+                    check = watcher.settled(time.monotonic())
                     if now >= next_check:
-                        next_check = now + interval_s
+                        next_check, check = now + interval_s, True
+                    if check:
                         await asyncio.to_thread(_check_folders_and_maybe_restart)
                     else:
                         await asyncio.to_thread(_look_at_sharing_folders_and_maybe_restart, sharing)

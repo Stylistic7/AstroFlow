@@ -153,22 +153,18 @@ class OthersWork:
 
 
 class FolderWatcher:
-    """Recursive OS watches on `folders` ({path: quiet_s}); `on_settled()`
-    runs (on the watcher's own thread) once every folder that saw a
-    meaningful event has been quiet for its time."""
+    """Recursive OS watches on `folders` ({path: quiet_s}); `settled(now)`
+    says, once, that every folder that saw a meaningful event has been
+    quiet for its time. Whoever holds the watcher asks it and runs the
+    check (`SchedulerActor._folder_watch_loop`)."""
 
-    def __init__(self, on_settled, poll_s: float = 5.0):
+    def __init__(self):
         from watchdog.observers import Observer
-        self._on_settled = on_settled
-        self._poll_s = poll_s
         self._observer = Observer()
         self._watches: dict[str, tuple] = {}      # folder -> (watch, quiet_s)
         self._last_event: dict[str, float] = {}   # folder -> monotonic time of its latest event
-        self._lock = threading.Lock()
-        self._stop = threading.Event()
+        self._lock = threading.Lock()             # events arrive on the observer's thread
         self._observer.start()
-        self._thread = threading.Thread(target=self._loop, name="folder-watch", daemon=True)
-        self._thread.start()
 
     def watch(self, folders: dict[str, float]) -> None:
         """Watch exactly `folders` from now on; a folder that is missing
@@ -207,7 +203,8 @@ class FolderWatcher:
                     log.info("watching folder", folder=folder, quiet_s=quiet_s)
 
     def settled(self, now: float) -> bool:
-        """Some folder saw events and every folder with events is quiet."""
+        """Some folder saw events and every folder with events is quiet;
+        true once for each such batch."""
         with self._lock:
             if not self._last_event:
                 return False
@@ -216,15 +213,6 @@ class FolderWatcher:
             self._last_event.clear()
             return True
 
-    def _loop(self) -> None:
-        while not self._stop.wait(self._poll_s):
-            if self.settled(time.monotonic()):
-                try:
-                    self._on_settled()
-                except Exception as e:     # never let one bad check kill the watcher
-                    log.warning("folder watch check raised", error=str(e))
-
     def stop(self) -> None:
-        self._stop.set()
         self._observer.stop()
         self._observer.join(timeout=5)
