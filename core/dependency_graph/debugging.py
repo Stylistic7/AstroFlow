@@ -31,12 +31,6 @@ def node_to_string(node: Node, exclude_args: bool = True) -> str:
 
 
 @beartype
-def node_to_string_tuple(node: Node) -> tuple:
-    node = canonicalize_node(node)
-    return (node.task._function.__name__, *[str(x) for x in node.args])
-
-
-@beartype
 def print_result_dict(results: ResultDict, indent: int = 0) -> None:
     for node, result in results.items():
         if type(node.task) is str:

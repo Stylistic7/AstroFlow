@@ -5,7 +5,6 @@ from hashing import hash_list_int
 from typing import Any, Union, TypeAlias
 from collections.abc import Iterable, Callable
 from dataclasses import dataclass, field
-from cache.types import NeverRunType
 from beartype import beartype
 
 from ray.remote_function import RemoteFunction
@@ -88,16 +87,6 @@ class Node:
             and self.task._function.__name__ == other.task._function.__name__
             and self.name == other.name
             and self.args == other.args
-        )
-
-    def compatible_with(self, other) -> bool:
-        other = canonicalize_node(other)
-
-        return (
-            self.task._function.__module__ == other.task._function.__module__
-            and self.task._function.__name__ == other.task._function.__name__
-            and self.name == other.name
-            and all(a == b for a, b in zip(self.args, other.args))
         )
 
     def __hash__(self) -> int:
@@ -391,28 +380,3 @@ class ResultDict(dict[Node, Any]):
 
         process(self)
         return output
-
-    def contains_instance(self, cls):
-        found = False
-
-        def process(r: ResultDict) -> None:
-            nonlocal found
-            for value in r.values():
-                if isinstance(value, ResultDict):
-                    process(value)
-                elif isinstance(value, cls):
-                    found = True
-                    return
-
-        process(self)
-        return found
-
-    def contains_exception(self):
-        return self.contains_instance(Exception)
-
-    def is_complete(self):
-        return not self.contains_instance(
-            Exception
-        ) and not self.contains_instance(NeverRunType)
-
-

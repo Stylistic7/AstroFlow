@@ -1,14 +1,5 @@
-import ray
-
-from typing import Any
-
 from dependency_graph import Graph, TaskDescriptor
 from beartype import beartype
-
-
-@ray.remote
-def list_task_done(x: Any) -> Any:
-    return x
 
 
 def chain(*nodes: TaskDescriptor) -> Graph:

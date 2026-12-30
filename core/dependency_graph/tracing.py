@@ -45,10 +45,6 @@ _GROUP_STACK: contextvars.ContextVar[tuple] = contextvars.ContextVar(
 )
 
 
-def tracing_active() -> bool:
-    return _TRACE.get() is not None
-
-
 def record(task: Callable, *args: Any, _after: tuple = ()) -> Node:
     """Record one op invocation as a graph node and return its handle.
 
