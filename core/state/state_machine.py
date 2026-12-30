@@ -8,6 +8,7 @@ import sys
 from frozendict import frozendict
 from base_path import RAY_CLI, get_base_path, set_ray_working_dir
 from context import context, queue
+from context.context import _get_namespace
 from decisions.settings import (
     Settings,
     DevelopmentSettings,
@@ -123,10 +124,6 @@ def _publish_cluster_version() -> str:
         )
         _cluster_version = ""
         return ""
-
-
-def _get_namespace() -> str:
-    return os.environ.get("ASTROFLOW_MOCK_NAMESPACE", "AstroFlow")
 
 
 def get_state(key: str):

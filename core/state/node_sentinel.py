@@ -164,11 +164,12 @@ def sentinel_for(node_id: str):
     after rejoin (soft=False placement fails fast while the node is gone —
     callers treat that like any other missed measurement)."""
     from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
+    # Imported here, where a caller asks for a sentinel, and not at the top:
+    # the sentinel's own process must never import the app's modules.
+    from context.context import _get_namespace
     return NodeSentinel.options(
         name=f"node-sentinel-{node_id}",
-        # Same resolution as context._get_namespace (mock override for tests),
-        # inlined so the sentinel module never imports the app graph.
-        namespace=os.environ.get("ASTROFLOW_MOCK_NAMESPACE", "AstroFlow"),
+        namespace=_get_namespace(),
         get_if_exists=True,
         lifetime="detached",
         scheduling_strategy=NodeAffinitySchedulingStrategy(node_id=node_id, soft=False),

@@ -1,8 +1,6 @@
-import os, asyncio, time, ray
+import asyncio, time, ray
 
-
-def _get_namespace() -> str:
-    return os.environ.get("ASTROFLOW_MOCK_NAMESPACE", "AstroFlow")
+from context.context import _get_namespace
 
 
 @ray.remote(max_restarts=-1, max_task_retries=-1)
