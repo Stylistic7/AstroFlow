@@ -21,7 +21,6 @@ def test_a_quit_during_boot_starts_nothing_after_it(monkeypatch):
         {"type": "quit"}, {"type": "start_gunicorn"}, {"type": "start_ray_head_node"},
         {"type": "stop_gunicorn"}, {"type": "stop_ray_node"},
     ]))
-    monkeypatch.setattr(sm, "_state", {"processing": []})
     ran = []
     monkeypatch.setattr(sm, "dispatch", lambda action: ran.append(action["type"]))
     sm.main_event_loop()
@@ -36,7 +35,6 @@ def test_a_quit_ends_even_when_the_last_queued_actions_are_skipped(monkeypatch):
     monkeypatch.setattr(sm, "queue", _Queue([
         {"type": "quit"}, {"type": "stop_ray_node"}, {"type": "update_astroflow_services"},
     ]))
-    monkeypatch.setattr(sm, "_state", {"processing": []})
     ran = []
     monkeypatch.setattr(sm, "dispatch", lambda action: ran.append(action["type"]))
     monkeypatch.setattr(sm.signal, "signal", lambda *a: None)   # not the main thread

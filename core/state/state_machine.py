@@ -1,6 +1,5 @@
 import os
 import subprocess
-from typing import TypeVar
 from pathlib import Path
 import time
 import signal
@@ -8,7 +7,7 @@ import sys
 
 from frozendict import frozendict
 from base_path import RAY_CLI, get_base_path, set_ray_working_dir
-from context import context, get_cache, queue
+from context import context, queue
 from decisions.settings import (
     Settings,
     DevelopmentSettings,
@@ -36,9 +35,6 @@ from state.code_version import (
     require_clean_and_pushed,
 )
 from state.types import State, Action
-from dependency_graph import Graph, GraphRuntime
-
-T = TypeVar("T")
 
 # This state machine is intended to be low-level. It runs on a single machine,
 # a single "node," and is never distributed. It is responsible for initializing
@@ -158,23 +154,6 @@ def is_head_node() -> bool:
 def _init(state: State, action: Action) -> tuple[State, list[Action]]:
     new_actions = []
 
-    # Retire the pull-deploy sync state (removed 2026-08-25; code moves via
-    # git now). A leftover pointer file or frozen checkout can only ever
-    # mislead — a stale pointer redirected a worker to weeks-old code.
-    # DELETE THIS BLOCK once every machine has booted this version once.
-    from base_path import app_support_dir
-    import shutil
-    for stale in (app_support_dir() / "live_core",
-                  app_support_dir() / "checkout"):
-        try:
-            if stale.is_dir():
-                shutil.rmtree(stale)
-            elif stale.exists():
-                stale.unlink()
-        except OSError:
-            pass
-
-    new_actions.append(Action(type="prepare_pix"))
     # Only the head serves the user-facing UI + the cluster-version endpoint.
     # Workers run headless — no gunicorn.
     if is_head_node():
@@ -208,7 +187,6 @@ def _populate_context(
     ensure_producers_registered()
 
     context.asiair_devices = []
-    context.compute_graphs = [GraphRuntime(Graph({}))]
     context.compute_graph_status = {}
 
     # Preserve existing decision overrides across restarts.
@@ -568,10 +546,6 @@ def _start_ray_subordinate_node(
     return state, []
 
 
-def _prepare_pix(state: State, action: Action) -> tuple[State, list[Action]]:
-    return state, []
-
-
 def _start_gunicorn(state: State, action: Action) -> tuple[State, list[Action]]:
     from state.gunicorn_control import GunicornManager
     from state.gunicorn_configs import guincorn_configs
@@ -670,39 +644,6 @@ def _quit(state: State, action: Action) -> tuple[State, list[Action]]:
     return state, actions
 
 
-def _add_to_shopping_cart(
-    state: State, action: Action
-) -> tuple[State, list[Action]]:
-    if not context.shopping_cart:
-        context.shopping_cart = []
-
-    if action["item"] not in context.shopping_cart:
-        context.shopping_cart += [action["item"]]
-        new_action = dict(type="run_processing_graph", item=action["item"])
-        return state, [new_action]
-
-    return state, []
-
-
-def _remove_from_shopping_cart(
-    state: State, action: Action
-) -> tuple[State, list[Action]]:
-    """Remove an item from the cart: nothing builds it any more."""
-    cart = list(context.shopping_cart or [])
-    if tuple(action["item"]) in cart:
-        cart.remove(tuple(action["item"]))
-        context.shopping_cart = cart
-    # TODO: Consider canceling running graphs when items are removed from
-    # the shopping cart.
-    return state, []
-
-
-def _graph_done(state: State, action: Action) -> tuple[State, list[Action]]:
-    state["processing"].remove(action["graph_id"])
-
-    return state, []
-
-
 _HANDLERS = {
     "noop": lambda s, a: (s, []),
     "init": _init,
@@ -711,9 +652,6 @@ _HANDLERS = {
     "update_astroflow_services": _update_astroflow_services,
     "join_head": _join_head,
     "stop_zeroconf": _stop_zeroconf,
-    "prepare_pix": _prepare_pix,
-    "add_to_shopping_cart": _add_to_shopping_cart,
-    "remove_from_shopping_cart": _remove_from_shopping_cart,
     "start_gunicorn": _start_gunicorn,
     "stop_gunicorn": _stop_gunicorn,
     "start_mcp": _start_mcp,
@@ -726,7 +664,6 @@ _HANDLERS = {
     "stop_scheduler": _stop_scheduler,
     "schedule_download_from_asiairs": _schedule_download_from_asiairs,
     "populate_context": _populate_context,
-    "graph_done": _graph_done,
     "quit": _quit,
 }
 
@@ -788,14 +725,14 @@ def _handle_sigterm(sig, frame):
     enqueue_action(dict(type="quit"))
 
 
-# What still runs once "quit" has been handled: its own shutdown steps, and
-# the graphs reporting in. Anything else still queued is startup (a quit during
-# boot): run after the quit's stop_gunicorn, a queued start_gunicorn started the
-# web servers with nothing left to stop them, and they outlived main.py
-# (2026-10-17, the stream server on :8001).
+# What still runs once "quit" has been handled: its own shutdown steps.
+# Anything else still queued is startup (a quit during boot): run after the
+# quit's stop_gunicorn, a queued start_gunicorn started the web servers with
+# nothing left to stop them, and they outlived main.py (2026-10-17, the stream
+# server on :8001).
 _AFTER_QUIT = frozenset({
     "stop_scheduler", "stop_zeroconf", "stop_gunicorn", "stop_mcp", "stop_ray_node",
-    "graph_done", "noop",
+    "noop",
 })
 
 
@@ -815,11 +752,7 @@ def main_event_loop():
             # dispatch never ran again once the last queued actions were
             # skipped startup steps, and main.py waited forever with Ray
             # already stopped (2026-10-17, behind update_astroflow_services).
-            if (
-                quit_received
-                and queue.empty(QUEUE_NAME)
-                and _state.get("processing", []) == []
-            ):
+            if quit_received and queue.empty(QUEUE_NAME):
                 break
 
             action = queue.get(QUEUE_NAME)
