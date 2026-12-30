@@ -137,8 +137,9 @@ def _build_raw_workflow_graph(mosaic_id: str, pipeline_name: str) -> dict | None
     return to_workflow_graph(rt, raw=True)
 
 
-#: The tag on a step that another cluster made, or is making.
-_OTHERS_TAG = {"bg": "#8e24aa", "color": "white"}
+#: The colour of the initials that stand in for the icon of a step another
+#: cluster made, or is making.
+_OTHERS_COLOUR = "#e040fb"
 
 
 def _overlay_durable_state(snapshot: dict, others: tuple | None = None) -> dict:
@@ -159,9 +160,10 @@ def _overlay_durable_state(snapshot: dict, others: tuple | None = None) -> dict:
     state strings), so no internal state leaks to the client.
 
     `others` (`_others_at_work`), for an entry in a sharing folder: a step
-    whose product another cluster made carries that person's address as a
-    tag, and a unit another cluster is making now is drawn running with the
-    same tag, so the work of this cluster is what is left untagged."""
+    whose product another cluster made has that person's initials for its
+    icon and their address on its second line, and a unit another cluster is
+    making now is drawn running with the same marks, so the work of this
+    cluster is what looks as it always did."""
     from dependency_graph.visual_graph import (
         _RECLAIMED, aggregate_states, derive_display_state,
     )
@@ -200,13 +202,16 @@ def _overlay_durable_state(snapshot: dict, others: tuple | None = None) -> dict:
         making = (meta.get("options") or {}).get("elsewhere") if internal == "SKIPPED" else None
         if by and by != me:
             who = people.get(by) or "someone else"
-            meta["callout"] = {"text": who, **_OTHERS_TAG}
             meta["stateTooltip"] = f"made by {who}, taken from the sharing folder"
         elif making:
             who = people.get(making) or "someone else"
             meta["state"] = internal = "RUNNING"
-            meta["callout"] = {"text": who, **_OTHERS_TAG}
             meta["stateTooltip"] = f"{who} is making this"
+        else:
+            return internal
+        meta["icon"] = {"text": who[:2].upper(), "color": _OTHERS_COLOUR}
+        if not (meta.get("description") or "").endswith(who):      # a snapshot served twice is marked once
+            meta["description"] = " · ".join(x for x in (meta.get("description"), who) if x)
         return internal
 
     def planned(meta, done):

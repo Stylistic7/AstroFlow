@@ -46,6 +46,7 @@ def world(monkeypatch):
                         lambda t, i: filters.get((t, i), []))
     monkeypatch.setattr(cf.queries, "pipelines_for",
                         lambda t, i: sorted({p for (tt, ii, p) in taps if (tt, ii) == (t, i)}))
+    monkeypatch.setattr(cf.queries, "carted_pipelines", lambda t, i: [])
 
     def resolve(product):
         st = status.get((product.display, product.filter), LIVE)
@@ -235,3 +236,13 @@ def test_a_pipeline_that_only_passes_through_an_object_ranks_after_its_own(world
     assert cf.default_finish_for("stack", "s").pipeline == "P"
     assert [p["name"] for p in cf.finishes_matrix("stack", "s")["pipelines"]] == ["P", "A"]
     assert [p["name"] for p in cf.finishes_matrix("target", "t")["pipelines"]] == ["P", "A"]
+
+
+def test_a_pipeline_the_object_is_carted_under_is_listed_before_anything_of_it_exists(world, monkeypatch):
+    monkeypatch.setattr(cf.queries, "resolve_entity", lambda t, i: object())
+    monkeypatch.setattr(cf.queries, "carted_pipelines", lambda t, i: ["Quick Look"] if (t, i) == ("mosaic", "m") else [])
+    assert cf.finishes_matrix("mosaic", "m")["pipelines"] == [{"name": "Quick Look", "carted": True, "finishes": []}]
+    _mosaic(world, pipeline="Quick Look")                      # traced: its finishes are there, built or not
+    (listed,) = cf.finishes_matrix("mosaic", "m")["pipelines"]
+    assert listed["carted"] and listed["finishes"]
+    assert cf.finishes_matrix("mosaic", "other")["pipelines"] == []

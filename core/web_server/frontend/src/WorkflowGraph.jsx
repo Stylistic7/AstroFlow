@@ -1078,6 +1078,13 @@ export default function WorkflowGraph({ theme, url }) {
   }
 
   const nodeCount = Object.keys(computeGraph.state || {}).length;
+  if (nodeCount === 0) {
+    return (
+      <div className="WorkflowGraph" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, color: '#bbb' }}>
+        Nothing to draw yet. The graph appears here when a pass has worked out this object's steps.
+      </div>
+    );
+  }
   if (nodeCount > AUTO_LAYOUT_MAX_NODES && !showLarge) {
     return (
       <div className="WorkflowGraph" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24, color: '#bbb' }}>

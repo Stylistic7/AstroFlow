@@ -476,6 +476,18 @@ def _node_description(node) -> str | None:
         return None
 
 
+def _panel_numbers(rt) -> dict:
+    """`{target id: its panel number}` when `rt` works for a mosaic in the
+    cart (the runtime under its `run_pipeline` node); empty otherwise."""
+    while getattr(rt, "parent", None) is not None:
+        maker = rt.parent_node
+        if getattr(getattr(maker.task, "_function", None), "__name__", "") == "run_pipeline":
+            numbers = getattr(maker.args[0], "panel_numbers", None)
+            return numbers() if callable(numbers) else {}
+        rt = rt.parent
+    return {}
+
+
 def gather_state_from_visual(
     vg: VisualGraph,
     rt,
@@ -495,6 +507,7 @@ def gather_state_from_visual(
     # each read is a ContextActor round trip.
     path_map = rt.expected_paths
     output_dir = context.output_dir
+    panels = _panel_numbers(rt)
     meta: dict[str, dict] = {}
 
     for vn in vg:
@@ -511,6 +524,12 @@ def gather_state_from_visual(
         if expected is not None:
             entry["options"]["expectedPath"] = expected
         desc = _node_description(node)
+        # A step of one panel says which, also when it is not handed the
+        # mosaic to say it with (`_node_description`): two panels' steps of
+        # one op and one filter are otherwise the same words twice.
+        (panel,) = [panels.get(t) for t in entry["targets"]] if len(entry["targets"]) == 1 else (None,)
+        if panel and "Panel " not in (desc or ""):
+            desc = " · ".join(x for x in (f"Panel {panel}", desc) if x)
         if desc:
             entry["description"] = desc
         call_hash = getattr(node, "_call_hash", None)

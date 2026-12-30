@@ -36,3 +36,10 @@ test("the viewer's last choice outranks the default", () => {
     expect(screen.queryByText('master s1')).toBeNull();
     expect(screen.getByText('1 stacked master · 1 finish')).toBeTruthy();
 });
+
+test('a pipeline the object is carted under is there before anything is built, with its graph', () => {
+    mount({ name: 'Quick Look', carted: true, finishes: [] });
+    expect(screen.getByText('In the cart, not yet built. Its steps appear in the graph as the pass reaches them.')).toBeTruthy();
+    expect(screen.getByText('Graph').closest('a').getAttribute('href')).toBe('/target/t/Quick%20Look/Image?view=graph');
+    expect(screen.queryByText('Discard results…')).toBeNull();
+});

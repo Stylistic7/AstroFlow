@@ -135,8 +135,11 @@ export function PipelineSection({ objectType, objectId, pipeline, hierarchy, mas
     const pageHierarchy = hierarchy || own;
     const masters = pipeline.masters || [];
     const madeHere = pipeline.finishes.length > 0;
+    // In the cart under this pipeline with nothing traced or built yet: the
+    // section is here from the start, and its graph can be watched.
+    const waiting = !!pipeline.carted && !madeHere && masters.length === 0;
     const key = sectionKey(objectType, pipeline.name);
-    const [open, setOpen] = useState(() => rememberedOpen(key) ?? madeHere);
+    const [open, setOpen] = useState(() => rememberedOpen(key) ?? (madeHere || waiting));
     const toggle = () => { rememberOpen(key, !open); setOpen(!open); };
     const summary = [
         masters.length > 0 && plural(masters.length, 'stacked master'),
@@ -162,11 +165,13 @@ export function PipelineSection({ objectType, objectId, pipeline, hierarchy, mas
                     <Typography variant="body2" sx={{ color: 'text.secondary', ml: 2 }}>{summary}</Typography>
                 )}
                 <Box sx={{ flexGrow: 1 }} />
-                {madeHere && (
+                {(madeHere || pipeline.carted) && (
                     <Button
                         size="small"
                         startIcon={<AccountTreeIcon />}
-                        href={`${buildUrl({ hierarchy: pageHierarchy, view: { pipeline: pipeline.name, finish: pipeline.finishes[0].name } })}?view=graph`}
+                        // A pipeline with no finish yet has none to name: the page
+                        // moves to its first one when it has (`useValidFinish`).
+                        href={`${buildUrl({ hierarchy: pageHierarchy, view: { pipeline: pipeline.name, finish: pipeline.finishes[0]?.name ?? 'Image' } })}?view=graph`}
                     >
                         Graph
                     </Button>
@@ -195,6 +200,11 @@ export function PipelineSection({ objectType, objectId, pipeline, hierarchy, mas
 
             {/* mountOnEnter: a collapsed section fetches no thumbnails. */}
             <Collapse in={open} mountOnEnter>
+            {waiting && (
+                <Typography sx={{ color: 'text.secondary' }}>
+                    In the cart, not yet built. Its steps appear in the graph as the pass reaches them.
+                </Typography>
+            )}
             {masters.length > 0 && (
                 <>
                     <GroupTitle>Pipeline outputs · stacked masters</GroupTitle>
@@ -305,7 +315,7 @@ export default function MosaicDashboard() {
 
             {pipelines.length === 0 ? (
                 <Typography sx={{ color: 'text.secondary' }}>
-                    Nothing produced for this mosaic yet — the compute graph is still working on it.
+                    No pipeline has processed this mosaic yet. Add it to the cart to build it.
                 </Typography>
             ) : (
                 pipelines.map((p) => (

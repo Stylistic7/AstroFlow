@@ -126,6 +126,12 @@ def pipelines_for(object_type: str, object_id: str) -> list[str]:
     return [n for n in names if product_taps(object_type, object_id, n)]
 
 
+def carted_pipelines(object_type: str, object_id: str) -> list[str]:
+    """The pipelines this object is in the cart under."""
+    return [str(entry[2]) for entry in (context.shopping_cart or [])
+            if (entry[0], entry[1]) == (object_type, object_id)]
+
+
 def predict_path(product: Product) -> "Path | None":
     """The product's predicted on-disk primary path from the (cached) trace —
     existence-AGNOSTIC. None when the trace has no such tap for the object."""

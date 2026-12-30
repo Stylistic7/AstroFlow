@@ -353,17 +353,23 @@ def test_other_peoples_work_is_tagged_with_who_made_it_or_is_making_it(tmp_path,
     st["grp"] = {"state": "NO_STATE_RUNTIME", "groupMeta": {k: st[k] for k in ("mine@root", "theirsnow@root")}}
     snap = {"skeleton": [], "state": st}
 
-    compute_graphs._overlay_durable_state(snap, ("me", {"ben": "ben@example.org"}))
-    tag = {"text": "ben@example.org", **compute_graphs._OTHERS_TAG}
+    st["theirs@root"]["description"] = "Ha"
+    for _ in range(2):                                          # served twice: marked once
+        compute_graphs._overlay_durable_state(snap, ("me", {"ben": "ben@example.org"}))
+    initials = {"text": "BE", "color": compute_graphs._OTHERS_COLOUR}
     assert [st[k]["state"] for k in ("mine@root", "unsigned@root", "theirs@root")] == ["SUCCEEDED"] * 3
-    assert "callout" not in st["mine@root"] and "callout" not in st["unsigned@root"]
-    assert st["theirs@root"]["callout"] == tag and "made by ben@example.org" in st["theirs@root"]["stateTooltip"]
-    assert st["theirsnow@root"]["state"] == "RUNNING" and st["theirsnow@root"]["callout"] == tag
-    assert st["skipped@root"]["state"] == "SKIPPED" and "callout" not in st["skipped@root"]
+    assert "icon" not in st["mine@root"] and "icon" not in st["unsigned@root"]
+    assert st["theirs@root"]["icon"] == initials and st["theirs@root"]["description"] == "Ha · ben@example.org"
+    assert "made by ben@example.org" in st["theirs@root"]["stateTooltip"]
+    assert st["theirsnow@root"]["state"] == "RUNNING" and st["theirsnow@root"]["icon"] == initials
+    assert st["theirsnow@root"]["description"] == "ben@example.org"
+    assert st["skipped@root"]["state"] == "SKIPPED" and "icon" not in st["skipped@root"]
     assert st["grp"]["state"] == "RUNNING"                     # a unit somebody is making is work in progress
 
     # An entry in no sharing folder is drawn as before, and no sidecar is read for it.
     monkeypatch.setattr("products.done_record.made_by", lambda path: 1 / 0)
+    for meta in st.values():
+        meta.pop("icon", None), meta.pop("description", None)
     compute_graphs._overlay_durable_state(snap)
-    assert all("callout" not in st[k] for k in st)
+    assert all("icon" not in st[k] and "description" not in st[k] for k in st)
     assert st["theirsnow@root"]["state"] == "SKIPPED"

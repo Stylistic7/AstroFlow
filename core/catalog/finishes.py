@@ -224,7 +224,10 @@ def finishes_matrix(object_type: str, object_id: str) -> "dict | None":
     """`/api/finishes` and the MCP `finishes_for_object` tool: every pipeline
     that can show the object with its finishes, plus the default view; None
     for an object the identification does not know. A pipeline with neither
-    a finish nor (for a target) a master is omitted. A target's pipelines
+    a finish nor (for a target) a master is omitted, unless the object is in
+    the cart under it: that one is listed from the moment it is carted
+    (`carted`), with nothing in it yet, so its graph can be watched from the
+    start. A target's pipelines
     also list the stacked masters each made (`masters_for`). Pipelines come
     in `pipeline_order`: the ones that process this kind of object first, so
     one that only stacked the target's frames on its way to something larger
@@ -236,13 +239,14 @@ def finishes_matrix(object_type: str, object_id: str) -> "dict | None":
     if object_type == "target":
         # A pipeline that only stacked this target's frames still made masters.
         names.update(*(queries.pipelines_for("stack", sid) for sid in entity.stack_ids))
+    carted = set(queries.carted_pipelines(object_type, object_id))
     pipelines = []
-    for name in queries.pipeline_order(object_type, names):
+    for name in queries.pipeline_order(object_type, names | carted):
         bound = finishes_for(object_type, object_id, name)
         masters = masters_for(entity, name) if object_type == "target" else []
-        if not bound and not masters:
+        if not bound and not masters and name not in carted:
             continue     # traced taps no finish reads: nothing to pick
-        pipelines.append({"name": name, "finishes": [
+        pipelines.append({"name": name, "carted": name in carted, "finishes": [
             {"name": b.name, "role": b.role, "status": b.status, "mtime": b.mtime,
              "inputs": [{"tap": i.tap, "filter": i.filter, "status": i.status}
                         for i in b.inputs]}
