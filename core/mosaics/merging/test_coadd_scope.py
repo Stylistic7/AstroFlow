@@ -30,7 +30,7 @@ from mosaics.viewbox_measured import compute_viewbox_measured
 from stacks.types import StackHash
 from targets.types import Target, TargetHash
 from testing.shared_masters import solved_master_metadata
-from units import ArcsecondsPerPixel, Degrees, Radians
+from units import ArcsecondsPerPixel, Radians
 
 RA, DEC = 100.0, 20.0
 PEDESTAL = 0.005

@@ -3,7 +3,6 @@ import numpy as np
 
 from context import context
 from beartype import beartype
-from hashing import hash_source_code
 
 
 @beartype

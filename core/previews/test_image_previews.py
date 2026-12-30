@@ -6,7 +6,6 @@ from pathlib import Path
 from compute_graph import build_compute_graph
 from context import context
 from dependency_graph import run_graph
-from file_io.types import WithSidecar
 from testing import make_synthetic_frames, copy_testdata_frames
 from previews.stack_thumbnails import stack_thumbnail
 from products import ensure_producers_registered

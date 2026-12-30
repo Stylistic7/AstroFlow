@@ -1,6 +1,4 @@
 import datetime
-import math
-import pytest
 from frozendict import frozendict
 
 from compute_graph import build_compute_graph
@@ -173,7 +171,6 @@ def test_decisions_for_objects_scopes_to_closure():
     mosaic/target side of that rule: keys owned by closure ids stay, keys
     owned by anything else are dropped — so a decision on an unrelated
     object can never move this pipeline's config hash."""
-    from types import SimpleNamespace
     from decisions.decisions import (
         BinaryChoice, DecisionKey, DecisionOverride, ObjectType,
         decisions_for_objects,

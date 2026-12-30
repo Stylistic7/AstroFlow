@@ -42,7 +42,7 @@ from file_io.tiling import crop_source_region, feather_blend_to_bigtiff
 from file_io.types import Produced, TiffFilePath
 from metadata.classes import ImageMetadata
 from mosaics.panels import (
-    base_panel_mosaic, blend_panels, crop_panel, panel_tiles,
+    base_panel_mosaic, crop_panel, panel_tiles,
     process_in_panels, _panel_pixel_bboxes,
     panel_rect,
 )

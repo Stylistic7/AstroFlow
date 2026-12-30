@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timezone
 
 import astropy.units as u  # type: ignore
-from astropy.coordinates import AltAz, EarthLocation, SkyCoord, get_body  # type: ignore
+from astropy.coordinates import AltAz, EarthLocation, get_body  # type: ignore
 from astropy.time import Time  # type: ignore
 
 

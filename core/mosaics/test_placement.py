@@ -5,10 +5,7 @@ from astropy.wcs import WCS
 from scipy.interpolate import RegularGridInterpolator
 
 from geometry.projections.mercator import MercatorProjection
-from geometry.viewbox import compute_viewbox as geometry_compute_viewbox
-from geometry.polygons import project_polygon
 from mosaics.types import Viewbox
-from spherical_geometry.polygon import SingleSphericalPolygon
 
 
 # ---------------------------------------------------------------------------

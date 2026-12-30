@@ -1,4 +1,3 @@
-import pytest
 from context import context
 from stacks.composite_stack import Stack
 

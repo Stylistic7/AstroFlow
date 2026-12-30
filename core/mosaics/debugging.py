@@ -2,7 +2,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 from spherical_geometry.polygon import SphericalPolygon  # type: ignore
 
-from context import context
 from targets.types import TargetHash, TargetsDict
 from mosaics.types import Mosaic
 from geometry.projection import Projection

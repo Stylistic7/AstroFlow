@@ -1,8 +1,6 @@
 """`products.registry` writes the pipeline stamp (`PIPEHASH`) on every
 produced image: the science code, the op, and the stamp of the first image
 bound to a NAMED parameter — never of a vararg (calibration masters are data)."""
-import inspect
-from pathlib import Path
 
 import numpy as np
 

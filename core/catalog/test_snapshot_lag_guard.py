@@ -5,7 +5,6 @@ master is an OLD generation whose file exists, and the resolver used to
 report it "live" (the boot-16 'Linear SHO current while the current file
 is absent' confusion). The guard: a NEWER completed entry in the version
 log outranks a stale-snapshot live — served with the out_of_date badge."""
-import types
 
 import catalog.queries as q
 from catalog import Product

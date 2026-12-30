@@ -12,7 +12,6 @@ deletes anything. (The dangerous half of that incident, a `changed` delta
 that deleted raw-frame sidecars, was removed outright rather than
 guarded: see metadata/test_image_metadata.py.)
 """
-import os
 
 import pytest
 

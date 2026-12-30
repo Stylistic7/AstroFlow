@@ -14,7 +14,6 @@ import argparse
 import collections
 import json
 import socket
-import sys
 import time
 from threading import Thread
 

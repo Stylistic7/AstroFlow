@@ -26,7 +26,6 @@ Concerns split:
 
 The only logic that spans multiple decorators lives here.
 """
-from beartype import beartype as _beartype
 
 from cache.cached_decorator import make_cached_decorator
 from previews.create_tile_pyramid import make_create_tile_pyramid_decorator

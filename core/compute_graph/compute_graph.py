@@ -32,7 +32,7 @@ from mosaics.types import MosaicsDict
 from dependency_graph.members import identity_of, store_unfinished_members
 from dependency_graph import Graph, Node
 from stacks.identification import identify_stacks
-from stacks.composite_stack import RunsDict, StacksDict, CalibrationStacksDict
+from stacks.composite_stack import StacksDict, CalibrationStacksDict
 from decorators import node
 from decisions.compute_graph import (
     scatter_customize_targets,

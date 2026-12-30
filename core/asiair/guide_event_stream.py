@@ -19,7 +19,6 @@ from __future__ import annotations
 import json
 import socket
 import time
-from typing import Any
 
 
 # Per-host rolling buffer of normalized GuideStep records.

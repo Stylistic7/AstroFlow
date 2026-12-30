@@ -1,6 +1,5 @@
 """Tests for quarantine helpers and propagation logic."""
 import datetime
-import pytest
 from frozendict import frozendict
 
 from compute_graph import build_compute_graph

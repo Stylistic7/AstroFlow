@@ -1,6 +1,4 @@
-import os
 import warnings
-import ray
 import cv2
 import numpy as np
 from beartype import beartype
@@ -13,16 +11,12 @@ from shapely.geometry import box
 from pathlib import Path
 from typing import Any
 import structlog
-from astropy.coordinates import SkyCoord  # type: ignore
-from astropy import units as u  # type: ignore
 from dataclasses import dataclass
 
-from stacks.composite_stack import Stack
 from targets.types import Target
 from file_io.generic import read_image
 from mosaics.placement.panel_io import write_placed_panel
 from file_io.types import Produced, TiffFilePath
-from context import context
 # MosaicLike bound as `Mosaic`: widens beartype to accept a Target acting as
 # its own single-panel mosaic WITHOUT touching the `mosaic: Mosaic`
 # annotations — those serialize into the op code hash, so editing them would
@@ -31,7 +25,6 @@ from mosaics.types import MosaicLike as Mosaic, Viewbox
 from decorators import node
 from decisions.settings import ProcessingConfig
 from metadata.classes import ImageMetadata
-from plate_solving import PlateSolution
 
 class ProjectionFailedException(Exception):
     pass

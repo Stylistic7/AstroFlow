@@ -1,7 +1,7 @@
 from typing import NewType, Optional, Any
-from dataclasses import dataclass, asdict, fields
+from dataclasses import dataclass, asdict
 
-from hashing import hash_dataclass, hash_list_int
+from hashing import hash_list_int
 from stacks.types import StackHash
 from stacks.composite_stack import Stack
 from attributes import (

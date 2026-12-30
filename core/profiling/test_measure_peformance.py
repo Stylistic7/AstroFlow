@@ -33,7 +33,6 @@ def make_large_image_remote(
 
 
 def test_decorator(test_context):
-    from hashing import hash_source_code
 
     context.num_make_large_image_runs = 0
 

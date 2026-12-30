@@ -1,6 +1,5 @@
 import sys
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
 
 def merge_junitxml(paths: list[str]) -> ET.Element:

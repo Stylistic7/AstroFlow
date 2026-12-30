@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
-import os
 import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor

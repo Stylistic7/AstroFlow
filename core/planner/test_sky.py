@@ -1,7 +1,6 @@
 """The night's slot grid: astronomical darkness plus the dawn overrun."""
 from datetime import datetime, timezone
 
-import astropy.units as u
 from astropy.coordinates import AltAz, get_sun
 
 from planner import sky

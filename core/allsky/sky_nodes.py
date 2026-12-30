@@ -31,7 +31,6 @@ from allsky import reduce as rd
 from allsky import regions as rg
 from allsky.sky import Sky
 from decorators import node
-from file_io.sidecar import get_section
 from file_io.types import FitsFilePath, Produced
 from metadata.classes import ImageMetadata
 from stacks.post_processing.background_pedestal import DEFAULT_PEDESTAL

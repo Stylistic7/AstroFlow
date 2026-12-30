@@ -1,10 +1,8 @@
 import ray
-import diskcache
 
 from cache.cached_decorator import make_cached_decorator
-from context import context, get_cache
+from context import get_cache
 from hashing import hash_call, hash_source_code
-from targets.types import TargetsDict
 
 
 locally_cached = make_cached_decorator(

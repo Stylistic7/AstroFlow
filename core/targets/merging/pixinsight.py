@@ -6,16 +6,12 @@ master — no PixInsight invocation needed.
 """
 from pathlib import Path
 
-from beartype import beartype
-
-from cache.context_ref import ContextRef
 from decisions.settings import ProcessingConfig
 from decorators import node
 from file_io.types import Produced, XisfFilePath
 from pix import Image
 from pix.tasks import HDRComposition, StarAlignment
 from stacks.composite_stack import Stack
-from targets.target_channel import TargetChannel
 from targets.types import Target
 
 

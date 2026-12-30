@@ -1,6 +1,5 @@
 import math
 import numpy as np
-import ray
 from typing import Callable, Any, TypeVar
 
 import metadata.image_types as image_types

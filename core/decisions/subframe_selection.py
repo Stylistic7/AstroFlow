@@ -6,8 +6,8 @@ from stacks.composite_stack import Stack
 from stacks.run import RunsDict
 from metadata.classes import ImageMetadata, MetadataDict
 from decisions.decisions import (
-    DecisionPoint, DecisionType, DecisionOverride, DecisionKey,
-    ObjectType, resolve_decision,
+    DecisionPoint, DecisionOverride, DecisionKey,
+    resolve_decision,
 )
 
 log = structlog.get_logger()

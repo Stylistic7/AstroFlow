@@ -2,7 +2,6 @@
 whether it is a Path, a sidecar wrapper, or anything carrying a filename —
 as a Path OR a string (a string slipped through and served a hit for a
 swept product, 2026-10-28)."""
-from pathlib import Path
 from types import SimpleNamespace
 
 from cache.cached_decorator import _cached_path_missing

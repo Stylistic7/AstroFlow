@@ -2,10 +2,9 @@ import ray
 import numpy as np
 import pytest
 
-from context import context, get_cache
+from context import get_cache
 from cache.cached_decorator import make_cached_decorator
 from cache.types import NeverRun
-from hashing import hash_call
 from cache.context_ref import ContextRef
 from dependency_graph import Graph, run_graph, print_graph
 from ray.exceptions import ObjectFreedError

@@ -15,7 +15,6 @@ runner at the bottom runs every `test_*` and asserts Ray never initialized.
 """
 from types import SimpleNamespace
 
-import numpy as np
 from spherical_geometry.polygon import SingleSphericalPolygon
 
 from decisions.settings import ProcessingConfig, TilingSettings

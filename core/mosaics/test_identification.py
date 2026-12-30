@@ -1,4 +1,3 @@
-import pytest
 import datetime
 import ray
 from context import context

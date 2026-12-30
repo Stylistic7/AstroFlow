@@ -13,7 +13,6 @@ from previews.create_tile_pyramid import (
     _CONTEXT_MAGIC,
     _CONTEXT_RATIO,
     _MIN_CONTEXT_DIM,
-    _TILE_SIZE,
     _THUMBNAIL_MAX_SRC_PX,
     _exceeds_thumbnail_budget,
     NoPreviewAvailable,

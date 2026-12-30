@@ -1,6 +1,5 @@
 import operator
 import datetime
-import pytest
 
 import clustering
 

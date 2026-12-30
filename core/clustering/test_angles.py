@@ -1,7 +1,6 @@
 """Unit tests for angular clustering and statistics."""
 import math
 import pytest
-import numpy as np
 
 from clustering.angles import (
     angular_spread_mod_pi,

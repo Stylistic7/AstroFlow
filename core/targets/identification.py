@@ -1,4 +1,3 @@
-import numpy as np
 import structlog
 from typing import Iterator
 from beartype import beartype

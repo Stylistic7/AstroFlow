@@ -30,16 +30,14 @@ pushed to a rig.
 """
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 
 import numpy as np
 
 from planner import allocate, efficiency, explain, horizon, inventory, schedule, sky
 from planner.horizon import BLOCK_MIN, COARSE_BLOCK_MIN, FINE_NIGHTS, SEASON_NIGHTS
-from planner.model import Candidate, Rig
+from planner.model import Candidate
 from weather import cache, climatology, probability, sources
 
 MIN_QUOTA_H = 0.5          # a smaller share of tonight is a fragment: no priority, no slew

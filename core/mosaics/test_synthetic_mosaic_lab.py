@@ -199,7 +199,6 @@ def test_current_chain_chroma_sweep(tmp_path):
     import os
 
     from testing.canonical_render import hubble_render, save_png
-    from testing.seam_metrics import stretched_chroma_spread
     from testing.synthetic_mosaic import (
         corrupt_panel,
         make_panel_specs,

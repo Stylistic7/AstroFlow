@@ -74,7 +74,7 @@ def test_nested_frozendict_stable():
 def test_decision_key_hash_stable():
     """Decision keys (frozen dataclasses) used as frozendict keys must
     hash stably — they flow through ProcessingConfig.decisions."""
-    from decisions.decisions import DecisionKey, DecisionType, ObjectType
+    from decisions.decisions import DecisionKey, ObjectType
     from decisions.decisions import DecisionOverride, BinaryChoice
     from frozendict import frozendict
 

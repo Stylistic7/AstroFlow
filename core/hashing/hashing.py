@@ -1,13 +1,11 @@
 from typing import Any
 from collections.abc import Callable
-import inspect
 import xxhash
 from dataclasses import fields
 from beartype import beartype
 
 from file_io.types import ContentHashable
 from protocols import ContentHash
-from cache.content_hashed import ContentHashed
 from file_io.generic import get_content_hash
 
 

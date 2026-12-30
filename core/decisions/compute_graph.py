@@ -5,7 +5,6 @@ from decorators import node
 from decisions.decisions import (
     DecisionType, DecisionOverride, DecisionKey, ObjectType, BinaryChoice,
 )
-from mosaics.types import MosaicsDict
 from targets.types import TargetsDict
 
 log = structlog.get_logger()

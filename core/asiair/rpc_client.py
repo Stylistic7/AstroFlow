@@ -25,7 +25,6 @@ from __future__ import annotations
 import json
 import socket
 import structlog
-from typing import Any
 
 
 log = structlog.get_logger()

@@ -61,7 +61,7 @@ from pathlib import Path
 
 import numpy as np
 
-from allsky.healpix_faces import compact_bits, xyf_from_vec
+from allsky.healpix_faces import compact_bits
 from allsky.tiles import Plane, create, shard_of
 
 CELL_ARCSEC_NSIDE1 = np.degrees(np.sqrt(4 * np.pi / 12)) * 3600   # one face's side

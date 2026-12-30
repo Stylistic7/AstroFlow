@@ -1,6 +1,5 @@
 """The shared level solver: the mosaic merger's mean-zero gauge and the
 combiner's pinned-reference gauge. Pure numpy."""
-import numpy as np
 import pytest
 
 from mosaics.merging.level_solve import solve_level_offsets

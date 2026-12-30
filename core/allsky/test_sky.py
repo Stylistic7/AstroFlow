@@ -6,7 +6,6 @@ import datetime
 from types import SimpleNamespace
 
 import numpy as np
-import pytest
 
 from allsky.sky import FILTERS, Sky
 from allsky.regions import REGION_ORDER

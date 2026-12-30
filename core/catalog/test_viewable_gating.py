@@ -16,7 +16,6 @@ artifact and must still serve directly — the tile route's `uchar` branch
 rescales /255. That distinction is `needs_display_pyramid`.
 """
 import numpy as np
-import pytest
 
 from catalog.queries import viewable_from_master
 from previews.create_tile_pyramid import pyramid_path_for
