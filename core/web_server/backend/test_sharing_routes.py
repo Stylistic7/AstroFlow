@@ -14,6 +14,11 @@ RECIPE = "Siril + GraXpert + OSS Mosaic"
 @pytest.fixture
 def client(monkeypatch, tmp_path):
     import context as context_module
+    # Every pipeline is loaded before the stand-in context goes in: a module
+    # first imported while it is in place would keep it for the whole session
+    # (`from context import context`), and fail in whichever test runs next.
+    from pipelines.registry import registered_pipelines
+    registered_pipelines()
     ctx = SimpleNamespace(output_dir=tmp_path / "out", sharing_email=None, sharing_folders=None, shared_cart=None,
                           sharing_accepted=None, sharing_lent_anyway=None, shopping_cart=None, pipeline_presets=None,
                           ui_stacks=None, ui_targets=None, ui_mosaics=None)
