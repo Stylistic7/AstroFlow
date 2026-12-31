@@ -286,6 +286,55 @@ def _complete_if_cached(rt, node) -> bool:
     return True
 
 
+def made_already(plan: Graph) -> "tuple[bool, Any]":
+    """`(True, what the plan ends in)` when every step of `plan` is made
+    already; `(False, None)` at the first that is not.
+
+    The plan is gone through as `run_graph` goes through it, in dependency
+    order, each step asked of the cache with the results of the steps before
+    it as its arguments (`_complete_if_cached`'s own probe, so the keys and
+    the checks of what is on disk are the ones a run would use), and nothing
+    is launched. A step that is not a cached step, or whose cached answer is
+    itself a plan, is not made.
+
+    For a planner to ask of its own plan, in its own task, before it hands
+    the plan to the one process that runs the graph (`answered`)."""
+    try:
+        root = GraphRuntime(plan)
+        while root.is_active():
+            ready = [(rt, node) for rt, node in (root.drain_newly_ready() or root.get_all_ready())
+                     if not rt.started(node)]
+            if not ready:
+                return False, None
+            for rt, node in ready:
+                probe = getattr(node.task, "cached_value", None)
+                if probe is None:
+                    return False, None
+                hit, value = probe(*rt.make_fn_args(node))
+                if not hit or isinstance(value, Graph):
+                    return False, None
+                rt.node_completed(node, value)
+        return True, root.final_result
+    except Exception:
+        return False, None      # a plan that cannot be asked is walked: always correct
+
+
+def answered(plan: Graph) -> Any:
+    """What a planner hands on: what its plan ends in, when every step of
+    the plan is made already (`made_already`), and the plan otherwise.
+
+    A fold over a library (the dust epochs of every rig, each site's sky)
+    is a plan of thousands of steps that are nearly always all made. Walked
+    by the runtime, each is looked up in turn by the one process every other
+    step waits for; asked here, in the planner's task, they are looked up
+    beside whatever else is going on, and the runtime receives a result."""
+    made, result = made_already(plan)
+    if made:
+        print(f"### made already: all {len(plan)} steps of the plan; its result is handed on")
+        return result
+    return plan
+
+
 def _apply_preflight(graph: Graph, is_subgraph: bool = False) -> Graph:
     """Predict every node's call_hash statically, check disk for
     `final=True` / terminal outputs, and return a filtered Graph that

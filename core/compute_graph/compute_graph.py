@@ -504,6 +504,24 @@ def gather_objects() -> Objects:
 
 
 @ray.remote(num_cpus=0.1)
+def dust_stage(stacks: dict):
+    """The dust-mote epochs: the plan of them (`stacks.dust_runs`), or the
+    epochs themselves when every step of that plan is made already."""
+    from dependency_graph import answered
+    from stacks.dust_runs import scatter_dust_runs
+    return answered(scatter_dust_runs._function(stacks))
+
+
+@ray.remote(num_cpus=0.1)
+def site_stage(stacks: dict, cal_stacks: dict):
+    """The sites' sky models: the plan of them (`light_pollution.graph`), or
+    the models themselves when every step of that plan is made already."""
+    from dependency_graph import answered
+    from light_pollution.graph import scatter_site_runs
+    return answered(scatter_site_runs._function(stacks, cal_stacks))
+
+
+@ray.remote(num_cpus=0.1)
 def build_models_graph(objects: Objects) -> Graph:
     """What the lights themselves say about the rigs and the sites, measured
     once everything is identified, and ending in the objects with both:
@@ -520,10 +538,10 @@ def build_models_graph(objects: Objects) -> Graph:
     They were part of regrouping, and every preview waited for them: on a
     new library of 124 frames they were 492 of the first pass's 506 seconds
     of work (2026-12-30)."""
-    from light_pollution.graph import scatter_site_runs, store_site_models
-    from stacks.dust_runs import scatter_dust_runs, store_dust_epochs
-    dust = (scatter_dust_runs, objects.stacks)
-    sites = (scatter_site_runs, objects.stacks, objects.calibration_stacks)
+    from light_pollution.graph import store_site_models
+    from stacks.dust_runs import store_dust_epochs
+    dust = (dust_stage, objects.stacks)
+    sites = (site_stage, objects.stacks, objects.calibration_stacks)
     return Graph({
         dust: {},
         store_dust_epochs: {dust},

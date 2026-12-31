@@ -2,6 +2,7 @@
 and previewed, then the rigs and sites are measured and the cart's work is
 done. The first phase does not wait for what only the second uses, and the
 second does not do the first's work again."""
+import datetime
 from collections import Counter
 
 from compute_graph.compute_graph import build_compute_graph, build_regroup_graph, regrouped
@@ -43,6 +44,18 @@ def test_the_previews_do_not_wait_for_dust_and_sky_and_the_main_graph_does_not_r
     assert context.dust_epochs is not None and context.site_models is not None
     assert dict(context.stacks) == stacks
 
-    # On its own, with no first phase before it, the graph is the whole pass.
+    # On its own, with no first phase before it, the graph is the whole
+    # pass. The dust and the sky are made already: their planners say so
+    # (`dependency_graph.answered`), and the runtime is handed the tables.
+    dust, sites = context.dust_epochs, context.site_models
     ran = steps(build_compute_graph())
-    assert IDENTIFYING | MEASURING <= set(ran) and "build_main_processing_graph" in ran, ran
+    assert IDENTIFYING <= set(ran) and "build_main_processing_graph" in ran, ran
+    assert not MEASURING & set(ran), "not one of their steps is looked at again"
+    assert context.dust_epochs == dust and context.site_models == sites, "and the tables are the ones they were"
+
+    # A second night of the same field: another run, so the dust is measured again.
+    make_synthetic_frames(ra=100, dec=50, prefix="bar", number=10, dither=0, dest_dir=context.input_dirs[0],
+                          start_datetime=datetime.datetime(2024, 3, 9, 20, 0, 0))
+    ran = steps(build_compute_graph())
+    assert MEASURING <= set(ran), ran
+    assert len(context.dust_epochs.model_of_run) > len(dust.model_of_run), "the new run has its epoch"

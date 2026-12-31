@@ -253,3 +253,24 @@ def test_a_plan_is_made_once_every_end_of_it_is(out, seed, ends_in):
     for part in _files(out, "_sc_terminal"):
         part.unlink()
     assert not plan_is_made(plan()), "an image it ends in is gone"
+
+
+def test_a_plan_all_of_whose_steps_are_made_is_answered_without_running_it(out, capfd):
+    """What a planner asks of its own plan (`dependency_graph.answered`):
+    each step looked up as a run would look it up, and nothing launched."""
+    from dependency_graph import answered, made_already
+    from dependency_graph._subgraph_fixtures import _chain
+    from dependency_graph.tracing import trace
+
+    def plan(seed=60) -> Graph:
+        return Graph(trace(lambda: _chain(seed, "a")))
+    assert made_already(plan()) == (False, None) and isinstance(answered(plan()), Graph)
+    ran, _ = run_graph(plan())
+    made, result = made_already(plan())
+    assert made and result.filename == ran.filename and _counts(out) == (1, 1, 1), "found, and nothing ran again"
+    assert answered(plan()).filename == ran.filename
+    assert made_already(plan(61)) == (False, None), "another object's plan"
+    for part in _files(out, "_sc_source"):
+        part.unlink()
+    assert made_already(plan()) == (False, None), "a step whose image is gone from disk is not made"
+    assert isinstance(answered(plan()), Graph)
