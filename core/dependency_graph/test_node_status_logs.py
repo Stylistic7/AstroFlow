@@ -81,3 +81,19 @@ def test_the_record_is_of_the_run_that_made_the_result(test_context):
     report = node_report(context, "no-such-node", "/".join(task_with_logs.call_key(7)))
     assert report["at"] == first["at"] and len(report["logs"]) == 3
     assert node_report(context, "no-such-node") is None
+
+
+def test_a_steps_status_is_written_once_and_not_again_while_it_stands(test_context, monkeypatch):
+    """A write is a round trip to the context actor; a pass over work made
+    before finds every status as it left it and writes none."""
+    from dependency_graph import workflow_graph_adapter as adapter
+    from dependency_graph.visual_graph import node_to_id
+    step = Node(task_with_logs, 5)
+    written = []
+    kept = type(context).set
+    monkeypatch.setattr(type(context), "set", lambda self, key, value: written.append(key) or kept(self, key, value))
+    adapter.store_node_status(step, 10)
+    adapter.store_node_status(step, 10)
+    assert written == [("node_status", node_to_id(step))]
+    adapter.store_node_status(step, ValueError("it failed this time"))
+    assert len(written) == 2 and "it failed this time" in context[("node_status", node_to_id(step))]["exception"]

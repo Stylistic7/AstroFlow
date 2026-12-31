@@ -97,4 +97,10 @@ def store_node_status(node: Node, result: Any):
     elif isinstance(result, (Path, WithSidecar)):
         status_dict["path"] = str(result)
 
-    context[("node_status", node_to_id(node))] = status_dict
+    # Read first: on the head a read goes straight to the store, and a write
+    # is a round trip to the context actor, made by the one process that
+    # walks the graph. A pass over work made before would otherwise write
+    # every step's status again as it stood (2026-12-30: 17,665 of them).
+    key = ("node_status", node_to_id(node))
+    if context.get(key) != status_dict:
+        context[key] = status_dict
