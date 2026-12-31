@@ -197,6 +197,40 @@ def _reclaim_skipped(graph: Graph, value: Any) -> int:
     return deleted
 
 
+def plan_is_made(graph: Graph) -> bool:
+    """Whether everything a traced plan ends in was made before: each node
+    that nothing in the plan depends on is a cache hit. For a unit that is
+    its terminals, by the body traced with the plan (`tracing._unit`); for a
+    terminal of a unit that ends in several, the unit's. A step is made only
+    after the steps it depends on, so a plan whose every end is made has
+    nothing left to run, and nothing in it failed.
+
+    A read-only probe on the plan's traced handles, the same one a unit's
+    terminals are looked for with (`_terminals_cache_hit`). Never raises:
+    False only means "walk the plan", which is always correct."""
+    try:
+        from dependency_graph.tracing import image_of, terminal_of
+        ends = _last_nodes(graph)
+        for raw in ends:
+            node = raw
+            if node.task is terminal_of:
+                (node,) = graph[raw]        # one terminal of a unit: the unit, its one dependency
+            body = getattr(node, "_body", None)
+            if body is not None:
+                if not _terminals_cache_hit(body)[0]:
+                    return False
+                continue
+            probe = getattr(node.task, "cached_value", None)
+            if probe is None:
+                return False                # not a cached step: nothing says it ran
+            carrier = image_of(graph, raw) if getattr(node.task, "_annotates", False) else None
+            if not probe(*traced_call_args(canonicalize_node(raw), graph.get(raw, []) or []), carrier=carrier)[0]:
+                return False
+        return bool(ends)
+    except Exception:
+        return False
+
+
 def _terminals_cache_hit(graph: Graph) -> "tuple[bool, Any]":
     """`(hit, value)` for a subgraph's terminals — a read-only cache probe
     that never executes anything. A hit needs every terminal; the value is
@@ -472,6 +506,20 @@ class GraphRuntime:
         """
         if isinstance(result, Graph):
             _note_plan(self, node, result)
+            if result.made_before and not self._carted_into_a_sharing_folder(node):
+                # Every end of the entry's plan is made and every image it
+                # promises is on disk: nothing of it is looked at. An entry
+                # in a sharing folder is walked all the same: the walk is
+                # what sends its products to the folder and takes them from it.
+                entity, _, pipeline, type_tag = node.args[:4]
+                print(f"### made before: {pipeline} of {type_tag} {entity.stable_hash}; nothing of it is run")
+                from context import context
+                from dependency_graph.members import unfinished_key
+                key = unfinished_key(type_tag, entity.stable_hash, pipeline)
+                if context.get(key):
+                    context[key] = {}   # all of it is made: no member holds the object's next identification off
+                self._mark_done(node, None, succeeded=True)
+                return
             # SKIP THE WHOLE SUBGRAPH when its terminal is already a cache hit.
             # Only decidable here, at runtime: the Graph exists, so its terminal
             # and that terminal's dep handles are in hand. This matters
@@ -551,6 +599,11 @@ class GraphRuntime:
     def in_subgraph(self) -> bool:
         """Whether this runtime runs a declared subgraph, or part of one."""
         return self._kept is not None or (self.parent is not None and self.parent.in_subgraph())
+
+    def _carted_into_a_sharing_folder(self, maker: Node) -> bool:
+        """Whether `maker`, a cart entry's `run_pipeline`, is of an entry carted into a sharing folder."""
+        entity, _, pipeline, type_tag = maker.args[:4]
+        return bool(self._root.sharing.get((type_tag, entity.stable_hash, pipeline)))
 
     def shared_into(self) -> list:
         """The sharing folders the cart entry this runtime works for is

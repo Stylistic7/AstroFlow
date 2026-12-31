@@ -808,6 +808,7 @@ def run_pipeline(entity, cfg, pipeline_name: str, type_tag: str, starred: bool =
         # Surface an empty graph so the parent task's `node_completed`
         # still gets a Graph and closes out the cart entry cleanly.
         return Graph({})
+    made_before = _made_before(graph)       # asked of the plan as traced, before the sentinel below is its one end
 
     # Deterministic N-1 supersession: the runtime deletes a display tap's
     # previous version at the completion of the node that writes the new one
@@ -829,7 +830,37 @@ def run_pipeline(entity, cfg, pipeline_name: str, type_tag: str, starred: bool =
     terminals = [n for n in graph if n not in depended_on]
     graph[run_pipeline_done] = terminals
     graph.priority = int(starred)
+    graph.made_before = made_before
     return graph
+
+
+def promised_and_absent(graph) -> list:
+    """The images a plan promises a person, a `display=` or a `final=True`
+    step's, that are not on disk (`cache.completeness` asks the same of
+    every cart entry when a pass has ended)."""
+    import os
+    from dependency_graph.trace_paths import _walk_and_resolve_filenames_tagged
+    return [e["path"] for e in _walk_and_resolve_filenames_tagged(graph)
+            if (e.get("display") is not None or e.get("is_final")) and e.get("path")
+            and not os.path.exists(e["path"])]
+
+
+def _made_before(graph) -> bool:
+    """Whether the plan of a cart entry has nothing left to run: every end
+    of it was made before (`graph_runtime.plan_is_made`) and every image it
+    promises a person is on disk. The plan is the one this pass traced, from
+    the object as it now stands: a new sub, another cluster's master, a
+    changed setting or step gives a plan with other ends, which are not
+    made yet. Walking a plan that is made cost a pass with nothing to
+    compute half its time (2026-12-30: 17,665 steps looked up one by one,
+    1,468 units launched to be found finished).
+
+    Asked here, in the entry's own task, so that all the entries are asked
+    at once; the runtime then leaves such a plan unwalked
+    (`GraphRuntime.node_completed`), unless the entry is carted into a
+    sharing folder."""
+    from dependency_graph.graph_runtime import plan_is_made
+    return plan_is_made(graph) and not promised_and_absent(graph)
 
 
 @ray.remote(num_cpus=0.1)

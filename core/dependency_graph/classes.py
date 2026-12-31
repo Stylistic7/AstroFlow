@@ -201,7 +201,7 @@ GraphUpdateFn = Callable[..., Any]
 
 class Graph(dict[TaskDescriptor, Iterable[TaskDescriptor]]):
     __slots__ = ("graph_update_fn", "node_status_fn", "version_supersede", "priority", "concluded_fn",
-                 "terminals")
+                 "terminals", "made_before")
     graph_update_fn: GraphUpdateFn | None
     node_status_fn: NodeStatusFn | None
     # Fired once with (graph, results) when the runtime of this sub-graph
@@ -240,6 +240,9 @@ class Graph(dict[TaskDescriptor, Iterable[TaskDescriptor]]):
         self.priority = priority
         self.concluded_fn = concluded_fn
         self.terminals = None
+        # A cart entry's plan every end of which its maker found made
+        # already (`compute_graph.run_pipeline`): the runtime does not walk it.
+        self.made_before = False
 
 
 class CanonicalGraph(dict[Node, list[Node]]):

@@ -230,3 +230,26 @@ def test_a_pipelines_plan_made_twice_of_the_same_is_the_same_plan(out, capfd):
     assert "1 made; 0 of what an earlier pass made one of" in said()
     run_graph(carted(build_plain, 42, "a", object_id="planned"))
     assert "1 made; 1 of what an earlier pass made one of, 0 of them different" in said()
+
+
+@pytest.mark.parametrize("seed, ends_in", [(50, "a step"), (52, "a unit"), (54, "a unit that ends in two images")])
+def test_a_plan_is_made_once_every_end_of_it_is(out, seed, ends_in):
+    """What lets a cart entry that is finished go unwalked
+    (`compute_graph._made_before`): looked for on the plan's own handles,
+    before anything of it is launched."""
+    from dependency_graph._subgraph_fixtures import _chain, build_pair
+    from dependency_graph.graph_runtime import plan_is_made
+    from dependency_graph.tracing import trace
+    body = {"a step": _chain, "a unit": build_scope, "a unit that ends in two images": build_pair}[ends_in]
+
+    def plan(of=seed) -> Graph:
+        return Graph(trace(lambda: body(of, "a")))
+    assert not plan_is_made(plan())
+    _run_failing(out, plan())
+    assert not plan_is_made(plan()), "a step of it failed"
+    run_graph(plan())
+    assert plan_is_made(plan())
+    assert not plan_is_made(plan(seed + 1)), "another object's plan has other ends"
+    for part in _files(out, "_sc_terminal"):
+        part.unlink()
+    assert not plan_is_made(plan()), "an image it ends in is gone"
